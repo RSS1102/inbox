@@ -720,6 +720,11 @@ describe('parseCiRunTitle & isCiRunOutdatedForBranchHead', () => {
       status: 'action required',
       branch: 'dependabot/npm_and_yarn/vite-8',
     })
+    expect(parseCiRunTitle('pulls.review workflow run failed at startup for feat/plugins-ui-sdk branch')).toEqual({
+      workflowName: 'pulls.review',
+      status: 'failed at startup',
+      branch: 'feat/plugins-ui-sdk',
+    })
     expect(parseCiRunTitle('Workflow run failed for main branch')).toEqual({
       workflowName: '',
       status: 'failed',

@@ -269,6 +269,7 @@ onBeforeUnmount(() => {
         :highlighted-repo="highlightedRepo"
         :selected-id="selectedId"
         :settings="settings"
+        :custom-rules="customRules"
         :grouped="activeTab === 'repos'"
         :syncing="syncStatus.syncing"
         :enriching="syncStatus.enriching"

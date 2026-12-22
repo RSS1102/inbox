@@ -149,14 +149,20 @@ export function registerIpcHandlers(deps: IpcDependencies): void {
     if (partial.refinedGitHubUserscript !== undefined)
       windowManager.setRefinedGitHubUserscript(next.refinedGitHubUserscript)
 
-    if (partial.autoDismissEnabled !== undefined || partial.dryRun !== undefined || partial.presets !== undefined)
+    if (partial.autoDismissEnabled !== undefined || partial.dryRun !== undefined || partial.presets !== undefined) {
       syncService.reEvaluateDryRunBadges()
+      if (next.autoDismissEnabled && !next.dryRun)
+        void syncService.autoDismissCached()
+    }
     return next
   })
 
   ipcMain.handle(IPC_CHANNELS.saveCustomRules, (_event, rules: CustomRule[]): CustomRule[] => {
     db.saveCustomRules(rules)
     syncService.reEvaluateDryRunBadges()
+    const settings = db.getSettings()
+    if (settings.autoDismissEnabled && !settings.dryRun)
+      void syncService.autoDismissCached()
     return rules
   })
 

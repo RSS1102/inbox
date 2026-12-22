@@ -1,10 +1,11 @@
 <script setup lang="ts">
 import type { ComponentPublicInstance } from 'vue'
-import type { AppSettings, NotificationItem, RepoGroup } from '../../shared/types'
+import type { AppSettings, CustomRule, NotificationItem, RepoGroup } from '../../shared/types'
 import { computed, onBeforeUnmount, shallowRef, useTemplateRef, watch } from 'vue'
 import { GRAPHQL_BATCH_SIZE } from '../../shared/constants'
 import { splitRepoFullName } from '../../shared/filter'
 import { isEnrichableSubject } from '../../shared/leave-refetch'
+import { evaluateNotificationRules } from '../../shared/rules'
 import { useVirtualList } from '../composables/useVirtualList'
 import NotificationRow from './NotificationRow.vue'
 import RepoCountBadge from './RepoCountBadge.vue'
@@ -17,6 +18,7 @@ interface Props {
   highlightedRepo: string | null
   selectedId: string | null
   settings: AppSettings
+  customRules?: CustomRule[]
   grouped: boolean
   syncing: boolean
   enriching: boolean
@@ -127,15 +129,15 @@ const pendingVisibleEnrichIds = computed<string[]>(() => {
       )
 
   const ids: string[] = []
+  const customRules = props.customRules ?? []
+  const canAutoDismiss = props.settings.autoDismissEnabled && !props.settings.dryRun
   for (let i = 0; i < windowItems.length && ids.length < GRAPHQL_BATCH_SIZE; i++) {
     const item = windowItems[i]
-    if (!isEnrichableSubject(item) && item.reason !== 'approval_requested')
-      continue
-    if (item.enrichment?.state === 'merged')
-      continue
-    if (item.enrichment && item.enrichment.updatedAt === item.updatedAt)
-      continue
-    ids.push(item.id)
+    const needsEnrich = (isEnrichableSubject(item) || item.reason === 'approval_requested')
+      && item.enrichment?.state !== 'merged'
+      && (!item.enrichment || item.enrichment.updatedAt !== item.updatedAt)
+    if (needsEnrich || (canAutoDismiss && evaluateNotificationRules(item, props.settings, customRules) !== null))
+      ids.push(item.id)
   }
   return ids
 })

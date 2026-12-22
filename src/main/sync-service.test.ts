@@ -1,6 +1,6 @@
 import type { BranchHeadInfo, NotificationItem, ThreadEnrichment } from '../shared/types'
 import type { BranchHeadTarget, GitHubGateway } from './github-client'
-import { RateLimitedError } from 'forges'
+import { NotFoundError, RateLimitedError } from 'forges'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { getBranchHeadCacheKey } from '../shared/ci-runs'
 import { APPROVAL_WAITING_TTL_MS, MS_PER_DAY } from '../shared/constants'
@@ -3405,5 +3405,341 @@ describe('syncService', () => {
     finally {
       vi.useRealTimers()
     }
+  })
+
+  it('auto-dismisses cached 6d-old ci_activity, stale review, and stale approval items below incremental partial sync stop boundary while keeping unread merged mentions', async () => {
+    vi.useFakeTimers()
+    try {
+      const now = Date.parse('2026-12-22T12:00:00.000Z')
+      vi.setSystemTime(now)
+      const db = makeDb()
+      const sixDaysAgo = new Date(now - 6 * MS_PER_DAY).toISOString()
+
+      const unchangedTail = [
+        makeItem({
+          id: 'tail-1',
+          subjectNumber: 601,
+          reason: 'mention',
+          unread: true,
+          updatedAt: '2026-12-22T11:50:00.000Z',
+        }),
+        makeItem({
+          id: 'tail-2',
+          subjectNumber: 602,
+          reason: 'mention',
+          unread: true,
+          updatedAt: '2026-12-22T11:40:00.000Z',
+        }),
+        makeItem({
+          id: 'tail-3',
+          subjectNumber: 603,
+          reason: 'mention',
+          unread: true,
+          updatedAt: '2026-12-22T11:30:00.000Z',
+        }),
+      ]
+      const newTop = makeItem({
+        id: 'new-top',
+        subjectNumber: 604,
+        reason: 'mention',
+        unread: true,
+        updatedAt: '2026-12-22T12:00:00.000Z',
+      })
+
+      const cachedCiRows: NotificationItem[] = Array.from({ length: 5 }, (_, idx) => ({
+        id: `ci-startup-${idx + 1}`,
+        repoOwner: 'antfu',
+        repoName: 'json-render-ui',
+        repoFullName: 'antfu/json-render-ui',
+        title: 'pulls.review workflow run failed at startup for feat/plugins-ui-sdk branch',
+        reason: 'ci_activity',
+        unread: false,
+        subjectKind: 'check_suite',
+        subjectUrl: 'https://github.com/antfu/json-render-ui/actions',
+        updatedAt: new Date(now - 6 * MS_PER_DAY - idx * 60_000).toISOString(),
+        pinned: false,
+      }))
+      const staleReview = makeItem({
+        id: 'stale-review-deep',
+        subjectNumber: 520,
+        reason: 'review_requested',
+        unread: true,
+        updatedAt: sixDaysAgo,
+      })
+      const staleApproval: NotificationItem = {
+        id: 'stale-approval-deep',
+        repoOwner: 'antfu',
+        repoName: 'json-render-ui',
+        repoFullName: 'antfu/json-render-ui',
+        title: 'github-actions[bot] requested your review to deploy to production',
+        reason: 'approval_requested',
+        unread: true,
+        subjectKind: 'other',
+        subjectUrl: 'https://github.com/antfu/json-render-ui/actions/runs/999',
+        updatedAt: sixDaysAgo,
+        pinned: false,
+      }
+      const unreadMergedMention = makeItem({
+        id: 'pr-527',
+        repoOwner: 'antfu',
+        repoName: 'json-render-ui',
+        repoFullName: 'antfu/json-render-ui',
+        title: 'fix(json-render-ui): avoid writing the view index on startup',
+        reason: 'mention',
+        unread: true,
+        subjectKind: 'pull_request',
+        subjectNumber: 527,
+        subjectUrl: 'https://github.com/antfu/json-render-ui/pull/527',
+        updatedAt: sixDaysAgo,
+        enrichment: {
+          state: 'merged',
+          fetchedAt: now,
+          updatedAt: sixDaysAgo,
+        },
+      })
+
+      // Seed SQLite as if these old items were left cached from before a rule was enabled or after a prior rate limit
+      db.replaceNotifications([
+        ...unchangedTail,
+        ...cachedCiRows,
+        staleReview,
+        staleApproval,
+        unreadMergedMention,
+      ])
+      db.setKv('last_full_sync_at', new Date(now - 10 * 60_000).toISOString())
+      db.setKv('notifications_etag', '"etag-1"')
+
+      const markDone = vi.fn().mockResolvedValue(undefined)
+      const enrichThreads = vi.fn().mockResolvedValue(new Map())
+      const gateway: GitHubGateway = {
+        getViewer: vi.fn().mockResolvedValue({ login: 'antfu' }),
+        listAllNotifications: vi.fn().mockImplementation(async (options) => {
+          const deltaPage = [newTop, ...unchangedTail]
+          options?.onPage?.(deltaPage, 1)
+          expect(options?.shouldStopAfterPage?.(deltaPage, 1)).toBe(true)
+          return {
+            items: deltaPage,
+            throttled: false,
+            partial: true,
+            etag: '"etag-2"',
+          }
+        }),
+        enrichThreads,
+        markRead: vi.fn().mockResolvedValue(undefined),
+        markDone,
+        unsubscribe: vi.fn().mockResolvedValue(undefined),
+      }
+
+      const service = new SyncService(db, {
+        onNotifications: vi.fn(),
+        onDismissed: vi.fn(),
+        onSyncStatus: vi.fn(),
+        onUnreadCount: vi.fn(),
+      }, { mutationPacingMs: 0 })
+      service.setGateway(gateway)
+
+      await service.sync(false)
+      service.stopPolling()
+
+      expect(enrichThreads).not.toHaveBeenCalled()
+      expect(markDone.mock.calls.map(c => c[0]).sort()).toEqual([
+        'ci-startup-1',
+        'ci-startup-2',
+        'ci-startup-3',
+        'ci-startup-4',
+        'ci-startup-5',
+        'stale-approval-deep',
+        'stale-review-deep',
+      ])
+      expect(db.getNotifications().map(i => i.id)).toEqual([
+        'new-top',
+        'tail-1',
+        'tail-2',
+        'tail-3',
+        'pr-527',
+      ])
+    }
+    finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('auto-dismisses cached ci_activity items on throttled sync, after rate-limit recovery, and on autoDismissCached rule toggle', async () => {
+    vi.useFakeTimers()
+    try {
+      const now = Date.parse('2026-12-22T12:00:00.000Z')
+      vi.setSystemTime(now)
+      const db = makeDb()
+      const sixDaysAgo = new Date(now - 6 * MS_PER_DAY).toISOString()
+
+      // Start with ciActivity and staleReviewOrCi disabled so cached CI items stay in SQLite
+      const baseSettings = db.getSettings()
+      db.saveSettings({
+        ...baseSettings,
+        presets: {
+          ...baseSettings.presets,
+          ciActivity: false,
+          outdatedCi: false,
+          staleReviewOrCi: false,
+        },
+      })
+
+      const ci1: NotificationItem = {
+        id: 'ci-toggle-1',
+        repoOwner: 'antfu',
+        repoName: 'json-render-ui',
+        repoFullName: 'antfu/json-render-ui',
+        title: 'pulls.review workflow run failed at startup for feat/plugins-ui-sdk branch',
+        reason: 'ci_activity',
+        unread: false,
+        subjectKind: 'check_suite',
+        subjectUrl: 'https://github.com/antfu/json-render-ui/actions',
+        updatedAt: sixDaysAgo,
+        pinned: false,
+      }
+      const ci2: NotificationItem = {
+        ...ci1,
+        id: 'ci-toggle-2',
+      }
+      const ciPinned: NotificationItem = {
+        ...ci1,
+        id: 'ci-toggle-pinned',
+      }
+      db.setPinned('ci-toggle-pinned', true)
+      db.replaceNotifications([ci1, ci2, ciPinned])
+
+      const resetAt = new Date(now + 60_000)
+      let failWithRateLimit = true
+      const markDone = vi.fn().mockImplementation(async (id: string) => {
+        if (failWithRateLimit && id === 'ci-toggle-2')
+          throw new RateLimitedError('API rate limit exceeded', 403, '', { resetAt })
+      })
+      const gateway: GitHubGateway = {
+        getViewer: vi.fn().mockResolvedValue({ login: 'antfu' }),
+        listAllNotifications: vi.fn().mockResolvedValue({
+          items: [],
+          throttled: true,
+          nextPollAt: new Date(now + 120_000).toISOString(),
+        }),
+        enrichThreads: vi.fn().mockResolvedValue(new Map()),
+        markRead: vi.fn().mockResolvedValue(undefined),
+        markDone,
+        unsubscribe: vi.fn().mockResolvedValue(undefined),
+      }
+
+      const service = new SyncService(db, {
+        onNotifications: vi.fn(),
+        onDismissed: vi.fn(),
+        onSyncStatus: vi.fn(),
+        onUnreadCount: vi.fn(),
+      }, { mutationPacingMs: 0 })
+      service.setGateway(gateway)
+      service.stopPolling()
+
+      // User enables ciActivity in Settings -> autoDismissCached() runs immediately
+      db.saveSettings({
+        ...db.getSettings(),
+        presets: {
+          ...db.getSettings().presets,
+          ciActivity: true,
+        },
+      })
+      await service.autoDismissCached()
+
+      // ci-toggle-1 dismissed, ci-toggle-2 hit rate limit, ci-toggle-pinned protected
+      expect(db.getNotifications().map(i => i.id).sort()).toEqual(['ci-toggle-2', 'ci-toggle-pinned'])
+
+      // While rate-limited, autoDismissCached() and enrichItems() make 0 API calls
+      markDone.mockClear()
+      await service.autoDismissCached()
+      await service.enrichItems(['ci-toggle-2'])
+      expect(markDone).not.toHaveBeenCalled()
+
+      // After rate limit expires, even a throttled sync drains remaining cached ci_activity items
+      vi.setSystemTime(resetAt.getTime() + 1000)
+      failWithRateLimit = false
+      await service.sync(false)
+      service.stopPolling()
+
+      expect(markDone).toHaveBeenCalledTimes(1)
+      expect(markDone).toHaveBeenCalledWith('ci-toggle-2')
+      expect(db.getNotifications().map(i => i.id)).toEqual(['ci-toggle-pinned'])
+    }
+    finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('evaluates non-enrichable cached ci_activity items in enrichItems with 0 GraphQL calls and treats 404 markDone as already done', async () => {
+    const db = makeDb()
+    const now = Date.now()
+    const sixDaysAgo = new Date(now - 6 * MS_PER_DAY).toISOString()
+
+    const ciLive: NotificationItem = {
+      id: 'ci-lazy-1',
+      repoOwner: 'antfu',
+      repoName: 'json-render-ui',
+      repoFullName: 'antfu/json-render-ui',
+      title: 'pulls.review workflow run failed at startup for feat/plugins-ui-sdk branch',
+      reason: 'ci_activity',
+      unread: false,
+      subjectKind: 'check_suite',
+      subjectUrl: 'https://github.com/antfu/json-render-ui/actions',
+      updatedAt: sixDaysAgo,
+      pinned: false,
+    }
+    const ciAlreadyGone: NotificationItem = {
+      ...ciLive,
+      id: 'ci-lazy-404',
+    }
+    const unreadMergedMention = makeItem({
+      id: 'pr-527-lazy',
+      repoOwner: 'antfu',
+      repoName: 'json-render-ui',
+      repoFullName: 'antfu/json-render-ui',
+      title: 'fix(json-render-ui): avoid writing the view index on startup',
+      reason: 'mention',
+      unread: true,
+      subjectKind: 'pull_request',
+      subjectNumber: 527,
+      subjectUrl: 'https://github.com/antfu/json-render-ui/pull/527',
+      updatedAt: sixDaysAgo,
+      enrichment: {
+        state: 'merged',
+        fetchedAt: now,
+        updatedAt: sixDaysAgo,
+      },
+    })
+    db.setEnrichment(getEnrichmentCacheKey(unreadMergedMention)!, unreadMergedMention.enrichment!)
+    db.replaceNotifications([ciLive, ciAlreadyGone, unreadMergedMention])
+
+    const markDone = vi.fn().mockImplementation(async (id: string) => {
+      if (id === 'ci-lazy-404')
+        throw new NotFoundError('Not Found', 404, '')
+    })
+    const enrichThreads = vi.fn().mockResolvedValue(new Map())
+    const gateway: GitHubGateway = {
+      getViewer: vi.fn().mockResolvedValue({ login: 'antfu' }),
+      listAllNotifications: vi.fn().mockResolvedValue({ items: [], throttled: false }),
+      enrichThreads,
+      markRead: vi.fn().mockResolvedValue(undefined),
+      markDone,
+      unsubscribe: vi.fn().mockResolvedValue(undefined),
+    }
+
+    const service = new SyncService(db, {
+      onNotifications: vi.fn(),
+      onDismissed: vi.fn(),
+      onSyncStatus: vi.fn(),
+      onUnreadCount: vi.fn(),
+    }, { mutationPacingMs: 0 })
+    service.setGateway(gateway)
+    service.stopPolling()
+
+    await service.enrichItems(['ci-lazy-1', 'ci-lazy-404', 'pr-527-lazy'])
+
+    expect(enrichThreads).not.toHaveBeenCalled()
+    expect(markDone.mock.calls.map(c => c[0]).sort()).toEqual(['ci-lazy-1', 'ci-lazy-404'])
+    expect(db.getNotifications().map(i => i.id)).toEqual(['pr-527-lazy'])
   })
 })
