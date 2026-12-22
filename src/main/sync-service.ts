@@ -1,5 +1,8 @@
 // @env node
 import type {
+  AppSettings,
+  BranchHeadInfo,
+  CustomRule,
   DismissedEntry,
   NotificationItem,
   RuleAction,
@@ -8,8 +11,9 @@ import type {
   ThreadEnrichment,
 } from '../shared/types'
 import type { AppDatabase } from './database'
-import type { GitHubGateway, RateLimitSnapshot } from './github-client'
+import type { BranchHeadTarget, GitHubGateway, RateLimitSnapshot } from './github-client'
 import {
+  BRANCH_HEAD_TTL_MS,
   DEFAULT_POLL_INTERVAL_MS,
   ENRICHMENT_CLOSED_TTL_MS,
   ENRICHMENT_TTL_MS,
@@ -22,7 +26,14 @@ import {
 } from '../shared/constants'
 import { getUpdatedAtMs, sortNotificationsByDate } from '../shared/filter'
 import { extractRateLimitResetAt, isRateLimitError } from '../shared/rate-limit'
-import { evaluateNotificationRules, evaluateSupersededReleases } from '../shared/rules'
+import {
+  evaluateNotificationRules,
+  evaluateOutdatedCiRuns,
+  evaluateSupersededReleases,
+  getBranchHeadCacheKey,
+  isCiActivityNotification,
+  parseCiRunTitle,
+} from '../shared/rules'
 import { stripNotificationReferrer } from '../shared/url'
 import { getEnrichmentCacheKey } from './github-client'
 
@@ -54,6 +65,27 @@ export function isEnrichmentCacheFresh(
     ? ENRICHMENT_CLOSED_TTL_MS
     : ENRICHMENT_TTL_MS
   return now - cached.fetchedAt < ttl
+}
+
+export function isBranchHeadCacheFresh(
+  cached: BranchHeadInfo | null | undefined,
+  now: number,
+): boolean {
+  if (!cached)
+    return false
+  return now - cached.fetchedAt < BRANCH_HEAD_TTL_MS
+}
+
+function collectCiBranchKeys(items: Iterable<NotificationItem>): string[] {
+  const keys: string[] = []
+  for (const item of items) {
+    if (!isCiActivityNotification(item))
+      continue
+    const parsed = parseCiRunTitle(item.title)
+    if (parsed)
+      keys.push(getBranchHeadCacheKey(item.repoFullName, parsed.branch))
+  }
+  return keys
 }
 
 export function shouldStopIncrementalPagination(
@@ -337,10 +369,16 @@ interface SyncPipelineHost {
   onRateLimitError: (error: unknown) => Promise<void>
 }
 
+interface CollectionRuleMatches {
+  supersededReleases?: ReadonlyMap<string, RuleMatch>
+  outdatedCi?: ReadonlyMap<string, RuleMatch>
+}
+
 class SyncPipeline {
   readonly fetchedById = new Map<string, NotificationItem>()
   private readonly seenIds = new Set<string>()
   private readonly enqueuedCacheKeys = new Set<string>()
+  private readonly enqueuedBranchKeys = new Set<string>()
   private readonly enqueuedDismissIds = new Set<string>()
   private listFinished = false
   private partialStopBoundaryMs: number | null = null
@@ -438,6 +476,27 @@ class SyncPipeline {
     return evaluateSupersededReleases(releases, settings)
   }
 
+  private computeOutdatedCi(pinnedIds: ReadonlySet<string>): Map<string, RuleMatch> {
+    const settings = this.host.db.getSettings()
+    if (!settings.autoDismissEnabled || !settings.presets.outdatedCi || settings.presets.ciActivity)
+      return new Map()
+
+    const ciItems: NotificationItem[] = []
+    for (const candidate of this.fetchedById.values()) {
+      if (!isCiActivityNotification(candidate) || this.host.syncRemovedIds.has(candidate.id))
+        continue
+      ciItems.push(this.host.applySingleLocalMutation(candidate, pinnedIds))
+    }
+    if (ciItems.length === 0)
+      return new Map()
+
+    const branchKeys = collectCiBranchKeys(ciItems)
+    const branchHeads = branchKeys.length > 0
+      ? this.host.db.getBranchHeads(branchKeys)
+      : undefined
+    return evaluateOutdatedCiRuns(ciItems, settings, branchHeads)
+  }
+
   private reEvaluateExistingReleases(
     newIds: ReadonlySet<string>,
     supersededReleases: ReadonlyMap<string, RuleMatch>,
@@ -445,8 +504,44 @@ class SyncPipeline {
     for (const existing of this.fetchedById.values()) {
       if (existing.subjectKind !== 'release' || newIds.has(existing.id) || this.host.syncRemovedIds.has(existing.id))
         continue
-      this.evaluateAndEnqueueItem(existing, false, supersededReleases)
+      this.evaluateAndEnqueueItem(existing, false, { supersededReleases })
     }
+  }
+
+  private reEvaluateExistingCiRuns(
+    newIds: ReadonlySet<string>,
+    outdatedCi: ReadonlyMap<string, RuleMatch>,
+  ): void {
+    for (const existing of this.fetchedById.values()) {
+      if (!isCiActivityNotification(existing) || newIds.has(existing.id) || this.host.syncRemovedIds.has(existing.id))
+        continue
+      this.evaluateAndEnqueueItem(existing, false, { outdatedCi })
+    }
+  }
+
+  private computeCollectionMatches(
+    hasRelease: boolean,
+    hasCi: boolean,
+    pinnedIds: ReadonlySet<string>,
+  ): CollectionRuleMatches {
+    return {
+      supersededReleases: hasRelease
+        ? this.computeSupersededReleases(pinnedIds)
+        : undefined,
+      outdatedCi: hasCi
+        ? this.computeOutdatedCi(pinnedIds)
+        : undefined,
+    }
+  }
+
+  private reEvaluateCollectionItems(
+    excludeIds: ReadonlySet<string>,
+    collectionMatches: CollectionRuleMatches,
+  ): void {
+    if (collectionMatches.supersededReleases)
+      this.reEvaluateExistingReleases(excludeIds, collectionMatches.supersededReleases)
+    if (collectionMatches.outdatedCi)
+      this.reEvaluateExistingCiRuns(excludeIds, collectionMatches.outdatedCi)
   }
 
   private dispatchIngestedItems(
@@ -454,32 +549,34 @@ class SyncPipeline {
     toEnrich: NotificationItem[],
     newIds: ReadonlySet<string>,
     hasNewRelease: boolean,
+    hasNewCi: boolean,
     pinnedIds: ReadonlySet<string>,
   ): void {
-    const supersededReleases = hasNewRelease
-      ? this.computeSupersededReleases(pinnedIds)
-      : undefined
+    const collectionMatches = this.computeCollectionMatches(hasNewRelease, hasNewCi, pinnedIds)
     for (const entry of readyForRules)
-      this.evaluateAndEnqueueItem(entry.item, entry.skippedEnrichment, supersededReleases)
-    if (supersededReleases)
-      this.reEvaluateExistingReleases(newIds, supersededReleases)
+      this.evaluateAndEnqueueItem(entry.item, entry.skippedEnrichment, collectionMatches)
+    this.reEvaluateCollectionItems(newIds, collectionMatches)
     if (toEnrich.length > 0)
       this.enqueueEnrichment(toEnrich)
   }
 
-  evaluatePreservedCachedReleases(): void {
-    if (this.partialStopBoundaryMs === null)
-      return
-
-    const pinnedIds = this.host.db.getPinnedIds()
+  private promotePreservedCachedItems(pinnedIds: ReadonlySet<string>): {
+    promoted: NotificationItem[]
+    hasRelease: boolean
+    hasCi: boolean
+  } {
+    const boundaryMs = this.partialStopBoundaryMs!
     const promoted: NotificationItem[] = []
+    let hasRelease = false
+    let hasCi = false
+
     for (const cached of this.cachedItems) {
-      if (cached.subjectKind !== 'release')
-        continue
-      if (this.seenIds.has(cached.id) || this.host.syncRemovedIds.has(cached.id))
+      const isRelease = cached.subjectKind === 'release'
+      const isCi = isCiActivityNotification(cached)
+      if ((!isRelease && !isCi) || this.seenIds.has(cached.id) || this.host.syncRemovedIds.has(cached.id))
         continue
       const ts = getUpdatedAtMs(cached)
-      if (!Number.isNaN(ts) && ts > this.partialStopBoundaryMs)
+      if (!Number.isNaN(ts) && ts > boundaryMs)
         continue
       this.seenIds.add(cached.id)
       const item: NotificationItem = {
@@ -488,16 +585,145 @@ class SyncPipeline {
       }
       this.fetchedById.set(item.id, item)
       promoted.push(item)
+      hasRelease ||= isRelease
+      hasCi ||= isCi
     }
 
+    return { promoted, hasRelease, hasCi }
+  }
+
+  evaluatePreservedCachedCollectionItems(): void {
+    if (this.partialStopBoundaryMs === null)
+      return
+
+    const pinnedIds = this.host.db.getPinnedIds()
+    const { promoted, hasRelease, hasCi } = this.promotePreservedCachedItems(pinnedIds)
     if (promoted.length === 0)
       return
 
-    const supersededReleases = this.computeSupersededReleases(pinnedIds)
+    const collectionMatches = this.computeCollectionMatches(hasRelease, hasCi, pinnedIds)
     const promotedIds = new Set(promoted.map(item => item.id))
     for (const item of promoted)
-      this.evaluateAndEnqueueItem(item, false, supersededReleases)
-    this.reEvaluateExistingReleases(promotedIds, supersededReleases)
+      this.evaluateAndEnqueueItem(item, false, collectionMatches)
+    this.reEvaluateCollectionItems(promotedIds, collectionMatches)
+  }
+
+  private resolveBranchHeadTarget(
+    item: NotificationItem,
+    ctx: {
+      pinnedIds: ReadonlySet<string>
+      settings: AppSettings
+      customRules: CustomRule[]
+      outdatedCi: ReadonlyMap<string, RuleMatch>
+      now: number
+    },
+  ): { cacheKey: string, target: BranchHeadTarget } | null {
+    if (!isCiActivityNotification(item) || this.host.syncRemovedIds.has(item.id))
+      return null
+    const current = this.host.applySingleLocalMutation(item, ctx.pinnedIds)
+    if (current.pinned || ctx.outdatedCi.has(current.id))
+      return null
+    if (evaluateNotificationRules(current, ctx.settings, ctx.customRules, ctx.now))
+      return null
+    const parsed = parseCiRunTitle(current.title)
+    if (!parsed || !current.repoOwner || !current.repoName)
+      return null
+    const cacheKey = getBranchHeadCacheKey(current.repoFullName, parsed.branch)
+    if (this.enqueuedBranchKeys.has(cacheKey))
+      return null
+    return {
+      cacheKey,
+      target: {
+        repoOwner: current.repoOwner,
+        repoName: current.repoName,
+        repoFullName: current.repoFullName,
+        branch: parsed.branch,
+      },
+    }
+  }
+
+  private collectStaleBranchTargets(now: number): BranchHeadTarget[] {
+    const settings = this.host.db.getSettings()
+    if (!settings.autoDismissEnabled || !settings.presets.outdatedCi || settings.presets.ciActivity)
+      return []
+
+    const pinnedIds = this.host.db.getPinnedIds()
+    const customRules = this.host.db.getCustomRules()
+    const outdatedCi = this.computeOutdatedCi(pinnedIds)
+    const ctx = {
+      pinnedIds,
+      settings,
+      customRules,
+      outdatedCi,
+      now,
+    }
+    const candidateTargets = new Map<string, BranchHeadTarget>()
+
+    for (const item of this.fetchedById.values()) {
+      const resolved = this.resolveBranchHeadTarget(item, ctx)
+      if (resolved && !candidateTargets.has(resolved.cacheKey))
+        candidateTargets.set(resolved.cacheKey, resolved.target)
+    }
+
+    if (candidateTargets.size === 0)
+      return []
+
+    const cached = this.host.db.getBranchHeads(candidateTargets.keys())
+    const stale: BranchHeadTarget[] = []
+    for (const [cacheKey, target] of candidateTargets.entries()) {
+      if (!isBranchHeadCacheFresh(cached.get(cacheKey), now)) {
+        this.enqueuedBranchKeys.add(cacheKey)
+        stale.push(target)
+      }
+    }
+    return stale
+  }
+
+  enqueueOutdatedCiBranchChecks(): void {
+    if (!this.host.gateway.fetchBranchHeads)
+      return
+    const now = Date.now()
+    if (isGraphQLBudgetCritical(this.host.gateway.getRateLimitSnapshot?.(), now))
+      return
+
+    const staleTargets = this.collectStaleBranchTargets(now)
+    if (staleTargets.length === 0)
+      return
+
+    for (const chunk of chunkItems(staleTargets, GRAPHQL_BATCH_SIZE))
+      this.enrichmentQueue.enqueue(() => this.runBranchHeadChunk(chunk))
+  }
+
+  private async runBranchHeadChunk(chunk: BranchHeadTarget[]): Promise<void> {
+    const fetchBranchHeads = this.host.gateway.fetchBranchHeads
+    if (!fetchBranchHeads || isGraphQLBudgetCritical(this.host.gateway.getRateLimitSnapshot?.(), Date.now()))
+      return
+
+    let fetched: Map<string, BranchHeadInfo>
+    try {
+      fetched = await fetchBranchHeads(chunk)
+    }
+    catch (error) {
+      if (isRateLimitError(error)) {
+        this.enrichmentQueue.cancel()
+        await this.host.onRateLimitError(error)
+      }
+      return
+    }
+
+    if (fetched.size === 0)
+      return
+
+    this.host.db.setBranchHeads(fetched.entries())
+    const pinnedIds = this.host.db.getPinnedIds()
+    const outdatedCi = this.computeOutdatedCi(pinnedIds)
+    for (const item of this.fetchedById.values()) {
+      if (!isCiActivityNotification(item) || this.host.syncRemovedIds.has(item.id))
+        continue
+      this.evaluateAndEnqueueItem(item, false, { outdatedCi })
+    }
+    if (this.dirtyNotifications)
+      this.scheduleFlush()
   }
 
   ingest(rawItems: NotificationItem[], emitImmediately: boolean): void {
@@ -512,6 +738,7 @@ class SyncPipeline {
     const toEnrich: NotificationItem[] = []
     const newIds = new Set<string>()
     let hasNewRelease = false
+    let hasNewCi = false
 
     for (const rawItem of freshItems) {
       const { item, needsFetch } = hydrateItemEnrichment(rawItem, cachedEnrichments, pinnedIds, now)
@@ -519,6 +746,8 @@ class SyncPipeline {
       newIds.add(item.id)
       if (item.subjectKind === 'release')
         hasNewRelease = true
+      if (isCiActivityNotification(item))
+        hasNewCi = true
 
       if (!needsFetch)
         readyForRules.push({ item, skippedEnrichment: false })
@@ -535,7 +764,19 @@ class SyncPipeline {
       this.host.emitNotifications(visible, true)
     }
 
-    this.dispatchIngestedItems(readyForRules, toEnrich, newIds, hasNewRelease, pinnedIds)
+    this.dispatchIngestedItems(readyForRules, toEnrich, newIds, hasNewRelease, hasNewCi, pinnedIds)
+  }
+
+  private loadCachedEnrichments(items: NotificationItem[]): Map<string, ThreadEnrichment> {
+    const cacheKeys: string[] = []
+    for (const rawItem of items) {
+      const key = getEnrichmentCacheKey(rawItem)
+      if (key)
+        cacheKeys.push(key)
+    }
+    return cacheKeys.length > 0
+      ? this.host.db.getEnrichments(cacheKeys)
+      : new Map<string, ThreadEnrichment>()
   }
 
   async autoDismissCached(): Promise<void> {
@@ -547,17 +788,10 @@ class SyncPipeline {
     this.listFinished = true
     this.partialStopBoundaryMs = null
 
-    const cacheKeys: string[] = []
-    for (const rawItem of this.cachedItems) {
-      const key = getEnrichmentCacheKey(rawItem)
-      if (key)
-        cacheKeys.push(key)
-    }
-    const cachedEnrichments = cacheKeys.length > 0
-      ? this.host.db.getEnrichments(cacheKeys)
-      : new Map<string, ThreadEnrichment>()
+    const cachedEnrichments = this.loadCachedEnrichments(this.cachedItems)
     const ready: Array<{ item: NotificationItem, skippedEnrichment: boolean }> = []
     let hasRelease = false
+    let hasCi = false
 
     for (const rawItem of this.cachedItems) {
       if (this.seenIds.has(rawItem.id) || this.host.syncRemovedIds.has(rawItem.id))
@@ -566,16 +800,17 @@ class SyncPipeline {
       const { item, needsFetch } = hydrateItemEnrichment(rawItem, cachedEnrichments, pinnedIds, now)
       const hasFreshInline = isEnrichmentCacheFresh(rawItem.enrichment, rawItem.updatedAt, now)
       this.fetchedById.set(item.id, item)
-      if (item.subjectKind === 'release')
-        hasRelease = true
+      hasRelease ||= item.subjectKind === 'release'
+      hasCi ||= isCiActivityNotification(item)
       ready.push({ item, skippedEnrichment: needsFetch && !hasFreshInline })
     }
 
-    const supersededReleases = hasRelease
-      ? this.computeSupersededReleases(pinnedIds)
-      : undefined
+    const collectionMatches = this.computeCollectionMatches(hasRelease, hasCi, pinnedIds)
     for (const entry of ready)
-      this.evaluateAndEnqueueItem(entry.item, entry.skippedEnrichment, supersededReleases)
+      this.evaluateAndEnqueueItem(entry.item, entry.skippedEnrichment, collectionMatches)
+
+    if (hasCi)
+      this.enqueueOutdatedCiBranchChecks()
 
     if (this.hasPendingWork())
       await this.drainAll()
@@ -677,7 +912,7 @@ class SyncPipeline {
     item: NotificationItem,
     skippedEnrichment: boolean,
     now: number,
-    supersededReleases?: ReadonlyMap<string, RuleMatch>,
+    collectionMatches?: CollectionRuleMatches,
   ): { match: RuleMatch | null, dryRun: boolean } {
     const pinnedIds = this.host.db.getPinnedIds()
     const current = this.host.applySingleLocalMutation(item, pinnedIds)
@@ -688,8 +923,12 @@ class SyncPipeline {
       : current
     let match = evaluateNotificationRules(evalTarget, settings, customRules, now)
     if (!match && current.subjectKind === 'release') {
-      const releaseMatches = supersededReleases ?? this.computeSupersededReleases(pinnedIds)
+      const releaseMatches = collectionMatches?.supersededReleases ?? this.computeSupersededReleases(pinnedIds)
       match = releaseMatches.get(current.id) ?? null
+    }
+    if (!match && isCiActivityNotification(current)) {
+      const ciMatches = collectionMatches?.outdatedCi ?? this.computeOutdatedCi(pinnedIds)
+      match = ciMatches.get(current.id) ?? null
     }
     return {
       match,
@@ -718,12 +957,12 @@ class SyncPipeline {
   private evaluateAndEnqueueItem(
     item: NotificationItem,
     skippedEnrichment: boolean,
-    supersededReleases?: ReadonlyMap<string, RuleMatch>,
+    collectionMatches?: CollectionRuleMatches,
   ): void {
     if (this.host.syncRemovedIds.has(item.id))
       return
 
-    const { match, dryRun } = this.evaluateItem(item, skippedEnrichment, Date.now(), supersededReleases)
+    const { match, dryRun } = this.evaluateItem(item, skippedEnrichment, Date.now(), collectionMatches)
     if (!match || dryRun) {
       this.applyNonDismissOutcome(item, match, dryRun, false)
       return
@@ -1158,7 +1397,8 @@ export class SyncService {
 
       pipeline.ingest(listResult.items, false)
       pipeline.markListFinished(Boolean(listResult.partial))
-      pipeline.evaluatePreservedCachedReleases()
+      pipeline.evaluatePreservedCachedCollectionItems()
+      pipeline.enqueueOutdatedCiBranchChecks()
       await this.finalizeSyncPipeline(pipeline, Boolean(listResult.partial), nextPollAt)
     }
     catch (error) {
@@ -1215,9 +1455,17 @@ export class SyncService {
       if (!settings.dryRun || !settings.autoDismissEnabled)
         return items.map(item => ({ ...item, dryRunMatch: undefined }))
       const supersededReleases = evaluateSupersededReleases(items, settings)
+      const branchKeys = settings.presets.outdatedCi && !settings.presets.ciActivity
+        ? collectCiBranchKeys(items)
+        : []
+      const branchHeads = branchKeys.length > 0
+        ? this.db.getBranchHeads(branchKeys)
+        : undefined
+      const outdatedCi = evaluateOutdatedCiRuns(items, settings, branchHeads)
       return items.map((item) => {
         const match = evaluateNotificationRules(item, settings, customRules, now)
           ?? supersededReleases.get(item.id)
+          ?? outdatedCi.get(item.id)
           ?? null
         return { ...item, dryRunMatch: match ?? undefined }
       })

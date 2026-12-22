@@ -2,6 +2,7 @@
 import type { StatementSync } from 'node:sqlite'
 import type {
   AppSettings,
+  BranchHeadInfo,
   CustomRule,
   DismissedEntry,
   NotificationItem,
@@ -45,6 +46,8 @@ export class AppDatabase {
   private readonly stmtDeleteNotification: StatementSync
   private readonly stmtGetEnrichment: StatementSync
   private readonly stmtSetEnrichment: StatementSync
+  private readonly stmtGetBranchHead: StatementSync
+  private readonly stmtSetBranchHead: StatementSync
   private readonly stmtGetDismissedLog: StatementSync
   private readonly stmtInsertDismissed: StatementSync
   private readonly stmtPruneDismissed: StatementSync
@@ -78,6 +81,8 @@ export class AppDatabase {
     this.stmtDeleteNotification = this.db.prepare('DELETE FROM notifications WHERE id = ?')
     this.stmtGetEnrichment = this.db.prepare('SELECT payload FROM thread_enrichment WHERE cache_key = ?')
     this.stmtSetEnrichment = this.db.prepare('INSERT INTO thread_enrichment (cache_key, payload, fetched_at) VALUES (?, ?, ?) ON CONFLICT(cache_key) DO UPDATE SET payload = excluded.payload, fetched_at = excluded.fetched_at')
+    this.stmtGetBranchHead = this.db.prepare('SELECT payload FROM branch_heads WHERE cache_key = ?')
+    this.stmtSetBranchHead = this.db.prepare('INSERT INTO branch_heads (cache_key, payload, fetched_at) VALUES (?, ?, ?) ON CONFLICT(cache_key) DO UPDATE SET payload = excluded.payload, fetched_at = excluded.fetched_at')
     this.stmtGetDismissedLog = this.db.prepare('SELECT payload FROM dismissed_log ORDER BY dismissed_at DESC LIMIT ?')
     this.stmtInsertDismissed = this.db.prepare('INSERT INTO dismissed_log (id, notification_id, payload, dismissed_at) VALUES (?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET payload = excluded.payload, dismissed_at = excluded.dismissed_at')
     this.stmtPruneDismissed = this.db.prepare(`
@@ -104,6 +109,12 @@ export class AppDatabase {
       CREATE INDEX IF NOT EXISTS idx_notifications_updated_at ON notifications (updated_at DESC);
 
       CREATE TABLE IF NOT EXISTS thread_enrichment (
+        cache_key TEXT PRIMARY KEY,
+        payload TEXT NOT NULL,
+        fetched_at INTEGER NOT NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS branch_heads (
         cache_key TEXT PRIMARY KEY,
         payload TEXT NOT NULL,
         fetched_at INTEGER NOT NULL
@@ -365,6 +376,42 @@ export class AppDatabase {
     this.runInTransaction(() => {
       for (const [cacheKey, enrichment] of list)
         this.stmtSetEnrichment.run(cacheKey, JSON.stringify(enrichment), enrichment.fetchedAt)
+    })
+  }
+
+  getBranchHead(cacheKey: string): BranchHeadInfo | null {
+    const row = this.stmtGetBranchHead.get(cacheKey) as { payload: string } | undefined
+    if (!row)
+      return null
+    try {
+      return JSON.parse(row.payload) as BranchHeadInfo
+    }
+    catch {
+      return null
+    }
+  }
+
+  getBranchHeads(cacheKeys: Iterable<string>): Map<string, BranchHeadInfo> {
+    const results = new Map<string, BranchHeadInfo>()
+    for (const key of cacheKeys) {
+      if (results.has(key))
+        continue
+      const cached = this.getBranchHead(key)
+      if (cached)
+        results.set(key, cached)
+    }
+    return results
+  }
+
+  setBranchHeads(entries: Iterable<[string, BranchHeadInfo]>): void {
+    const list = Array.isArray(entries)
+      ? entries
+      : Array.from(entries)
+    if (list.length === 0)
+      return
+    this.runInTransaction(() => {
+      for (const [cacheKey, head] of list)
+        this.stmtSetBranchHead.run(cacheKey, JSON.stringify(head), head.fetchedAt)
     })
   }
 

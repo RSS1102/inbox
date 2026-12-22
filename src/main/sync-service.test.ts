@@ -1,11 +1,13 @@
-import type { NotificationItem, ThreadEnrichment } from '../shared/types'
-import type { GitHubGateway } from './github-client'
+import type { BranchHeadInfo, NotificationItem, ThreadEnrichment } from '../shared/types'
+import type { BranchHeadTarget, GitHubGateway } from './github-client'
 import { RateLimitedError } from 'forges'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { getBranchHeadCacheKey } from '../shared/ci-runs'
 import { AppDatabase } from './database'
 import { getEnrichmentCacheKey } from './github-client'
 import {
   computeNextPollDelayMs,
+  isBranchHeadCacheFresh,
   isEnrichmentCacheFresh,
   shouldStopIncrementalPagination,
   SyncService,
@@ -2127,5 +2129,362 @@ describe('syncService', () => {
     expect(markDone).toHaveBeenCalledWith('rel-old-deep')
     expect(db.getNotifications().map(i => i.id)).toEqual(['rel-new-top', 't1', 't2', 't3'])
     expect(db.getDismissedLog()[0]?.ruleId).toBe('preset:older-releases')
+  })
+
+  it('makes zero branch HEAD API calls when presets.ciActivity is enabled', async () => {
+    const db = makeDb()
+    const ciRun: NotificationItem = {
+      id: 'ci-1',
+      repoOwner: 'antfu',
+      repoName: 'eslint-config',
+      repoFullName: 'antfu/eslint-config',
+      title: 'CI workflow run failed for main branch',
+      reason: 'ci_activity',
+      unread: true,
+      subjectKind: 'check_suite',
+      subjectUrl: 'https://github.com/antfu/eslint-config/actions',
+      updatedAt: '2026-12-22T10:00:00.000Z',
+      pinned: false,
+    }
+
+    const markDone = vi.fn().mockResolvedValue(undefined)
+    const fetchBranchHeads = vi.fn().mockResolvedValue(new Map())
+    const gateway: GitHubGateway = {
+      getViewer: vi.fn().mockResolvedValue({ login: 'antfu' }),
+      listAllNotifications: vi.fn().mockResolvedValue({
+        items: [ciRun],
+        throttled: false,
+      }),
+      enrichThreads: vi.fn().mockResolvedValue(new Map()),
+      fetchBranchHeads,
+      markRead: vi.fn().mockResolvedValue(undefined),
+      markDone,
+      unsubscribe: vi.fn().mockResolvedValue(undefined),
+    }
+
+    const service = new SyncService(db, {
+      onNotifications: vi.fn(),
+      onDismissed: vi.fn(),
+      onSyncStatus: vi.fn(),
+      onUnreadCount: vi.fn(),
+    })
+    service.setGateway(gateway)
+
+    await service.sync(true)
+    service.stopPolling()
+
+    expect(fetchBranchHeads).not.toHaveBeenCalled()
+    expect(markDone).toHaveBeenCalledWith('ci-1')
+    expect(db.getDismissedLog()[0]?.ruleId).toBe('preset:ci-activity')
+  })
+
+  it('dismisses superseded and outdated-commit CI runs with cached branch HEAD checks when ciActivity is disabled', async () => {
+    const db = makeDb()
+    const baseSettings = db.getSettings()
+    db.saveSettings({
+      ...baseSettings,
+      presets: {
+        ...baseSettings.presets,
+        ciActivity: false,
+        outdatedCi: true,
+        staleReviewOrCi: false,
+      },
+    })
+
+    const ciItems: NotificationItem[] = [
+      {
+        id: 'ci-main-old',
+        repoOwner: 'antfu',
+        repoName: 'eslint-config',
+        repoFullName: 'antfu/eslint-config',
+        title: 'CI workflow run failed for main branch',
+        reason: 'ci_activity',
+        unread: true,
+        subjectKind: 'check_suite',
+        subjectUrl: 'https://github.com/antfu/eslint-config/actions',
+        updatedAt: '2026-12-22T10:00:00.000Z',
+        pinned: false,
+      },
+      {
+        id: 'ci-main-new',
+        repoOwner: 'antfu',
+        repoName: 'eslint-config',
+        repoFullName: 'antfu/eslint-config',
+        title: 'CI workflow run failed for main branch',
+        reason: 'ci_activity',
+        unread: true,
+        subjectKind: 'check_suite',
+        subjectUrl: 'https://github.com/antfu/eslint-config/actions',
+        updatedAt: '2026-12-22T10:30:00.000Z',
+        pinned: false,
+      },
+      {
+        id: 'ci-feat-latest',
+        repoOwner: 'antfu',
+        repoName: 'eslint-config',
+        repoFullName: 'antfu/eslint-config',
+        title: 'CI workflow run failed for feat/foo branch',
+        reason: 'ci_activity',
+        unread: true,
+        subjectKind: 'check_suite',
+        subjectUrl: 'https://github.com/antfu/eslint-config/actions',
+        updatedAt: '2026-12-22T11:05:00.000Z',
+        pinned: false,
+      },
+      {
+        id: 'ci-pinned',
+        repoOwner: 'antfu',
+        repoName: 'eslint-config',
+        repoFullName: 'antfu/eslint-config',
+        title: 'CI workflow run failed for pinned/branch branch',
+        reason: 'ci_activity',
+        unread: true,
+        subjectKind: 'check_suite',
+        subjectUrl: 'https://github.com/antfu/eslint-config/actions',
+        updatedAt: '2026-12-22T09:00:00.000Z',
+        pinned: false,
+      },
+    ]
+    db.setPinned('ci-pinned', true)
+
+    const markDone = vi.fn().mockResolvedValue(undefined)
+    const fetchBranchHeads = vi.fn().mockImplementation(async (targets: BranchHeadTarget[]) => {
+      const map = new Map<string, BranchHeadInfo>()
+      const now = Date.now()
+      for (const target of targets) {
+        const key = getBranchHeadCacheKey(target.repoFullName, target.branch)
+        if (target.branch === 'main') {
+          map.set(key, {
+            oid: 'newcommit111',
+            committedDate: '2026-12-22T10:45:00.000Z',
+            fetchedAt: now,
+          })
+        }
+        else if (target.branch === 'feat/foo') {
+          map.set(key, {
+            oid: 'samecommit222',
+            committedDate: '2026-12-22T11:00:00.000Z',
+            fetchedAt: now,
+          })
+        }
+      }
+      return map
+    })
+
+    let remainingItems = [...ciItems]
+    const gateway: GitHubGateway = {
+      getViewer: vi.fn().mockResolvedValue({ login: 'antfu' }),
+      listAllNotifications: vi.fn().mockImplementation(async () => ({
+        items: remainingItems,
+        throttled: false,
+      })),
+      enrichThreads: vi.fn().mockResolvedValue(new Map()),
+      fetchBranchHeads,
+      markRead: vi.fn().mockResolvedValue(undefined),
+      markDone,
+      unsubscribe: vi.fn().mockResolvedValue(undefined),
+    }
+
+    const service = new SyncService(db, {
+      onNotifications: vi.fn(),
+      onDismissed: vi.fn(),
+      onSyncStatus: vi.fn(),
+      onUnreadCount: vi.fn(),
+    })
+    service.setGateway(gateway)
+
+    await service.sync(true)
+
+    // Only main and feat/foo were checked (pinned/branch skipped!)
+    expect(fetchBranchHeads).toHaveBeenCalledTimes(1)
+    const requestedBranches = fetchBranchHeads.mock.calls[0][0].map((t: BranchHeadTarget) => t.branch).sort()
+    expect(requestedBranches).toEqual(['feat/foo', 'main'])
+
+    // ci-main-old dismissed via Layer 1, ci-main-new dismissed via Layer 2 (newer commit on main)
+    expect(markDone).toHaveBeenCalledTimes(2)
+    expect(db.getNotifications().map(i => i.id).sort()).toEqual(['ci-feat-latest', 'ci-pinned'])
+    expect(db.getDismissedLog().every(e => e.ruleId === 'preset:outdated-ci')).toBe(true)
+
+    // Second sync within TTL reuses SQLite branch HEAD cache (0 extra fetchBranchHeads calls)
+    remainingItems = [ciItems[2], ciItems[3]]
+    await service.sync(true)
+    service.stopPolling()
+
+    expect(fetchBranchHeads).toHaveBeenCalledTimes(1)
+    expect(isBranchHeadCacheFresh(db.getBranchHead(getBranchHeadCacheKey('antfu/eslint-config', 'feat/foo')), Date.now())).toBe(true)
+  })
+
+  it('applies dryRun badges for outdated CI runs, respects rate-limit guard, and updates on reEvaluateDryRunBadges', async () => {
+    const db = makeDb()
+    const baseSettings = db.getSettings()
+    db.saveSettings({
+      ...baseSettings,
+      dryRun: true,
+      presets: {
+        ...baseSettings.presets,
+        ciActivity: false,
+        outdatedCi: true,
+        staleReviewOrCi: false,
+      },
+    })
+
+    const ciRun: NotificationItem = {
+      id: 'ci-dry-1',
+      repoOwner: 'antfu',
+      repoName: 'eslint-config',
+      repoFullName: 'antfu/eslint-config',
+      title: 'CI workflow run failed for main branch',
+      reason: 'ci_activity',
+      unread: true,
+      subjectKind: 'check_suite',
+      subjectUrl: 'https://github.com/antfu/eslint-config/actions',
+      updatedAt: '2026-12-22T10:00:00.000Z',
+      pinned: false,
+    }
+
+    const markDone = vi.fn().mockResolvedValue(undefined)
+    const fetchBranchHeads = vi.fn().mockResolvedValue(new Map<string, BranchHeadInfo>([
+      [
+        getBranchHeadCacheKey('antfu/eslint-config', 'main'),
+        {
+          oid: 'newer123',
+          committedDate: '2026-12-22T10:20:00.000Z',
+          fetchedAt: Date.now(),
+        },
+      ],
+    ]))
+
+    let graphqlRemaining = 10
+    const gateway: GitHubGateway = {
+      getViewer: vi.fn().mockResolvedValue({ login: 'antfu' }),
+      listAllNotifications: vi.fn().mockResolvedValue({
+        items: [ciRun],
+        throttled: false,
+      }),
+      enrichThreads: vi.fn().mockResolvedValue(new Map()),
+      fetchBranchHeads,
+      markRead: vi.fn().mockResolvedValue(undefined),
+      markDone,
+      unsubscribe: vi.fn().mockResolvedValue(undefined),
+      getRateLimitSnapshot: () => ({
+        graphql: {
+          limit: 5000,
+          remaining: graphqlRemaining,
+          resetAt: Date.now() + 60_000,
+        },
+      }),
+    }
+
+    const service = new SyncService(db, {
+      onNotifications: vi.fn(),
+      onDismissed: vi.fn(),
+      onSyncStatus: vi.fn(),
+      onUnreadCount: vi.fn(),
+    })
+    service.setGateway(gateway)
+
+    // Critical GraphQL budget skips branch HEAD fetch
+    await service.sync(true)
+    expect(fetchBranchHeads).not.toHaveBeenCalled()
+    expect(db.getNotifications()[0]?.dryRunMatch).toBeUndefined()
+
+    // Once budget is healthy, dryRun attaches outdated-ci badge without calling markDone
+    graphqlRemaining = 4500
+    await service.sync(true)
+    service.stopPolling()
+
+    expect(fetchBranchHeads).toHaveBeenCalledTimes(1)
+    expect(markDone).not.toHaveBeenCalled()
+    expect(db.getNotifications()[0]?.dryRunMatch).toEqual({
+      ruleId: 'preset:outdated-ci',
+      ruleName: 'Outdated CI run (main)',
+      action: 'markDone',
+    })
+
+    // Disabling outdatedCi clears badge; re-enabling restores it from SQLite cache
+    const current = db.getSettings()
+    db.saveSettings({
+      ...current,
+      presets: { ...current.presets, outdatedCi: false },
+    })
+    service.reEvaluateDryRunBadges()
+    expect(db.getNotifications()[0]?.dryRunMatch).toBeUndefined()
+
+    db.saveSettings({
+      ...current,
+      presets: { ...current.presets, outdatedCi: true },
+    })
+    service.reEvaluateDryRunBadges()
+    expect(db.getNotifications()[0]?.dryRunMatch?.ruleId).toBe('preset:outdated-ci')
+  })
+
+  it('auto-dismisses cached outdated CI runs on 304 notModified when branch HEAD advances', async () => {
+    const db = makeDb()
+    const baseSettings = db.getSettings()
+    db.saveSettings({
+      ...baseSettings,
+      presets: {
+        ...baseSettings.presets,
+        ciActivity: false,
+        outdatedCi: true,
+        staleReviewOrCi: false,
+      },
+    })
+
+    const cachedCi: NotificationItem = {
+      id: 'ci-cached-1',
+      repoOwner: 'antfu',
+      repoName: 'eslint-config',
+      repoFullName: 'antfu/eslint-config',
+      title: 'CI workflow run failed for main branch',
+      reason: 'ci_activity',
+      unread: true,
+      subjectKind: 'check_suite',
+      subjectUrl: 'https://github.com/antfu/eslint-config/actions',
+      updatedAt: '2026-12-22T10:00:00.000Z',
+      pinned: false,
+    }
+    db.replaceNotifications([cachedCi])
+
+    const markDone = vi.fn().mockResolvedValue(undefined)
+    const fetchBranchHeads = vi.fn().mockResolvedValue(new Map<string, BranchHeadInfo>([
+      [
+        getBranchHeadCacheKey('antfu/eslint-config', 'main'),
+        {
+          oid: 'fresh999',
+          committedDate: '2026-12-22T10:15:00.000Z',
+          fetchedAt: Date.now(),
+        },
+      ],
+    ]))
+    const gateway: GitHubGateway = {
+      getViewer: vi.fn().mockResolvedValue({ login: 'antfu' }),
+      listAllNotifications: vi.fn().mockResolvedValue({
+        items: [],
+        throttled: false,
+        notModified: true,
+      }),
+      enrichThreads: vi.fn().mockResolvedValue(new Map()),
+      fetchBranchHeads,
+      markRead: vi.fn().mockResolvedValue(undefined),
+      markDone,
+      unsubscribe: vi.fn().mockResolvedValue(undefined),
+    }
+
+    const service = new SyncService(db, {
+      onNotifications: vi.fn(),
+      onDismissed: vi.fn(),
+      onSyncStatus: vi.fn(),
+      onUnreadCount: vi.fn(),
+    })
+    service.setGateway(gateway)
+
+    await service.sync(false)
+    service.stopPolling()
+
+    expect(fetchBranchHeads).toHaveBeenCalledTimes(1)
+    expect(markDone).toHaveBeenCalledWith('ci-cached-1')
+    expect(db.getNotifications()).toHaveLength(0)
+    expect(db.getDismissedLog()[0]?.ruleId).toBe('preset:outdated-ci')
   })
 })

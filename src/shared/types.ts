@@ -70,6 +70,13 @@ export interface ThreadEnrichment {
   updatedAt: string
 }
 
+export interface BranchHeadInfo {
+  oid: string
+  committedDate: string
+  pushedDate?: string
+  fetchedAt: number
+}
+
 export interface RuleMatch {
   ruleId: string
   ruleName: string
@@ -104,6 +111,7 @@ interface PresetRulesConfig {
   prCommitPushed: boolean
   ciActivity: boolean
   cancelledCi: boolean
+  outdatedCi: boolean
   staleReviewOrCi: boolean
   staleDays: number
   olderReleases: boolean

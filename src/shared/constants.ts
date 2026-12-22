@@ -26,6 +26,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
     prCommitPushed: true,
     ciActivity: true,
     cancelledCi: true,
+    outdatedCi: true,
     staleReviewOrCi: true,
     staleDays: 2,
     olderReleases: true,
@@ -136,6 +137,8 @@ export const GRAPHQL_BATCH_SIZE = 80
 export const MS_PER_DAY = 1000 * 60 * 60 * 24
 export const ENRICHMENT_TTL_MS = 1000 * 60 * 60 * 24
 export const ENRICHMENT_CLOSED_TTL_MS = 1000 * 60 * 60 * 24 * 7
+export const BRANCH_HEAD_TTL_MS = 1000 * 60 * 5
+export const CI_HEAD_SKEW_BUFFER_MS = 10_000
 export const FULL_RECONCILE_INTERVAL_MS = 1000 * 60 * 15
 export const ITEM_REFRESH_COOLDOWN_MS = 2_000
 export const RATE_LIMIT_LOW_THRESHOLD = 150

@@ -2,11 +2,14 @@ import type { FetchLike } from 'forges'
 import type { NotificationItem } from '../shared/types'
 import { RateLimitedError } from 'forges'
 import { describe, expect, it, vi } from 'vitest'
+import { getBranchHeadCacheKey } from '../shared/ci-runs'
 import {
+  buildBranchHeadsGraphQLQuery,
   buildEnrichmentGraphQLQuery,
   extractResetAtFromRateLimitResponse,
   ForgesGitHubClient,
   getEnrichmentCacheKey,
+  parseBranchHeadsGraphQLResponse,
   parseEnrichmentGraphQLResponse,
 } from './github-client'
 
@@ -379,5 +382,117 @@ describe('github-client GraphQL enrichment', () => {
         graphql: { limit: 5000, remaining: 4500, reset: 1_800_003_600 },
       },
     }, false)).toBeUndefined()
+  })
+
+  it('batches branch HEAD GraphQL queries per repo, parses responses, and negatively caches inaccessible refs', async () => {
+    const targets = [
+      {
+        repoOwner: 'antfu',
+        repoName: 'unocss',
+        repoFullName: 'antfu/unocss',
+        branch: 'main',
+      },
+      {
+        repoOwner: 'antfu',
+        repoName: 'unocss',
+        repoFullName: 'antfu/unocss',
+        branch: 'main',
+      },
+      {
+        repoOwner: 'antfu',
+        repoName: 'unocss',
+        repoFullName: 'antfu/unocss',
+        branch: 'feat/foo',
+      },
+      {
+        repoOwner: 'vitejs',
+        repoName: 'vite',
+        repoFullName: 'vitejs/vite',
+        branch: 'main',
+      },
+    ]
+    const { query, aliasMap } = buildBranchHeadsGraphQLQuery(targets)
+    expect(query.match(/repository\(/g)).toHaveLength(2)
+    expect(query).toContain('refs/heads/main')
+    expect(query).toContain('refs/heads/feat/foo')
+    expect(aliasMap.size).toBe(3)
+
+    const parsed = parseBranchHeadsGraphQLResponse({
+      r0: {
+        b0: {
+          target: {
+            oid: '1111111',
+            committedDate: '2026-12-22T10:00:00Z',
+            pushedDate: '2026-12-22T10:05:00Z',
+          },
+        },
+        b1: null,
+      },
+      r1: {
+        b2: {
+          target: {
+            oid: '2222222',
+            committedDate: '2026-12-22T11:00:00Z',
+            pushedDate: null,
+          },
+        },
+      },
+    }, aliasMap, 555)
+
+    expect(parsed.size).toBe(2)
+    expect(parsed.get(getBranchHeadCacheKey('antfu/unocss', 'main'))).toEqual({
+      oid: '1111111',
+      committedDate: '2026-12-22T10:00:00Z',
+      pushedDate: '2026-12-22T10:05:00Z',
+      fetchedAt: 555,
+    })
+    expect(parsed.get(getBranchHeadCacheKey('vitejs/vite', 'main'))).toEqual({
+      oid: '2222222',
+      committedDate: '2026-12-22T11:00:00Z',
+      pushedDate: undefined,
+      fetchedAt: 555,
+    })
+
+    const mockFetch: FetchLike = vi.fn(async () => new Response(JSON.stringify({
+      data: {
+        rateLimit: {
+          limit: 5000,
+          remaining: 4975,
+          resetAt: '2026-12-22T12:00:00Z',
+          cost: 1,
+        },
+        r0: {
+          b0: {
+            target: {
+              oid: 'aaaaaaa',
+              committedDate: '2026-12-22T10:00:00Z',
+            },
+          },
+        },
+        r1: null,
+      },
+      errors: [
+        {
+          type: 'NOT_FOUND',
+          path: ['r1'],
+          message: 'Repository not found',
+        },
+      ],
+    }), {
+      status: 200,
+      headers: { 'content-type': 'application/json' },
+    }))
+
+    const client = new ForgesGitHubClient('ghp_test_token', { fetch: mockFetch })
+    const result = await client.fetchBranchHeads([targets[0], targets[3]])
+    expect(mockFetch).toHaveBeenCalledTimes(1)
+    expect(result.get(getBranchHeadCacheKey('antfu/unocss', 'main'))?.oid).toBe('aaaaaaa')
+    expect(result.has(getBranchHeadCacheKey('vitejs/vite', 'main'))).toBe(false)
+    expect(client.getRateLimitSnapshot().graphql?.remaining).toBe(4975)
+
+    // Inaccessible repo is negatively cached (0 extra GraphQL calls)
+    const cachedSkip = await client.fetchBranchHeads([targets[3]])
+    expect(cachedSkip.size).toBe(0)
+    expect(mockFetch).toHaveBeenCalledTimes(1)
   })
 })

@@ -471,6 +471,18 @@ function formatRuleSummary(rule: CustomRule): string {
             >
           </label>
 
+          <label class="p-3.5 border panel-border rounded-lg flex cursor-pointer items-center justify-between">
+            <div>
+              <div class="text-xs font-medium">Outdated CI workflow runs</div>
+              <div class="text-[11px] text-neutral-500">Dismiss CI activity runs superseded by a newer run or newer commit on the same branch</div>
+            </div>
+            <input
+              type="checkbox"
+              :checked="settings.presets.outdatedCi"
+              @change="updatePreset('outdatedCi', ($event.target as HTMLInputElement).checked)"
+            >
+          </label>
+
           <div class="p-3.5 border panel-border rounded-lg flex items-center justify-between">
             <label class="flex flex-1 gap-3 cursor-pointer items-center">
               <input

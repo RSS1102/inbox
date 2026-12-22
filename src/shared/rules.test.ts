@@ -1,10 +1,14 @@
-import type { AppSettings, CustomRule, NotificationItem } from './types'
+import type { AppSettings, BranchHeadInfo, CustomRule, NotificationItem } from './types'
 import { describe, expect, it } from 'vitest'
 import { DEFAULT_SETTINGS, MS_PER_DAY } from './constants'
 import {
   compareSemver,
   evaluateNotificationRules,
+  evaluateOutdatedCiRuns,
   evaluateSupersededReleases,
+  getBranchHeadCacheKey,
+  isCiRunOutdatedForBranchHead,
+  parseCiRunTitle,
   parseReleaseTag,
 } from './rules'
 
@@ -577,5 +581,197 @@ describe('evaluateSupersededReleases', () => {
     expect(evaluateSupersededReleases(comparable, createSettings({
       presets: { ...DEFAULT_SETTINGS.presets, olderReleases: false },
     })).size).toBe(0)
+  })
+})
+
+function createCiItem(
+  id: string,
+  title: string,
+  updatedAt: string,
+  overrides: Partial<NotificationItem> = {},
+): NotificationItem {
+  return createItem({
+    id,
+    title,
+    reason: 'ci_activity',
+    subjectKind: 'check_suite',
+    subjectNumber: undefined,
+    subjectUrl: 'https://github.com/antfu/eslint-config/actions',
+    updatedAt,
+    ...overrides,
+  })
+}
+
+describe('parseCiRunTitle & isCiRunOutdatedForBranchHead', () => {
+  it('parses standard GitHub Actions workflow run titles including slashed branch names', () => {
+    expect(parseCiRunTitle('CI workflow run failed for main branch')).toEqual({
+      workflowName: 'CI',
+      status: 'failed',
+      branch: 'main',
+    })
+    expect(parseCiRunTitle('ecosystem-playground workflow run failed for feat/foo branch')).toEqual({
+      workflowName: 'ecosystem-playground',
+      status: 'failed',
+      branch: 'feat/foo',
+    })
+    expect(parseCiRunTitle('Build & Test workflow run timed out for release/v1.2.3 branch')).toEqual({
+      workflowName: 'Build & Test',
+      status: 'timed out',
+      branch: 'release/v1.2.3',
+    })
+    expect(parseCiRunTitle('Deploy (prod) workflow run action required for dependabot/npm_and_yarn/vite-8 branch')).toEqual({
+      workflowName: 'Deploy (prod)',
+      status: 'action required',
+      branch: 'dependabot/npm_and_yarn/vite-8',
+    })
+    expect(parseCiRunTitle('Workflow run failed for main branch')).toEqual({
+      workflowName: '',
+      status: 'failed',
+      branch: 'main',
+    })
+  })
+
+  it('returns null for tag runs and non-matching titles', () => {
+    expect(parseCiRunTitle('Release workflow run succeeded for v1.0.0 tag')).toBeNull()
+    expect(parseCiRunTitle('Build failed on main')).toBeNull()
+    expect(parseCiRunTitle('My workflow run for main branch')).toBeNull()
+    expect(parseCiRunTitle('CI workflow run failed for my branch name branch')).toBeNull()
+    expect(parseCiRunTitle('')).toBeNull()
+  })
+
+  it('compares commit SHA when present in URL and falls back to branch head timestamps', () => {
+    const head: BranchHeadInfo = {
+      oid: 'abcdef1234567890abcdef1234567890abcdef12',
+      committedDate: '2026-12-22T11:00:00.000Z',
+      pushedDate: '2026-12-22T11:05:00.000Z',
+      fetchedAt: NOW,
+    }
+
+    // Mismatched SHA is outdated even if item.updatedAt is newer than head timestamp
+    expect(isCiRunOutdatedForBranchHead({
+      updatedAt: '2026-12-22T11:10:00.000Z',
+      subjectUrl: 'https://github.com/antfu/eslint-config/commit/11111112222222',
+    }, head)).toBe(true)
+
+    // Matching short SHA is NOT outdated even if head timestamp is newer
+    expect(isCiRunOutdatedForBranchHead({
+      updatedAt: '2026-12-22T10:00:00.000Z',
+      apiSubjectUrl: 'https://api.github.com/repos/antfu/eslint-config/commits/abcdef1234',
+      subjectUrl: 'https://github.com/antfu/eslint-config/actions',
+    }, head)).toBe(false)
+
+    // Without SHA, prefers pushedDate > updatedAt + skew buffer
+    expect(isCiRunOutdatedForBranchHead({
+      updatedAt: '2026-12-22T11:02:00.000Z',
+      subjectUrl: 'https://github.com/antfu/eslint-config/actions',
+    }, head)).toBe(true)
+
+    // Within skew buffer (5s) -> not considered outdated
+    expect(isCiRunOutdatedForBranchHead({
+      updatedAt: '2026-12-22T11:04:55.000Z',
+      subjectUrl: 'https://github.com/antfu/eslint-config/actions',
+    }, head)).toBe(false)
+
+    // Falls back to committedDate when pushedDate is absent
+    expect(isCiRunOutdatedForBranchHead({
+      updatedAt: '2026-12-22T10:55:00.000Z',
+      subjectUrl: 'https://github.com/antfu/eslint-config/actions',
+    }, {
+      oid: head.oid,
+      committedDate: '2026-12-22T11:00:00.000Z',
+      fetchedAt: NOW,
+    })).toBe(true)
+
+    // Run after latest commit push -> NOT outdated
+    expect(isCiRunOutdatedForBranchHead({
+      updatedAt: '2026-12-22T11:06:00.000Z',
+      subjectUrl: 'https://github.com/antfu/eslint-config/actions',
+    }, head)).toBe(false)
+  })
+})
+
+describe('evaluateOutdatedCiRuns', () => {
+  const ciOnlySettings = createSettings({
+    presets: { ciActivity: false, outdatedCi: true },
+  })
+
+  it('dismisses older runs for the same (repo, workflow, branch) while keeping latest and distinct workflows/branches', () => {
+    const items = [
+      createCiItem('ci-main-old', 'CI workflow run failed for main branch', '2026-12-22T10:00:00.000Z'),
+      createCiItem('ci-main-mid', 'CI workflow run failed for main branch', '2026-12-22T10:30:00.000Z'),
+      createCiItem('ci-main-new', 'CI workflow run failed for main branch', '2026-12-22T11:00:00.000Z'),
+      // Different workflow on same branch -> kept
+      createCiItem('release-main', 'Release workflow run failed for main branch', '2026-12-22T09:00:00.000Z'),
+      // Same workflow on different branch -> kept
+      createCiItem('ci-feat', 'CI workflow run failed for feat/foo branch', '2026-12-22T09:00:00.000Z'),
+      // Different repo -> kept
+      createCiItem('ci-other-repo', 'CI workflow run failed for main branch', '2026-12-22T09:00:00.000Z', {
+        repoName: 'unocss',
+        repoFullName: 'antfu/unocss',
+      }),
+    ]
+
+    const matches = evaluateOutdatedCiRuns(items, ciOnlySettings)
+    expect(Array.from(matches.keys()).sort()).toEqual(['ci-main-mid', 'ci-main-old'])
+    expect(matches.get('ci-main-old')).toEqual({
+      ruleId: 'preset:outdated-ci',
+      ruleName: 'Superseded CI run (main)',
+      action: 'markDone',
+    })
+  })
+
+  it('dismisses surviving CI runs whose branch HEAD has a newer commit while keeping runs on the latest commit', () => {
+    const outdatedRun = createCiItem('ci-outdated', 'CI workflow run failed for main branch', '2026-12-22T10:00:00.000Z')
+    const latestRun = createCiItem('ci-latest', 'CI workflow run failed for feat/foo branch', '2026-12-22T11:05:00.000Z')
+    const branchHeads = new Map<string, BranchHeadInfo>([
+      [
+        getBranchHeadCacheKey('antfu/eslint-config', 'main'),
+        {
+          oid: 'aaa1111',
+          committedDate: '2026-12-22T10:30:00.000Z',
+          fetchedAt: NOW,
+        },
+      ],
+      [
+        getBranchHeadCacheKey('antfu/eslint-config', 'feat/foo'),
+        {
+          oid: 'bbb2222',
+          committedDate: '2026-12-22T11:00:00.000Z',
+          fetchedAt: NOW,
+        },
+      ],
+    ])
+
+    const matches = evaluateOutdatedCiRuns([outdatedRun, latestRun], ciOnlySettings, branchHeads)
+    expect(Array.from(matches.keys())).toEqual(['ci-outdated'])
+    expect(matches.get('ci-outdated')).toEqual({
+      ruleId: 'preset:outdated-ci',
+      ruleName: 'Outdated CI run (main)',
+      action: 'markDone',
+    })
+  })
+
+  it('respects pinned bypass, autoDismissEnabled, outdatedCi preset toggle, and dryRun', () => {
+    const items = [
+      createCiItem('new-pinned', 'CI workflow run failed for main branch', '2026-12-22T11:00:00.000Z', { pinned: true }),
+      createCiItem('mid-pinned', 'CI workflow run failed for main branch', '2026-12-22T10:30:00.000Z', { pinned: true }),
+      createCiItem('old-unpinned', 'CI workflow run failed for main branch', '2026-12-22T10:00:00.000Z', { pinned: false }),
+    ]
+
+    // Pinned mid is bypassed; pinned newest still supersedes unpinned oldest
+    const matches = evaluateOutdatedCiRuns(items, ciOnlySettings)
+    expect(Array.from(matches.keys())).toEqual(['old-unpinned'])
+
+    // Disabled when autoDismissEnabled is false or presets.outdatedCi is false
+    expect(evaluateOutdatedCiRuns(items, createSettings({ autoDismissEnabled: false })).size).toBe(0)
+    expect(evaluateOutdatedCiRuns(items, createSettings({
+      presets: { outdatedCi: false },
+    })).size).toBe(0)
+
+    // Still returns matches in dryRun mode
+    expect(evaluateOutdatedCiRuns(items, createSettings({
+      dryRun: true,
+      presets: { ciActivity: false },
+    })).has('old-unpinned')).toBe(true)
   })
 })

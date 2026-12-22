@@ -3,6 +3,7 @@ import type { Cursor, FetchLike, Notification as ForgeNotification, RateLimit } 
 import type { GitHubProvider } from 'forges/github'
 import type {
   ActorInfo,
+  BranchHeadInfo,
   EnrichedState,
   NotificationItem,
   NotificationReason,
@@ -12,6 +13,7 @@ import type {
 } from '../shared/types'
 import { AuthenticationRequiredError, RateLimitedError, TokenRevokedError } from 'forges'
 import { github } from 'forges/github'
+import { getBranchHeadCacheKey } from '../shared/ci-runs'
 import { GRAPHQL_BATCH_SIZE, RATE_LIMIT_CRITICAL_THRESHOLD } from '../shared/constants'
 import { resolveRepoAvatarUrl } from '../shared/filter'
 import { extractRateLimitResetAt, isRateLimitError } from '../shared/rate-limit'
@@ -54,10 +56,18 @@ export interface ViewerInfo {
   avatarUrl?: string
 }
 
+export interface BranchHeadTarget {
+  repoOwner: string
+  repoName: string
+  repoFullName: string
+  branch: string
+}
+
 export interface GitHubGateway {
   getViewer: () => Promise<ViewerInfo>
   listAllNotifications: (options?: ListNotificationsOptions) => Promise<ListNotificationsResult>
   enrichThreads: (items: NotificationItem[]) => Promise<Map<string, ThreadEnrichment>>
+  fetchBranchHeads?: (targets: BranchHeadTarget[]) => Promise<Map<string, BranchHeadInfo>>
   markRead: (id: string) => Promise<void>
   markDone: (id: string) => Promise<void>
   unsubscribe: (id: string) => Promise<void>
@@ -133,16 +143,40 @@ interface GraphQLErrorEntry {
   path?: Array<string | number>
 }
 
-interface GraphQLRawPayload {
-  data?: GraphQLEnrichmentData | null
+interface GraphQLRefTargetNode {
+  oid?: string
+  committedDate?: string
+  pushedDate?: string | null
+}
+
+interface GraphQLRefNode {
+  target?: GraphQLRefTargetNode | null
+}
+
+type GraphQLRepoRefsResult = Record<string, GraphQLRefNode | null | undefined>
+
+export interface GraphQLBranchHeadsData {
+  rateLimit?: GraphQLRateLimitNode | null
+  [repoAlias: string]: GraphQLRepoRefsResult | GraphQLRateLimitNode | null | undefined
+}
+
+interface GraphQLRawPayload<TData = GraphQLEnrichmentData> {
+  data?: TData | null
   errors?: GraphQLErrorEntry[]
 }
 
-export interface EnrichmentAliasEntry {
+interface GraphQLAliasCacheEntry {
   repoAlias: string
-  threadAlias: string
   cacheKey: string
+}
+
+export interface EnrichmentAliasEntry extends GraphQLAliasCacheEntry {
+  threadAlias: string
   item: NotificationItem
+}
+
+export interface BranchHeadAliasEntry extends GraphQLAliasCacheEntry {
+  branchAlias: string
 }
 
 interface ExtractedSubjectInfo {
@@ -497,6 +531,95 @@ export function parseEnrichmentGraphQLResponse(
   return results
 }
 
+export function buildBranchHeadsGraphQLQuery(targets: BranchHeadTarget[]): {
+  query: string
+  aliasMap: Map<string, BranchHeadAliasEntry>
+} {
+  const aliasMap = new Map<string, BranchHeadAliasEntry>()
+  const seenKeys = new Set<string>()
+  const repoGroups = new Map<string, { owner: string, name: string, entries: Array<{ cacheKey: string, target: BranchHeadTarget }> }>()
+
+  for (const target of targets) {
+    if (!target.repoOwner || !target.repoName || !target.branch)
+      continue
+    const cacheKey = getBranchHeadCacheKey(target.repoFullName, target.branch)
+    if (seenKeys.has(cacheKey))
+      continue
+    seenKeys.add(cacheKey)
+
+    const repoKey = `${target.repoOwner.toLowerCase()}/${target.repoName.toLowerCase()}`
+    let group = repoGroups.get(repoKey)
+    if (!group) {
+      group = {
+        owner: target.repoOwner,
+        name: target.repoName,
+        entries: [],
+      }
+      repoGroups.set(repoKey, group)
+    }
+    group.entries.push({ cacheKey, target })
+  }
+
+  const repoFragments: string[] = []
+  let repoIndex = 0
+  let branchIndex = 0
+
+  for (const group of repoGroups.values()) {
+    const repoAlias = `r${repoIndex++}`
+    const ownerLit = JSON.stringify(group.owner)
+    const nameLit = JSON.stringify(group.name)
+    const branchSelections: string[] = []
+
+    for (const { cacheKey, target } of group.entries) {
+      const branchAlias = `b${branchIndex++}`
+      aliasMap.set(`${repoAlias}.${branchAlias}`, {
+        repoAlias,
+        branchAlias,
+        cacheKey,
+      })
+      const refLit = JSON.stringify(`refs/heads/${target.branch}`)
+      branchSelections.push(`    ${branchAlias}: ref(qualifiedName: ${refLit}) { target { ... on Commit { oid committedDate pushedDate } } }`)
+    }
+
+    repoFragments.push(`  ${repoAlias}: repository(owner: ${ownerLit}, name: ${nameLit}) {\n${branchSelections.join('\n')}\n  }`)
+  }
+
+  const query = repoFragments.length > 0
+    ? `query {\n  rateLimit { limit remaining resetAt cost }\n${repoFragments.join('\n')}\n}`
+    : 'query {}'
+
+  return {
+    query,
+    aliasMap,
+  }
+}
+
+export function parseBranchHeadsGraphQLResponse(
+  data: GraphQLBranchHeadsData,
+  aliasMap: Map<string, BranchHeadAliasEntry>,
+  now = Date.now(),
+): Map<string, BranchHeadInfo> {
+  const results = new Map<string, BranchHeadInfo>()
+
+  for (const { repoAlias, branchAlias, cacheKey } of aliasMap.values()) {
+    const repoNode = data[repoAlias]
+    if (!repoNode || typeof repoNode !== 'object')
+      continue
+    const refNode = (repoNode as GraphQLRepoRefsResult)[branchAlias]
+    const target = refNode?.target
+    if (!target?.oid || !target.committedDate)
+      continue
+    results.set(cacheKey, {
+      oid: target.oid,
+      committedDate: target.committedDate,
+      pushedDate: target.pushedDate ?? undefined,
+      fetchedAt: now,
+    })
+  }
+
+  return results
+}
+
 function collectPageNotifications(
   target: Map<string, NotificationItem>,
   pageItems: ForgeNotification[],
@@ -660,14 +783,14 @@ export class ForgesGitHubClient implements GitHubGateway {
 
   private markAliasPathInaccessible(
     path: Array<string | number> | undefined,
-    aliasMap: Map<string, EnrichmentAliasEntry>,
+    aliasMap: Map<string, GraphQLAliasCacheEntry>,
     expiresAt: number,
   ): void {
-    const [repoAlias, threadAlias] = path ?? []
+    const [repoAlias, fieldAlias] = path ?? []
     if (typeof repoAlias !== 'string')
       return
-    if (typeof threadAlias === 'string') {
-      const entry = aliasMap.get(`${repoAlias}.${threadAlias}`)
+    if (typeof fieldAlias === 'string') {
+      const entry = aliasMap.get(`${repoAlias}.${fieldAlias}`)
       if (entry)
         this.inaccessibleUntil.set(entry.cacheKey, expiresAt)
       return
@@ -680,7 +803,7 @@ export class ForgesGitHubClient implements GitHubGateway {
 
   private recordPartialInaccessibleErrors(
     errors: GraphQLErrorEntry[] | undefined,
-    aliasMap: Map<string, EnrichmentAliasEntry>,
+    aliasMap: Map<string, GraphQLAliasCacheEntry>,
     now: number,
   ): void {
     if (!errors || errors.length === 0)
@@ -790,6 +913,40 @@ export class ForgesGitHubClient implements GitHubGateway {
     }
   }
 
+  private async executeGraphQLQuery<TData extends { rateLimit?: GraphQLRateLimitNode | null }>(
+    query: string,
+  ): Promise<{ payload: GraphQLRawPayload<TData> | undefined, now: number }> {
+    const response = await this.provider.request<GraphQLRawPayload<TData>>('POST', '/graphql', {
+      body: { query },
+      mutates: false,
+    })
+    const payload = response.data
+    const now = Date.now()
+    this.recordGraphQLRateLimit(payload?.data?.rateLimit)
+
+    if (isRateLimitGraphQLError(payload?.errors)) {
+      const knownResetMs = this.rateLimits.graphql?.resetAt
+      const backoffResetMs = knownResetMs ?? (now + DEFAULT_RATE_LIMIT_BACKOFF_MS)
+      this.rateLimits.rateLimitedUntil = Math.max(this.rateLimits.rateLimitedUntil ?? 0, backoffResetMs)
+      const errorMessage = payload?.errors?.map(err => err.message).filter(Boolean).join('; ')
+        || 'GraphQL request failed: API rate limit exceeded'
+      throw new RateLimitedError(
+        `GraphQL request failed: ${errorMessage}`,
+        200,
+        JSON.stringify(payload?.errors ?? null).slice(0, 512),
+        {
+          url: 'https://api.github.com/graphql',
+          method: 'POST',
+          resetAt: knownResetMs !== undefined
+            ? new Date(knownResetMs)
+            : undefined,
+        },
+      )
+    }
+
+    return { payload, now }
+  }
+
   private async fetchEnrichmentBatch(chunk: NotificationItem[]): Promise<Map<string, ThreadEnrichment>> {
     if (chunk.length === 0 || this.isGraphQLBudgetExhausted())
       return new Map()
@@ -799,33 +956,7 @@ export class ForgesGitHubClient implements GitHubGateway {
       return new Map()
 
     try {
-      const response = await this.provider.request<GraphQLRawPayload>('POST', '/graphql', {
-        body: { query },
-        mutates: false,
-      })
-      const payload = response.data
-      const now = Date.now()
-      this.recordGraphQLRateLimit(payload?.data?.rateLimit)
-
-      if (isRateLimitGraphQLError(payload?.errors)) {
-        const knownResetMs = this.rateLimits.graphql?.resetAt
-        const backoffResetMs = knownResetMs ?? (now + DEFAULT_RATE_LIMIT_BACKOFF_MS)
-        this.rateLimits.rateLimitedUntil = Math.max(this.rateLimits.rateLimitedUntil ?? 0, backoffResetMs)
-        const errorMessage = payload?.errors?.map(err => err.message).filter(Boolean).join('; ')
-          || 'GraphQL request failed: API rate limit exceeded'
-        throw new RateLimitedError(
-          `GraphQL request failed: ${errorMessage}`,
-          200,
-          JSON.stringify(payload?.errors ?? null).slice(0, 512),
-          {
-            url: 'https://api.github.com/graphql',
-            method: 'POST',
-            resetAt: knownResetMs !== undefined
-              ? new Date(knownResetMs)
-              : undefined,
-          },
-        )
-      }
+      const { payload, now } = await this.executeGraphQLQuery<GraphQLEnrichmentData>(query)
 
       if (payload?.data) {
         this.recordPartialInaccessibleErrors(payload.errors, aliasMap, now)
@@ -857,11 +988,10 @@ export class ForgesGitHubClient implements GitHubGateway {
     return left
   }
 
-  async enrichThreads(items: NotificationItem[]): Promise<Map<string, ThreadEnrichment>> {
-    const now = Date.now()
-    const deduped = new Map<string, NotificationItem>()
+  private filterAccessible<T>(items: T[], getKey: (item: T) => string | null, now: number): T[] {
+    const deduped = new Map<string, T>()
     for (const item of items) {
-      const key = getEnrichmentCacheKey(item)
+      const key = getKey(item)
       if (!key || deduped.has(key))
         continue
       const blockedUntil = this.inaccessibleUntil.get(key)
@@ -872,8 +1002,11 @@ export class ForgesGitHubClient implements GitHubGateway {
       }
       deduped.set(key, item)
     }
+    return Array.from(deduped.values())
+  }
 
-    const targets = Array.from(deduped.values())
+  async enrichThreads(items: NotificationItem[]): Promise<Map<string, ThreadEnrichment>> {
+    const targets = this.filterAccessible(items, item => getEnrichmentCacheKey(item), Date.now())
     const merged = new Map<string, ThreadEnrichment>()
 
     for (let i = 0; i < targets.length; i += GRAPHQL_BATCH_SIZE) {
@@ -881,6 +1014,52 @@ export class ForgesGitHubClient implements GitHubGateway {
         break
       const chunk = targets.slice(i, i + GRAPHQL_BATCH_SIZE)
       const batchResult = await this.fetchEnrichmentBatch(chunk)
+      for (const [key, value] of batchResult.entries())
+        merged.set(key, value)
+    }
+
+    return merged
+  }
+
+  private async fetchBranchHeadsBatch(chunk: BranchHeadTarget[]): Promise<Map<string, BranchHeadInfo>> {
+    if (chunk.length === 0 || this.isGraphQLBudgetExhausted())
+      return new Map()
+
+    const { query, aliasMap } = buildBranchHeadsGraphQLQuery(chunk)
+    if (aliasMap.size === 0)
+      return new Map()
+
+    try {
+      const { payload, now } = await this.executeGraphQLQuery<GraphQLBranchHeadsData>(query)
+      if (payload?.data) {
+        this.recordPartialInaccessibleErrors(payload.errors, aliasMap, now)
+        return parseBranchHeadsGraphQLResponse(payload.data, aliasMap, now)
+      }
+      return new Map()
+    }
+    catch (error) {
+      this.recordRateLimitedError(error)
+      if (isRateLimitError(error))
+        throw error
+      return new Map()
+    }
+  }
+
+  async fetchBranchHeads(targets: BranchHeadTarget[]): Promise<Map<string, BranchHeadInfo>> {
+    const filtered = this.filterAccessible(
+      targets,
+      target => (target.repoOwner && target.repoName && target.branch
+        ? getBranchHeadCacheKey(target.repoFullName, target.branch)
+        : null),
+      Date.now(),
+    )
+    const merged = new Map<string, BranchHeadInfo>()
+
+    for (let i = 0; i < filtered.length; i += GRAPHQL_BATCH_SIZE) {
+      if (this.isGraphQLBudgetExhausted())
+        break
+      const chunk = filtered.slice(i, i + GRAPHQL_BATCH_SIZE)
+      const batchResult = await this.fetchBranchHeadsBatch(chunk)
       for (const [key, value] of batchResult.entries())
         merged.set(key, value)
     }

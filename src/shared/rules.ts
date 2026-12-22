@@ -252,4 +252,11 @@ export function evaluateNotificationRules(
   return null
 }
 
+export {
+  evaluateOutdatedCiRuns,
+  getBranchHeadCacheKey,
+  isCiActivityNotification,
+  isCiRunOutdatedForBranchHead,
+  parseCiRunTitle,
+} from './ci-runs'
 export { compareSemver, evaluateSupersededReleases, parseReleaseTag } from './release-tags'

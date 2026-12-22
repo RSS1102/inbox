@@ -116,9 +116,44 @@ describe('appDatabase', () => {
     const loaded = db.getSettings()
     expect(loaded.presets.closedOrMerged).toBe(false)
     expect(loaded.presets.ciActivity).toBe(true)
+    expect(loaded.presets.outdatedCi).toBe(true)
     expect(loaded.presets.olderReleases).toBe(true)
     expect(loaded.presets.cancelledCi).toBe(false)
     expect(loaded.presets.staleDays).toBe(5)
+  })
+
+  it('persists and batches branch head cache entries', () => {
+    const db = createDb()
+    db.setBranchHeads([
+      [
+        'antfu/unocss#branch#main',
+        {
+          oid: 'abc1234',
+          committedDate: '2026-12-22T10:00:00.000Z',
+          pushedDate: '2026-12-22T10:01:00.000Z',
+          fetchedAt: 1000,
+        },
+      ],
+      [
+        'antfu/unocss#branch#feat/foo',
+        {
+          oid: 'def5678',
+          committedDate: '2026-12-22T11:00:00.000Z',
+          fetchedAt: 2000,
+        },
+      ],
+    ])
+
+    expect(db.getBranchHead('antfu/unocss#branch#main')?.oid).toBe('abc1234')
+    expect(db.getBranchHead('antfu/unocss#branch#missing')).toBeNull()
+
+    const batch = db.getBranchHeads([
+      'antfu/unocss#branch#main',
+      'antfu/unocss#branch#feat/foo',
+      'antfu/unocss#branch#missing',
+    ])
+    expect(batch.size).toBe(2)
+    expect(batch.get('antfu/unocss#branch#feat/foo')?.committedDate).toBe('2026-12-22T11:00:00.000Z')
   })
 
   it('supports single-row lookups, batch enrichment/notification transactions, and cache invalidation', () => {
