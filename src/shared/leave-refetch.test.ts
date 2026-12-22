@@ -1,6 +1,7 @@
 import type { BrowserNavigationSnapshot, TrackedNotificationItem } from './leave-refetch'
 import { describe, expect, it } from 'vitest'
 import {
+  doesBrowserRouteMatchItem,
   isEnrichableSubject,
   isUrlForNotificationItem,
   ITEM_LOADED_DWELL_MS,
@@ -109,6 +110,152 @@ describe('isUrlForNotificationItem', () => {
     })
     expect(isUrlForNotificationItem('https://github.com/antfu/unocss/discussions/12#discussioncomment-1', discussion)).toBe(true)
     expect(isUrlForNotificationItem('https://github.com/antfu/unocss/discussions', discussion)).toBe(false)
+  })
+
+  it('matches release, commit, security alert, check suite, and workflow run notifications', () => {
+    const taggedRelease = makeItem({
+      subjectKind: 'release',
+      subjectNumber: undefined,
+      subjectUrl: 'https://github.com/antfu/unocss/releases/tag/%40unocss%2Fcore%401.0.0',
+    })
+    expect(isUrlForNotificationItem('https://github.com/antfu/unocss/releases/tag/%40unocss%2Fcore%401.0.0', taggedRelease)).toBe(true)
+    expect(isUrlForNotificationItem('https://github.com/antfu/unocss/releases/tag/@unocss/core@1.0.0#assets', taggedRelease)).toBe(true)
+    expect(isUrlForNotificationItem('https://github.com/antfu/unocss/releases/tag/v2.0.0', taggedRelease)).toBe(false)
+    expect(isUrlForNotificationItem('https://github.com/antfu/unocss/releases', taggedRelease)).toBe(false)
+    expect(isUrlForNotificationItem('https://github.com/antfu/unocss', taggedRelease)).toBe(false)
+
+    const fallbackRelease = makeItem({
+      subjectKind: 'release',
+      subjectNumber: undefined,
+      subjectUrl: 'https://github.com/antfu/unocss/releases',
+    })
+    expect(isUrlForNotificationItem('https://github.com/antfu/unocss/releases', fallbackRelease)).toBe(true)
+    expect(isUrlForNotificationItem('https://github.com/antfu/unocss/releases/tag/v1.0.0', fallbackRelease)).toBe(true)
+    expect(isUrlForNotificationItem('https://github.com/antfu/unocss', fallbackRelease)).toBe(false)
+
+    const commit = makeItem({
+      subjectKind: 'commit',
+      subjectNumber: undefined,
+      subjectUrl: 'https://github.com/antfu/unocss/commit/deadbeef1234567890abcdef1234567890abcdef',
+    })
+    expect(isUrlForNotificationItem('https://github.com/antfu/unocss/commit/deadbeef1234567890abcdef1234567890abcdef#commitcomment-1', commit)).toBe(true)
+    expect(isUrlForNotificationItem('https://github.com/antfu/unocss/commit/deadbee', commit)).toBe(true)
+    expect(isUrlForNotificationItem('https://github.com/antfu/unocss/commit/cafebabe', commit)).toBe(false)
+    expect(isUrlForNotificationItem('https://github.com/antfu/unocss/commits/main', commit)).toBe(false)
+    expect(isUrlForNotificationItem('https://github.com/antfu/unocss', commit)).toBe(false)
+
+    const workflowRun = makeItem({
+      repoOwner: 'vite-pwa',
+      repoName: 'astro',
+      subjectKind: 'other',
+      subjectNumber: undefined,
+      subjectUrl: 'https://github.com/vite-pwa/astro/actions/runs/555',
+    })
+    expect(isUrlForNotificationItem('https://github.com/vite-pwa/astro/actions/runs/555', workflowRun)).toBe(true)
+    expect(isUrlForNotificationItem('https://github.com/vite-pwa/astro/actions/runs/555/job/99', workflowRun)).toBe(true)
+    expect(isUrlForNotificationItem('https://github.com/vite-pwa/astro/actions/runs/556', workflowRun)).toBe(false)
+    expect(isUrlForNotificationItem('https://github.com/vite-pwa/astro/actions', workflowRun)).toBe(false)
+    expect(isUrlForNotificationItem('https://github.com/vite-pwa/astro', workflowRun)).toBe(false)
+
+    const checkSuite = makeItem({
+      subjectKind: 'check_suite',
+      subjectNumber: undefined,
+      subjectUrl: 'https://github.com/antfu/unocss/actions',
+    })
+    expect(isUrlForNotificationItem('https://github.com/antfu/unocss/actions', checkSuite)).toBe(true)
+    expect(isUrlForNotificationItem('https://github.com/antfu/unocss/actions/runs/12345', checkSuite)).toBe(true)
+    expect(isUrlForNotificationItem('https://github.com/antfu/unocss', checkSuite)).toBe(false)
+
+    const security = makeItem({
+      subjectKind: 'security_alert',
+      subjectNumber: undefined,
+      subjectUrl: 'https://github.com/antfu/unocss/security',
+    })
+    expect(isUrlForNotificationItem('https://github.com/antfu/unocss/security', security)).toBe(true)
+    expect(isUrlForNotificationItem('https://github.com/antfu/unocss/security/dependabot/12', security)).toBe(true)
+    expect(isUrlForNotificationItem('https://github.com/antfu/unocss/security/advisories/GHSA-1234', security)).toBe(true)
+    expect(isUrlForNotificationItem('https://github.com/antfu/unocss', security)).toBe(false)
+  })
+
+  it('handles repo-root subjectUrl fallbacks without matching unrelated repo subpages', () => {
+    const repoInvitation = makeItem({
+      repoOwner: 'made-in-common',
+      repoName: 'taze',
+      subjectKind: 'repo',
+      subjectNumber: undefined,
+      subjectUrl: 'https://github.com/made-in-common/taze',
+    })
+    expect(isUrlForNotificationItem('https://github.com/made-in-common/taze', repoInvitation)).toBe(true)
+    expect(isUrlForNotificationItem('https://github.com/made-in-common/taze/?tab=readme', repoInvitation)).toBe(true)
+    expect(isUrlForNotificationItem('https://github.com/made-in-common/taze/invitations', repoInvitation)).toBe(true)
+    expect(isUrlForNotificationItem('https://github.com/made-in-common/taze/pull/99', repoInvitation)).toBe(false)
+    expect(isUrlForNotificationItem('https://github.com/made-in-common/taze/issues', repoInvitation)).toBe(false)
+    expect(isUrlForNotificationItem('https://github.com/made-in-common', repoInvitation)).toBe(false)
+
+    // Numbered PR must NOT match repo root even if subjectUrl fell back to repo URL
+    const prWithRepoFallback = makeItem({
+      repoOwner: 'made-in-common',
+      repoName: 'taze',
+      subjectKind: 'pull_request',
+      subjectNumber: 42,
+      subjectUrl: 'https://github.com/made-in-common/taze',
+    })
+    expect(isUrlForNotificationItem('https://github.com/made-in-common/taze/pull/42', prWithRepoFallback)).toBe(true)
+    expect(isUrlForNotificationItem('https://github.com/made-in-common/taze', prWithRepoFallback)).toBe(false)
+    expect(isUrlForNotificationItem('https://github.com/made-in-common/taze/pull/999', prWithRepoFallback)).toBe(false)
+  })
+
+  it('matches enriched canonicalUrl for transferred subjects', () => {
+    const transferred = makeItem({
+      subjectKind: 'issue',
+      subjectNumber: 5,
+      subjectUrl: 'https://github.com/antfu/unocss/issues/5',
+      enrichment: {
+        state: 'open',
+        canonicalUrl: 'https://github.com/other/repo/issues/99',
+        fetchedAt: 1,
+        updatedAt: '2026-12-22T00:00:00.000Z',
+      },
+    })
+    expect(isUrlForNotificationItem('https://github.com/other/repo/issues/99#issuecomment-1', transferred)).toBe(true)
+    expect(isUrlForNotificationItem('https://github.com/other/repo', transferred)).toBe(false)
+  })
+})
+
+describe('doesBrowserRouteMatchItem', () => {
+  it('returns true while viewing or transitioning to the active item and its sub-tabs', () => {
+    const pr = makeItem({
+      repoOwner: 'made-in-common',
+      repoName: 'taze',
+      subjectKind: 'pull_request',
+      subjectNumber: 42,
+      subjectUrl: 'https://github.com/made-in-common/taze/pull/42',
+    })
+
+    expect(doesBrowserRouteMatchItem(makeBrowser({ url: pr.subjectUrl, transitioning: true }), pr)).toBe(true)
+    expect(doesBrowserRouteMatchItem(makeBrowser({ url: pr.subjectUrl, transitioning: false }), pr)).toBe(true)
+    expect(doesBrowserRouteMatchItem(makeBrowser({ url: `${pr.subjectUrl}/files` }), pr)).toBe(true)
+    expect(doesBrowserRouteMatchItem(makeBrowser({ url: `${pr.subjectUrl}/commits` }), pr)).toBe(true)
+    expect(doesBrowserRouteMatchItem(makeBrowser({ url: `${pr.subjectUrl}/checks` }), pr)).toBe(true)
+    expect(doesBrowserRouteMatchItem(makeBrowser({ url: `${pr.subjectUrl}?w=1#discussion_r1` }), pr)).toBe(true)
+  })
+
+  it('returns false when navigating away to repo homepage, another PR/repo, user profile, auth, or empty state', () => {
+    const pr = makeItem({
+      repoOwner: 'made-in-common',
+      repoName: 'taze',
+      subjectKind: 'pull_request',
+      subjectNumber: 42,
+      subjectUrl: 'https://github.com/made-in-common/taze/pull/42',
+    })
+
+    expect(doesBrowserRouteMatchItem(makeBrowser({ url: 'https://github.com/made-in-common/taze' }), pr)).toBe(false)
+    expect(doesBrowserRouteMatchItem(makeBrowser({ url: 'https://github.com/made-in-common/taze/pull/999' }), pr)).toBe(false)
+    expect(doesBrowserRouteMatchItem(makeBrowser({ url: 'https://github.com/antfu/unocss/pull/42' }), pr)).toBe(false)
+    expect(doesBrowserRouteMatchItem(makeBrowser({ url: 'https://github.com/antfu' }), pr)).toBe(false)
+    expect(doesBrowserRouteMatchItem(makeBrowser({ url: 'https://github.com/login' }), pr)).toBe(false)
+    expect(doesBrowserRouteMatchItem(makeBrowser({ url: '' }), pr)).toBe(false)
+    expect(doesBrowserRouteMatchItem(makeBrowser({ url: pr.subjectUrl }), null)).toBe(false)
   })
 })
 

@@ -6,6 +6,7 @@ import { onBeforeUnmount, onMounted } from 'vue'
 export interface KeyboardNavigationOptions {
   items: ComputedRef<NotificationItem[]>
   selectedId: ShallowRef<string | null>
+  canMarkDoneChord?: Readonly<Ref<boolean>>
   isModalOpen: Readonly<Ref<boolean>>
   isRepoListView: ComputedRef<boolean>
   canGoBackToRepos: ComputedRef<boolean>
@@ -138,9 +139,11 @@ export function useKeyboard(options: KeyboardNavigationOptions): void {
     if (options.isModalOpen.value)
       return
 
-    if (isMarkDoneChord(event) && options.selectedId.value) {
-      event.preventDefault()
-      options.onMarkDone(options.selectedId.value)
+    if (isMarkDoneChord(event)) {
+      if (options.selectedId.value && (options.canMarkDoneChord?.value ?? true)) {
+        event.preventDefault()
+        options.onMarkDone(options.selectedId.value)
+      }
       return
     }
 

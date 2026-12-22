@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import type { NotificationItem, ThemeMode } from '../shared/types'
 import { computed, nextTick, onBeforeUnmount, onMounted, shallowRef, useTemplateRef, watch } from 'vue'
+import { doesBrowserRouteMatchItem } from '../shared/leave-refetch'
 import AuthBanner from './components/AuthBanner.vue'
 import BrowserLoadingView from './components/BrowserLoadingView.vue'
 import BrowserToolbar from './components/BrowserToolbar.vue'
@@ -178,10 +179,14 @@ function confirmUnsubscribe(): void {
 }
 
 const canGoBackToRepos = computed(() => activeRepoGroup.value !== null)
+const canMarkDoneChord = computed(() => {
+  return doesBrowserRouteMatchItem(browserState.value, selectedNotification.value)
+})
 
 useKeyboard({
   items: visibleItems,
   selectedId,
+  canMarkDoneChord,
   isModalOpen,
   isRepoListView,
   canGoBackToRepos,

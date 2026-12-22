@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import type { BrowserPaneState, NotificationItem } from '../../shared/types'
-import { onBeforeUnmount, shallowRef, watch } from 'vue'
+import { computed, onBeforeUnmount, shallowRef, watch } from 'vue'
+import { doesBrowserRouteMatchItem } from '../../shared/leave-refetch'
 import { copyTextToClipboard } from '../utils/clipboard'
 
 interface Props {
@@ -20,6 +21,12 @@ interface Emits {
 const props = defineProps<Props>()
 
 const emit = defineEmits<Emits>()
+
+const matchedItem = computed<NotificationItem | null>(() => {
+  return doesBrowserRouteMatchItem(props.browserState, props.activeItem)
+    ? props.activeItem
+    : null
+})
 
 const COPIED_FEEDBACK_MS = 1500
 
@@ -139,13 +146,13 @@ onBeforeUnmount(() => {
       {{ copied ? 'Copied URL to clipboard' : '' }}
     </span>
 
-    <div v-if="activeItem || browserState.url" class="app-no-drag flex gap-1 items-center">
-      <template v-if="activeItem">
+    <div v-if="browserState.url" class="app-no-drag flex gap-1 items-center">
+      <template v-if="matchedItem">
         <button
           type="button"
           class="text-[11.5px] text-emerald-700 font-medium px-2 py-1 border border-emerald-600/30 rounded-md bg-emerald-500/12 inline-flex gap-1 cursor-pointer transition-colors items-center dark:text-emerald-300 focus-visible:outline-none hover:bg-emerald-500/20 focus-visible:ring-2 focus-visible:ring-sky-500/70"
           title="Mark done & open next (Alt+X)"
-          @click="emit('markDone', activeItem.id)"
+          @click="emit('markDone', matchedItem.id)"
         >
           <span class="i-lucide-check text-xs" aria-hidden="true" />
           <span>Done</span>
@@ -155,11 +162,11 @@ onBeforeUnmount(() => {
         <button
           type="button"
           class="icon-btn"
-          :class="activeItem.pinned ? 'text-amber-600! dark:text-amber-400!' : ''"
-          :title="activeItem.pinned ? 'Unpin' : 'Pin notification (s)'"
-          :aria-label="activeItem.pinned ? 'Unpin notification' : 'Pin notification'"
-          :aria-pressed="activeItem.pinned"
-          @click="emit('togglePin', activeItem.id)"
+          :class="matchedItem.pinned ? 'text-amber-600! dark:text-amber-400!' : ''"
+          :title="matchedItem.pinned ? 'Unpin' : 'Pin notification (s)'"
+          :aria-label="matchedItem.pinned ? 'Unpin notification' : 'Pin notification'"
+          :aria-pressed="matchedItem.pinned"
+          @click="emit('togglePin', matchedItem.id)"
         >
           <span class="i-lucide-pin text-xs" aria-hidden="true" />
         </button>
@@ -169,33 +176,31 @@ onBeforeUnmount(() => {
           class="icon-btn"
           title="Unsubscribe & mark done (m)"
           aria-label="Unsubscribe and mark done"
-          @click="emit('unsubscribe', activeItem.id)"
+          @click="emit('unsubscribe', matchedItem.id)"
         >
           <span class="i-lucide-bell-off text-xs" aria-hidden="true" />
         </button>
       </template>
 
-      <template v-if="browserState.url">
-        <button
-          type="button"
-          class="icon-btn"
-          title="Open in default browser"
-          aria-label="Open in default browser"
-          @click="emit('openExternal', browserState.url)"
-        >
-          <span class="i-lucide-external-link text-xs" aria-hidden="true" />
-        </button>
+      <button
+        type="button"
+        class="icon-btn"
+        title="Open in default browser"
+        aria-label="Open in default browser"
+        @click="emit('openExternal', browserState.url)"
+      >
+        <span class="i-lucide-external-link text-xs" aria-hidden="true" />
+      </button>
 
-        <button
-          type="button"
-          class="icon-btn"
-          title="Close page"
-          aria-label="Close page"
-          @click="emit('close')"
-        >
-          <span class="i-lucide-x text-xs" aria-hidden="true" />
-        </button>
-      </template>
+      <button
+        type="button"
+        class="icon-btn"
+        title="Close page"
+        aria-label="Close page"
+        @click="emit('close')"
+      >
+        <span class="i-lucide-x text-xs" aria-hidden="true" />
+      </button>
     </div>
 
     <div

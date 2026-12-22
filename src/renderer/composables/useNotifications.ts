@@ -25,7 +25,7 @@ import {
   matchesSubjectType,
   resolveRepoAvatarUrl,
 } from '../../shared/filter'
-import { LeaveRefetchTracker } from '../../shared/leave-refetch'
+import { doesBrowserRouteMatchItem, LeaveRefetchTracker } from '../../shared/leave-refetch'
 import { createInitialUpdateState } from '../../shared/update'
 
 function detectMacPlatform(): boolean {
@@ -537,8 +537,9 @@ export function useNotifications() {
         applyDocumentTheme(theme)
       }),
       window.api.onShortcutMarkDone(() => {
-        if (selectedId.value)
-          void markDone(selectedId.value, true)
+        const item = selectedNotification.value
+        if (item && doesBrowserRouteMatchItem(browserState.value, item))
+          void markDone(item.id, true)
       }),
     )
 

@@ -14,10 +14,16 @@ const SUBJECT_KIND_PATH_SEGMENT: Partial<Record<SubjectKind, string>> = {
   discussion: 'discussions',
 }
 
-export type TrackedNotificationItem = Pick<
+const HEX_COMMIT_SHA_RE = /^[0-9a-f]{7,40}$/
+
+type NotificationRouteTarget = Pick<
   NotificationItem,
-  'id' | 'repoOwner' | 'repoName' | 'subjectKind' | 'subjectNumber' | 'subjectUrl'
-> & Partial<Pick<NotificationItem, 'reason' | 'apiSubjectUrl'>>
+  'repoOwner' | 'repoName' | 'subjectKind' | 'subjectNumber' | 'subjectUrl'
+> & Partial<Pick<NotificationItem, 'apiSubjectUrl' | 'enrichment'>>
+
+export type TrackedNotificationItem = NotificationRouteTarget
+  & Pick<NotificationItem, 'id'>
+  & Partial<Pick<NotificationItem, 'reason'>>
 
 export type BrowserNavigationSnapshot = Pick<
   BrowserPaneState,
@@ -59,11 +65,26 @@ function parseHttpUrl(rawUrl: string): URL | null {
   }
 }
 
+function decodePathnameSafely(pathname: string): string {
+  try {
+    return decodeURIComponent(pathname)
+  }
+  catch {
+    return pathname
+  }
+}
+
 function splitPathSegments(pathname: string): string[] {
-  return pathname
+  return decodePathnameSafely(pathname)
     .split('/')
     .filter(Boolean)
     .map(segment => segment.toLowerCase())
+}
+
+function matchesCommitShaPrefix(a: string, b: string): boolean {
+  if (!HEX_COMMIT_SHA_RE.test(a) || !HEX_COMMIT_SHA_RE.test(b))
+    return false
+  return a.startsWith(b) || b.startsWith(a)
 }
 
 function isAuthOrNonHttpUrl(rawUrl: string): boolean {
@@ -87,7 +108,11 @@ function isAuthOrNonHttpUrl(rawUrl: string): boolean {
     && GITHUB_SCOPED_AUTH_SEGMENTS.has(segments[2])
 }
 
-function matchesUrlPathPrefix(candidate: URL, baseUrl: string): boolean {
+function matchesUrlPathPrefix(
+  candidate: URL,
+  baseUrl: string,
+  allowShallowGitHubRoot = true,
+): boolean {
   const base = parseHttpUrl(baseUrl)
   if (!base || candidate.hostname.toLowerCase() !== base.hostname.toLowerCase())
     return false
@@ -97,32 +122,107 @@ function matchesUrlPathPrefix(candidate: URL, baseUrl: string): boolean {
   if (baseSegments.length === 0 || candidateSegments.length < baseSegments.length)
     return false
 
-  return baseSegments.every((segment, index) => candidateSegments[index] === segment)
-}
+  if (base.hostname.toLowerCase() === 'github.com') {
+    if (baseSegments.length <= 2) {
+      if (!allowShallowGitHubRoot || candidateSegments.length !== baseSegments.length)
+        return false
+      return baseSegments.every((segment, index) => candidateSegments[index] === segment)
+    }
 
-export function isUrlForNotificationItem(
-  rawUrl: string,
-  item: Pick<NotificationItem, 'repoOwner' | 'repoName' | 'subjectKind' | 'subjectNumber' | 'subjectUrl'>,
-): boolean {
-  const parsed = parseHttpUrl(rawUrl)
-  if (!parsed)
-    return false
-
-  const kindSegment = SUBJECT_KIND_PATH_SEGMENT[item.subjectKind]
-  if (kindSegment && item.subjectNumber && parsed.hostname.toLowerCase() === 'github.com') {
-    const segments = splitPathSegments(parsed.pathname)
     if (
-      segments.length >= 4
-      && segments[0] === item.repoOwner.toLowerCase()
-      && segments[1] === item.repoName.toLowerCase()
-      && segments[2] === kindSegment
-      && segments[3] === String(item.subjectNumber)
+      baseSegments.length === 4
+      && baseSegments[2] === 'commit'
+      && candidateSegments[0] === baseSegments[0]
+      && candidateSegments[1] === baseSegments[1]
+      && candidateSegments[2] === 'commit'
+      && matchesCommitShaPrefix(candidateSegments[3], baseSegments[3])
     ) {
       return true
     }
   }
 
-  return matchesUrlPathPrefix(parsed, item.subjectUrl)
+  return baseSegments.every((segment, index) => candidateSegments[index] === segment)
+}
+
+function matchesSpecificGitHubSubject(
+  parsed: URL,
+  item: NotificationRouteTarget,
+): { matched: boolean, hasSpecificIdentity: boolean } {
+  const kindSegment = SUBJECT_KIND_PATH_SEGMENT[item.subjectKind]
+  const workflowRunRef = extractWorkflowRunRef(item)
+  const hasSpecificIdentity = Boolean((kindSegment && item.subjectNumber) || workflowRunRef)
+
+  if (parsed.hostname.toLowerCase() !== 'github.com')
+    return { matched: false, hasSpecificIdentity }
+
+  const segments = splitPathSegments(parsed.pathname)
+  const owner = item.repoOwner.toLowerCase()
+  const repo = item.repoName.toLowerCase()
+
+  if (
+    kindSegment
+    && item.subjectNumber
+    && segments.length >= 4
+    && segments[0] === owner
+    && segments[1] === repo
+    && segments[2] === kindSegment
+    && segments[3] === String(item.subjectNumber)
+  ) {
+    return { matched: true, hasSpecificIdentity }
+  }
+
+  if (
+    workflowRunRef
+    && segments.length >= 5
+    && segments[0] === workflowRunRef.owner.toLowerCase()
+    && segments[1] === workflowRunRef.repo.toLowerCase()
+    && segments[2] === 'actions'
+    && segments[3] === 'runs'
+    && segments[4] === workflowRunRef.runId
+  ) {
+    return { matched: true, hasSpecificIdentity }
+  }
+
+  if (
+    item.subjectKind === 'repo'
+    && segments.length === 3
+    && segments[0] === owner
+    && segments[1] === repo
+    && segments[2] === 'invitations'
+  ) {
+    return { matched: true, hasSpecificIdentity }
+  }
+
+  return { matched: false, hasSpecificIdentity }
+}
+
+export function isUrlForNotificationItem(
+  rawUrl: string,
+  item: NotificationRouteTarget,
+): boolean {
+  const parsed = parseHttpUrl(rawUrl)
+  if (!parsed)
+    return false
+
+  const { matched, hasSpecificIdentity } = matchesSpecificGitHubSubject(parsed, item)
+  if (matched)
+    return true
+
+  const allowShallowGitHubRoot = !hasSpecificIdentity
+  if (matchesUrlPathPrefix(parsed, item.subjectUrl, allowShallowGitHubRoot))
+    return true
+
+  const canonicalUrl = item.enrichment?.canonicalUrl
+  return Boolean(canonicalUrl && matchesUrlPathPrefix(parsed, canonicalUrl, allowShallowGitHubRoot))
+}
+
+export function doesBrowserRouteMatchItem(
+  browserState: Pick<BrowserPaneState, 'url'> | null | undefined,
+  activeItem: NotificationRouteTarget | null | undefined,
+): boolean {
+  if (!activeItem || !browserState?.url)
+    return false
+  return isUrlForNotificationItem(browserState.url, activeItem)
 }
 
 function isUrlMatchingSession(rawUrl: string, session: ActiveViewSession): boolean {
