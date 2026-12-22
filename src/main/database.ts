@@ -20,7 +20,6 @@ const DEFAULT_LAYOUT: WindowLayoutState = {
   width: 1440,
   height: 900,
   sidebarWidth: 360,
-  browserCollapsed: false,
 }
 
 interface DismissedNotificationRecord {
@@ -290,9 +289,17 @@ export class AppDatabase {
     if (!raw)
       return { ...DEFAULT_LAYOUT }
     try {
+      const parsed = JSON.parse(raw) as Partial<WindowLayoutState>
       return {
-        ...DEFAULT_LAYOUT,
-        ...(JSON.parse(raw) as Partial<WindowLayoutState>),
+        width: typeof parsed.width === 'number'
+          ? parsed.width
+          : DEFAULT_LAYOUT.width,
+        height: typeof parsed.height === 'number'
+          ? parsed.height
+          : DEFAULT_LAYOUT.height,
+        sidebarWidth: typeof parsed.sidebarWidth === 'number'
+          ? parsed.sidebarWidth
+          : DEFAULT_LAYOUT.sidebarWidth,
       }
     }
     catch {

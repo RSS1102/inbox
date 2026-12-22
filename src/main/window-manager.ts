@@ -43,6 +43,8 @@ export class WindowManager {
   private readonly transition = new BrowserTransitionController()
   private layoutVisible = false
   private browserVisible = false
+  private pageOpen = false
+  private clearHistoryOnNextCommit = false
   private authFlowActive = false
   private currentBounds: BrowserBounds = {
     x: 360,
@@ -59,7 +61,6 @@ export class WindowManager {
     loadError: null,
     canGoBack: false,
     canGoForward: false,
-    collapsed: false,
   }
 
   constructor(
@@ -71,7 +72,6 @@ export class WindowManager {
   ) {
     this.injectMinimalCss = injectMinimalCss
     this.userscriptController = new RefinedGitHubUserscriptController(refinedGitHubUserscript)
-    this.state.collapsed = layout.browserCollapsed
     nativeTheme.themeSource = themeMode
 
     this.mainWindow = new BrowserWindow({
@@ -202,6 +202,8 @@ export class WindowManager {
     })
 
     wc.on('will-navigate', (details) => {
+      if (!this.pageOpen)
+        return
       const { decision, nextAuthFlowActive } = decideNavigation(
         details.url,
         wc.getURL(),
@@ -216,7 +218,7 @@ export class WindowManager {
     })
 
     wc.on('will-redirect', (details) => {
-      if (!details.isMainFrame)
+      if (!this.pageOpen || !details.isMainFrame)
         return
       this.authFlowActive = resolveAuthFlowOnRedirect(
         details.url,
@@ -226,22 +228,28 @@ export class WindowManager {
     })
 
     wc.on('did-start-navigation', (details) => {
+      if (!this.pageOpen)
+        return
       this.transition.onDidStartNavigation(details.url, details.isSameDocument, details.isMainFrame)
     })
 
     wc.on('did-redirect-navigation', (details) => {
+      if (!this.pageOpen)
+        return
       if (details.isMainFrame && !details.isSameDocument && this.transition.isStarted()) {
         this.updateBrowserState({ url: details.url })
       }
     })
 
     wc.on('did-start-loading', () => {
-      if (this.transition.getLoadError() !== null)
+      if (!this.pageOpen || this.transition.getLoadError() !== null)
         return
       this.updateBrowserState({ loading: true })
     })
 
     wc.on('did-stop-loading', () => {
+      if (!this.pageOpen)
+        return
       const result = this.transition.onDidStopLoading()
       if (!result.shouldClearLoading)
         return
@@ -252,7 +260,7 @@ export class WindowManager {
         loading: false,
         transitioning: this.transition.isActive(),
         loadError,
-        url: loadError?.url ?? (wc.getURL() || this.state.url),
+        url: loadError?.url ?? this.resolveActiveWebContentsUrl(wc),
         title: wc.getTitle(),
         canGoBack: wc.navigationHistory.canGoBack(),
         canGoForward: wc.navigationHistory.canGoForward(),
@@ -260,9 +268,12 @@ export class WindowManager {
     })
 
     wc.on('did-navigate', (_event, url) => {
+      if (!this.pageOpen)
+        return
       const isTransitionCommit = this.transition.onDidNavigate(url)
       if (!isTransitionCommit && (this.transition.isActive() || this.transition.getLoadError() !== null))
         return
+      this.clearNavigationHistoryIfPending(wc)
       this.authFlowActive = resolveAuthFlowAfterCommit(url)
       if (!isTransitionCommit)
         this.applyBrowserVisibility()
@@ -277,7 +288,7 @@ export class WindowManager {
     })
 
     wc.on('did-navigate-in-page', (_event, url, isMainFrame) => {
-      if (!isMainFrame)
+      if (!this.pageOpen || !isMainFrame)
         return
       const completed = this.transition.onDidNavigateInPage(url, isMainFrame)
       if (completed)
@@ -294,6 +305,8 @@ export class WindowManager {
     })
 
     wc.on('dom-ready', () => {
+      if (!this.pageOpen)
+        return
       const revealGeneration = this.transition.canRevealOnDomReady()
       void Promise.all([
         this.applyMinimalCssIfEnabled(),
@@ -305,6 +318,8 @@ export class WindowManager {
     })
 
     wc.on('did-fail-load', (_event, errorCode, errorDescription, validatedURL, isMainFrame) => {
+      if (!this.pageOpen)
+        return
       if (!this.transition.onDidFailLoad(errorCode, errorDescription, validatedURL, isMainFrame))
         return
       this.applyBrowserVisibility()
@@ -316,6 +331,10 @@ export class WindowManager {
     })
 
     wc.on('page-title-updated', (_event, title) => {
+      if (!this.pageOpen)
+        return
+      if (this.transition.isActive() && !this.transition.isCommitted())
+        return
       this.updateBrowserState({ title })
     })
   }
@@ -521,9 +540,23 @@ export class WindowManager {
     }
   }
 
+  private resolveActiveWebContentsUrl(wc: Electron.WebContents): string {
+    const currentUrl = wc.getURL()
+    return currentUrl && currentUrl !== 'about:blank'
+      ? currentUrl
+      : this.state.url
+  }
+
+  private clearNavigationHistoryIfPending(wc: Electron.WebContents): void {
+    if (!this.clearHistoryOnNextCommit)
+      return
+    this.clearHistoryOnNextCommit = false
+    wc.navigationHistory.clear()
+  }
+
   private applyBrowserVisibility(): void {
     const nextVisible = computeBrowserViewVisible(
-      this.layoutVisible,
+      this.pageOpen && this.layoutVisible,
       this.currentBounds,
       this.transition.getSnapshot(),
     )
@@ -537,13 +570,14 @@ export class WindowManager {
 
   private completeTransitionForGeneration(generation: number): void {
     const wc = this.browserView.webContents
-    if (wc.isDestroyed() || !this.transition.completeTransition(generation))
+    if (!this.pageOpen || wc.isDestroyed() || !this.transition.completeTransition(generation))
       return
+    this.clearNavigationHistoryIfPending(wc)
     this.applyBrowserVisibility()
     this.updateBrowserState({
       transitioning: false,
       loadError: null,
-      url: wc.getURL() || this.state.url,
+      url: this.resolveActiveWebContentsUrl(wc),
       title: wc.getTitle(),
       canGoBack: wc.navigationHistory.canGoBack(),
       canGoForward: wc.navigationHistory.canGoForward(),
@@ -559,11 +593,16 @@ export class WindowManager {
     if (wc.isDestroyed())
       return
 
+    const wasClosed = !this.pageOpen
+    this.pageOpen = true
+
     const action = this.transition.beginOpenUrl(
       url,
-      wc.getURL(),
+      wasClosed
+        ? ''
+        : wc.getURL(),
       wc.isLoadingMainFrame(),
-      force,
+      force || wasClosed,
     )
 
     if (action.kind === 'noop') {
@@ -601,7 +640,7 @@ export class WindowManager {
         this.completeTransitionForGeneration(generation)
       },
       (error: unknown) => {
-        if (wc.isDestroyed())
+        if (!this.pageOpen || wc.isDestroyed())
           return
         if (this.transition.onLoadUrlRejected(generation, error, wc.isLoadingMainFrame())) {
           this.applyBrowserVisibility()
@@ -615,9 +654,35 @@ export class WindowManager {
     )
   }
 
+  closePage(): void {
+    this.previewOverlay.hide()
+    this.pageOpen = false
+    this.clearHistoryOnNextCommit = true
+    this.authFlowActive = false
+    this.transition.reset()
+    this.layoutVisible = false
+    this.applyBrowserVisibility()
+
+    const wc = this.browserView.webContents
+    if (!wc.isDestroyed()) {
+      wc.stop()
+      void wc.loadURL('about:blank').catch(() => {})
+    }
+
+    this.updateBrowserState({
+      url: '',
+      title: '',
+      loading: false,
+      transitioning: false,
+      loadError: null,
+      canGoBack: false,
+      canGoForward: false,
+    })
+  }
+
   navigate(action: 'back' | 'forward' | 'reload'): void {
     const wc = this.browserView.webContents
-    if (wc.isDestroyed())
+    if (!this.pageOpen || wc.isDestroyed())
       return
     const loadError = this.transition.getLoadError()
     if (action === 'reload') {
@@ -655,7 +720,6 @@ export class WindowManager {
     this.layoutVisible = visible
     this.browserView.setBounds(this.currentBounds)
     this.applyBrowserVisibility()
-    this.updateBrowserState({ collapsed: !visible })
   }
 
   async showHoverPreview(

@@ -33,7 +33,6 @@ const {
   selectedNotification,
   activeBrowserTarget,
   sidebarWidth,
-  browserCollapsed,
   filteredItems,
   filteredDismissed,
   visibleItems,
@@ -48,6 +47,7 @@ const {
   openRepo,
   openRepoHomepage,
   closeRepo,
+  closeBrowserPage,
   selectNotification,
   openDismissedEntry,
   markDone,
@@ -78,7 +78,7 @@ const isModalOpen = computed(() => {
 })
 
 const hoverPreviewDisabled = computed(() => {
-  return browserCollapsed.value || isModalOpen.value || dragging.value
+  return isModalOpen.value || dragging.value
 })
 
 const {
@@ -91,8 +91,7 @@ const {
 })
 
 const shouldShowBrowserView = computed(() => {
-  return !browserCollapsed.value
-    && !isModalOpen.value
+  return !isModalOpen.value
     && Boolean(browserState.value.url)
 })
 
@@ -139,14 +138,13 @@ function onDividerPointerUp(event: PointerEvent): void {
   if (handle.hasPointerCapture(event.pointerId))
     handle.releasePointerCapture(event.pointerId)
   dragging.value = false
-  void window.api.saveSidebarLayout(sidebarWidth.value, browserCollapsed.value)
+  void window.api.saveSidebarLayout(sidebarWidth.value)
   syncBrowserBounds()
 }
 
-function toggleBrowserPane(): void {
-  browserCollapsed.value = !browserCollapsed.value
-  void window.api.saveSidebarLayout(sidebarWidth.value, browserCollapsed.value)
-  void nextTick(syncBrowserBounds)
+function onCloseBrowserPage(): void {
+  hideHoverPreview()
+  void closeBrowserPage()
 }
 
 function cycleTheme(): void {
@@ -205,7 +203,7 @@ useKeyboard({
   },
 })
 
-watch([shouldShowBrowserView, sidebarWidth, browserCollapsed], () => {
+watch([shouldShowBrowserView, sidebarWidth], () => {
   void nextTick(syncBrowserBounds)
 })
 
@@ -237,9 +235,8 @@ onBeforeUnmount(() => {
 <template>
   <div v-if="ready" class="bg-white flex h-screen w-screen overflow-hidden dark:bg-[#0d1117]">
     <aside
-      class="bg-white flex shrink-0 flex-col h-full relative dark:bg-[#0d1117]"
-      :class="browserCollapsed ? '' : 'border-r panel-border'"
-      :style="browserCollapsed ? { width: '100%' } : { width: `${sidebarWidth}px` }"
+      class="border-r panel-border bg-white flex shrink-0 flex-col h-full relative dark:bg-[#0d1117]"
+      :style="{ width: `${sidebarWidth}px` }"
     >
       <SidebarHeader
         ref="headerRef"
@@ -252,12 +249,10 @@ onBeforeUnmount(() => {
         :update-state="updateState"
         :counts="counts"
         :subject-type-counts="subjectTypeCounts"
-        :browser-collapsed="browserCollapsed"
         :has-traffic-lights="hasTrafficLights"
         @update:active-tab="selectTab"
         @sync="syncNow($event)"
         @cycle-theme="cycleTheme"
-        @toggle-browser="toggleBrowserPane"
         @open-settings="settingsOpen = true"
         @install-update="installUpdate"
       />
@@ -302,7 +297,6 @@ onBeforeUnmount(() => {
       />
 
       <div
-        v-if="!browserCollapsed"
         role="separator"
         aria-orientation="vertical"
         aria-label="Resize sidebar"
@@ -321,7 +315,6 @@ onBeforeUnmount(() => {
     </aside>
 
     <main
-      v-show="!browserCollapsed"
       class="bg-neutral-50 flex flex-1 flex-col min-w-0 dark:bg-[#090c10]"
     >
       <BrowserToolbar
@@ -332,7 +325,7 @@ onBeforeUnmount(() => {
         @mark-done="markDone($event, true)"
         @unsubscribe="requestUnsubscribe"
         @toggle-pin="togglePin"
-        @collapse="toggleBrowserPane"
+        @close="onCloseBrowserPage"
       />
 
       <div ref="viewportRef" class="flex-1 relative overflow-hidden">

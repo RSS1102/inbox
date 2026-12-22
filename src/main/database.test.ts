@@ -373,4 +373,20 @@ describe('appDatabase', () => {
     expect(db2.hasDismissedLogForNotification('notif-2')).toBe(true)
     expect(db2.hasDismissedLogForNotification('notif-other')).toBe(false)
   })
+
+  it('reads window layout cleanly and drops legacy browserCollapsed field', () => {
+    const db = createDb()
+    db.setKv('window_layout', JSON.stringify({
+      width: 1280,
+      height: 800,
+      sidebarWidth: 410,
+      browserCollapsed: true,
+    }))
+
+    expect(db.getWindowLayout()).toEqual({
+      width: 1280,
+      height: 800,
+      sidebarWidth: 410,
+    })
+  })
 })

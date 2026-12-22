@@ -49,7 +49,6 @@ interface Props {
   updateState: UpdateState
   counts: TabCounts
   subjectTypeCounts: SubjectTypeCounts
-  browserCollapsed: boolean
   hasTrafficLights: boolean
 }
 
@@ -59,7 +58,6 @@ interface Emits {
   (e: 'update:searchQuery', query: string): void
   (e: 'sync', force?: boolean): void
   (e: 'cycleTheme'): void
-  (e: 'toggleBrowser'): void
   (e: 'openSettings'): void
   (e: 'installUpdate'): void
 }
@@ -447,18 +445,6 @@ defineExpose({ focusSearch })
           @click="emit('cycleTheme')"
         >
           <span class="text-xs" :class="themeIcon" />
-        </button>
-
-        <button
-          type="button"
-          class="icon-btn"
-          :title="browserCollapsed ? 'Show browser pane' : 'Collapse browser pane'"
-          @click="emit('toggleBrowser')"
-        >
-          <span
-            class="text-xs"
-            :class="browserCollapsed ? 'i-lucide-panel-right-open' : 'i-lucide-panel-right-close'"
-          />
         </button>
 
         <button

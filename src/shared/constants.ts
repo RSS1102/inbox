@@ -130,6 +130,7 @@ export const IPC_CHANNELS = {
   setManualToken: 'auth:set-manual-token',
   refreshAuth: 'auth:refresh',
   openUrlInPane: 'browser:open-url',
+  closeBrowserPage: 'browser:close-page',
   openExternalUrl: 'browser:open-external',
   browserNavigate: 'browser:navigate',
   setBrowserLayout: 'browser:set-layout',

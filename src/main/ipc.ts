@@ -188,6 +188,10 @@ export function registerIpcHandlers(deps: IpcDependencies): void {
     getWindowManager().openUrl(url)
   })
 
+  ipcMain.handle(IPC_CHANNELS.closeBrowserPage, () => {
+    getWindowManager().closePage()
+  })
+
   ipcMain.handle(IPC_CHANNELS.openExternalUrl, async (_event, url: string) => {
     if (url.startsWith('http://') || url.startsWith('https://'))
       await shell.openExternal(url)
@@ -201,12 +205,11 @@ export function registerIpcHandlers(deps: IpcDependencies): void {
     getWindowManager().setBrowserLayout(bounds, visible)
   })
 
-  ipcMain.handle(IPC_CHANNELS.saveSidebarLayout, (_event, sidebarWidth: number, browserCollapsed: boolean) => {
+  ipcMain.handle(IPC_CHANNELS.saveSidebarLayout, (_event, sidebarWidth: number) => {
     const current = db.getWindowLayout()
     db.saveWindowLayout({
       ...current,
       sidebarWidth: Math.round(sidebarWidth),
-      browserCollapsed,
     })
   })
 

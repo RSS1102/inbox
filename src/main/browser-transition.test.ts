@@ -257,4 +257,43 @@ describe('browserTransitionController', () => {
     expect(controller.isActive()).toBe(false)
     expect(controller.getLoadError()).toBeNull()
   })
+
+  it('resets active transitions, load errors, and remembered URLs when closing a page and re-opening the same URL', () => {
+    const controller = new BrowserTransitionController()
+
+    // Complete a transition to URL_A so lastCompletedRequestedUrl is populated
+    const load1 = controller.beginOpenUrl(URL_A, '', false)
+    expect(load1).toEqual({ kind: 'load', url: URL_A, generation: 1 })
+    controller.onDidStartNavigation(URL_A, false, true)
+    expect(controller.onDidNavigate(URL_A)).toBe(true)
+    expect(controller.completeTransition(1)).toBe(true)
+
+    // Start loading URL_B, then close the page mid-flight
+    const load2 = controller.beginOpenUrl(URL_B, URL_A, false)
+    expect(load2).toEqual({ kind: 'load', url: URL_B, generation: 2 })
+    controller.onDidStartNavigation(URL_B, false, true)
+    expect(controller.onDidNavigate(URL_B)).toBe(true)
+
+    controller.reset()
+    expect(controller.isActive()).toBe(false)
+    expect(controller.isStarted()).toBe(false)
+    expect(controller.isCommitted()).toBe(false)
+    expect(controller.getTargetUrl()).toBeNull()
+    expect(controller.getLoadError()).toBeNull()
+    expect(controller.canRevealOnDomReady()).toBeNull()
+    expect(controller.completeTransition(2)).toBe(false)
+    expect(controller.onLoadUrlRejected(2, { errno: -106, code: 'ERR_INTERNET_DISCONNECTED' }, false)).toBe(false)
+
+    // Re-opening URL_A after closing initiates a fresh load cleanly
+    const reopen = controller.beginOpenUrl(URL_A, 'about:blank', false)
+    expect(reopen).toEqual({ kind: 'load', url: URL_A, generation: 4 })
+    expect(controller.isActive()).toBe(true)
+
+    // Also clears loadError on reset
+    controller.onDidStartNavigation(URL_A, false, true)
+    expect(controller.onDidFailLoad(-106, 'ERR_INTERNET_DISCONNECTED', URL_A, true)).toBe(true)
+    expect(controller.getLoadError()?.code).toBe(-106)
+    controller.reset()
+    expect(controller.getLoadError()).toBeNull()
+  })
 })

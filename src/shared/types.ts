@@ -250,14 +250,12 @@ export interface BrowserPaneState {
   loadError: BrowserLoadError | null
   canGoBack: boolean
   canGoForward: boolean
-  collapsed: boolean
 }
 
 export interface WindowLayoutState {
   width: number
   height: number
   sidebarWidth: number
-  browserCollapsed: boolean
 }
 
 export interface RepoGroup {
@@ -357,10 +355,11 @@ export interface IpcApi {
   setManualToken: (token: string | null) => Promise<AuthStatus>
   refreshAuth: () => Promise<AuthStatus>
   openUrlInPane: (url: string) => Promise<void>
+  closeBrowserPage: () => Promise<void>
   openExternalUrl: (url: string) => Promise<void>
   browserNavigate: (action: 'back' | 'forward' | 'reload') => Promise<void>
   setBrowserLayout: (bounds: BrowserBounds, visible: boolean) => Promise<void>
-  saveSidebarLayout: (sidebarWidth: number, collapsed: boolean) => Promise<void>
+  saveSidebarLayout: (sidebarWidth: number) => Promise<void>
   getUpdateState: () => Promise<UpdateState>
   checkForUpdates: () => Promise<UpdateState>
   downloadUpdate: () => Promise<UpdateState>

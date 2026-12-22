@@ -59,7 +59,6 @@ export function useNotifications() {
     loadError: null,
     canGoBack: false,
     canGoForward: false,
-    collapsed: false,
   })
   const resolvedTheme = shallowRef<'light' | 'dark'>('light')
   const defaultHasTrafficLights = detectMacPlatform()
@@ -74,7 +73,6 @@ export function useNotifications() {
   const selectedRepo = shallowRef<string | null>(null)
   const focusedRepo = shallowRef<string | null>(null)
   const sidebarWidth = shallowRef(360)
-  const browserCollapsed = shallowRef(false)
   const ready = shallowRef(false)
   const leaveTracker = new LeaveRefetchTracker()
   const recentEnrichRequests = new Map<string, number>()
@@ -253,11 +251,6 @@ export function useNotifications() {
     triggerRefreshItem(leaveTracker.leaveCurrent())
   })
 
-  watch(browserCollapsed, (collapsed) => {
-    if (collapsed)
-      triggerRefreshItem(leaveTracker.leaveCurrent())
-  })
-
   watch([
     tabOnlyItems,
     () => syncStatus.value.syncing,
@@ -330,12 +323,25 @@ export function useNotifications() {
   }
 
   async function openInBrowserPane(url: string): Promise<void> {
-    if (browserCollapsed.value) {
-      browserCollapsed.value = false
-      void window.api.saveSidebarLayout(sidebarWidth.value, false)
-    }
     beginOptimisticTransition(url)
     await window.api.openUrlInPane(url)
+  }
+
+  async function closeBrowserPage(): Promise<void> {
+    triggerRefreshItem(leaveTracker.leaveCurrent())
+    selectedId.value = null
+    selectedDismissedEntry.value = null
+    selectedBrowserRepo.value = null
+    browserState.value = {
+      url: '',
+      title: '',
+      loading: false,
+      transitioning: false,
+      loadError: null,
+      canGoBack: false,
+      canGoForward: false,
+    }
+    await window.api.closeBrowserPage()
   }
 
   async function selectNotification(item: NotificationItem): Promise<void> {
@@ -550,7 +556,6 @@ export function useNotifications() {
     if (!live.has('browserState'))
       browserState.value = initial.browserState
     sidebarWidth.value = initial.layout.sidebarWidth
-    browserCollapsed.value = initial.layout.browserCollapsed
     if (!live.has('trafficLights')) {
       hasTrafficLights.value = typeof initial.hasTrafficLights === 'boolean'
         ? initial.hasTrafficLights
@@ -586,7 +591,6 @@ export function useNotifications() {
     selectedNotification,
     activeBrowserTarget,
     sidebarWidth,
-    browserCollapsed,
     filteredItems,
     filteredDismissed,
     visibleItems,
@@ -601,6 +605,7 @@ export function useNotifications() {
     openRepo,
     openRepoHomepage,
     closeRepo,
+    closeBrowserPage,
     selectNotification,
     openDismissedEntry,
     markDone,

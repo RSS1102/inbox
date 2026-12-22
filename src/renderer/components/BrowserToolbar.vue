@@ -14,7 +14,7 @@ interface Emits {
   (e: 'markDone', id: string): void
   (e: 'unsubscribe', id: string): void
   (e: 'togglePin', id: string): void
-  (e: 'collapse'): void
+  (e: 'close'): void
 }
 
 const props = defineProps<Props>()
@@ -131,7 +131,7 @@ onBeforeUnmount(() => {
       />
     </button>
 
-    <div class="app-no-drag flex gap-1 items-center">
+    <div v-if="activeItem || browserState.url" class="app-no-drag flex gap-1 items-center">
       <template v-if="activeItem">
         <button
           type="button"
@@ -164,24 +164,26 @@ onBeforeUnmount(() => {
         </button>
       </template>
 
-      <button
-        v-if="browserState.url"
-        type="button"
-        class="icon-btn"
-        title="Open in default browser"
-        @click="emit('openExternal', browserState.url)"
-      >
-        <span class="i-lucide-external-link text-xs" />
-      </button>
+      <template v-if="browserState.url">
+        <button
+          type="button"
+          class="icon-btn"
+          title="Open in default browser"
+          @click="emit('openExternal', browserState.url)"
+        >
+          <span class="i-lucide-external-link text-xs" />
+        </button>
 
-      <button
-        type="button"
-        class="icon-btn"
-        title="Collapse browser pane"
-        @click="emit('collapse')"
-      >
-        <span class="i-lucide-x text-xs" />
-      </button>
+        <button
+          type="button"
+          class="icon-btn"
+          title="Close page"
+          aria-label="Close page"
+          @click="emit('close')"
+        >
+          <span class="i-lucide-x text-xs" />
+        </button>
+      </template>
     </div>
 
     <div

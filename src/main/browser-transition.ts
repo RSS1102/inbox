@@ -138,6 +138,16 @@ export class BrowserTransitionController {
     this.loadError = null
   }
 
+  reset(): void {
+    this.generation += 1
+    this.active = false
+    this.started = false
+    this.committed = false
+    this.targetUrl = null
+    this.lastCompletedRequestedUrl = null
+    this.loadError = null
+  }
+
   beginOpenUrl(
     url: string,
     currentLoadedUrl: string,
