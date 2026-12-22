@@ -209,7 +209,8 @@ onBeforeUnmount(() => {
 <template>
   <div v-if="ready" class="bg-white flex h-screen w-screen overflow-hidden dark:bg-[#0d1117]">
     <aside
-      class="border-r panel-border bg-white flex shrink-0 flex-col h-full dark:bg-[#0d1117]"
+      class="bg-white flex shrink-0 flex-col h-full relative dark:bg-[#0d1117]"
+      :class="browserCollapsed ? '' : 'border-r panel-border'"
       :style="browserCollapsed ? { width: '100%' } : { width: `${sidebarWidth}px` }"
     >
       <SidebarHeader
@@ -262,18 +263,25 @@ onBeforeUnmount(() => {
         @unsubscribe="requestUnsubscribe"
         @toggle-pin="togglePin"
       />
-    </aside>
 
-    <div
-      v-if="!browserCollapsed"
-      class="bg-transparent shrink-0 w-1 cursor-col-resize transition-colors hover:bg-sky-500/50"
-      :class="dragging ? 'bg-sky-500' : ''"
-      title="Drag to resize sidebar"
-      @pointerdown="onDividerPointerDown"
-      @pointermove="onDividerPointerMove"
-      @pointerup="onDividerPointerUp"
-      @pointercancel="onDividerPointerUp"
-    />
+      <div
+        v-if="!browserCollapsed"
+        role="separator"
+        aria-orientation="vertical"
+        aria-label="Resize sidebar"
+        class="group app-no-drag w-1.5 cursor-col-resize select-none inset-y-0 absolute z-20 -right-[3px]"
+        title="Drag to resize sidebar"
+        @pointerdown="onDividerPointerDown"
+        @pointermove="onDividerPointerMove"
+        @pointerup="onDividerPointerUp"
+        @pointercancel="onDividerPointerUp"
+      >
+        <div
+          class="w-[2px] pointer-events-none transition-colors inset-y-0 right-[2px] absolute"
+          :class="dragging ? 'bg-sky-500' : 'bg-transparent group-hover:bg-sky-500/50'"
+        />
+      </div>
+    </aside>
 
     <main
       v-show="!browserCollapsed"
