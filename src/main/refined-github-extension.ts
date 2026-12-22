@@ -33,9 +33,21 @@ export interface ExtensionSessionLike {
   }
 }
 
+export interface OptionsWindowLike {
+  isDestroyed: () => boolean
+  isMinimized: () => boolean
+  restore: () => void
+  show: () => void
+  focus: () => void
+  close: () => void
+  loadURL: (url: string) => Promise<void>
+  on: (event: 'closed', listener: () => void) => void
+}
+
 export interface RefinedGitHubExtensionServiceOptions {
   userDataDir: string
   getSession: () => ExtensionSessionLike
+  createOptionsWindow?: (extensionId: string) => OptionsWindowLike
   chromeVersion?: string
   fetchFn?: typeof fetch
   onStateChange?: (state: RefinedGitHubExtensionState) => void
@@ -45,6 +57,8 @@ interface ParsedManifest {
   manifest_version?: unknown
   name?: unknown
   version?: unknown
+  options_page?: unknown
+  options_ui?: { page?: unknown }
   background?: Record<string, unknown>
   content_scripts?: Array<{ js?: unknown, css?: unknown }>
   [key: string]: unknown
@@ -53,6 +67,7 @@ interface ParsedManifest {
 export interface ValidatedManifestSummary {
   name: string
   version: string
+  optionsPage?: string
 }
 
 function formatErrorMessage(error: unknown): string {
@@ -264,6 +279,56 @@ function collectDeclaredContentScriptAssets(manifest: ParsedManifest): string[] 
   return assets
 }
 
+export function buildExtensionOptionsUrl(extensionId: string, optionsPage: string): string {
+  return `chrome-extension://${extensionId}/${optionsPage.replace(/^\/+/, '')}`
+}
+
+export function extractManifestOptionsPage(manifest: ParsedManifest, extDir: string): string | undefined {
+  const optionsUiPage = manifest.options_ui && typeof manifest.options_ui === 'object'
+    ? manifest.options_ui.page
+    : undefined
+  const raw = typeof optionsUiPage === 'string' && optionsUiPage.trim()
+    ? optionsUiPage
+    : typeof manifest.options_page === 'string' && manifest.options_page.trim()
+      ? manifest.options_page
+      : undefined
+
+  if (!raw)
+    return undefined
+
+  const trimmed = raw.trim()
+  if (
+    trimmed.includes('\0')
+    || trimmed.includes('?')
+    || trimmed.includes('#')
+    || /^[a-z][a-z0-9+.-]*:/i.test(trimmed)
+  ) {
+    return undefined
+  }
+
+  const normalizedSlashes = trimmed.replace(/\\/g, '/')
+  if (normalizedSlashes.startsWith('/'))
+    return undefined
+
+  const segments = normalizedSlashes.split('/').filter(segment => segment && segment !== '.')
+  if (segments.length === 0 || segments.includes('..'))
+    return undefined
+
+  const cleanRelative = segments.join('/')
+  let resolvedPath: string
+  try {
+    resolvedPath = resolveSafeExtractPath(extDir, cleanRelative)
+  }
+  catch {
+    return undefined
+  }
+
+  if (!existsSync(resolvedPath))
+    return undefined
+
+  return cleanRelative
+}
+
 /**
  * Validates the unpacked Refined GitHub manifest and applies the minimal Electron adaptation:
  * - Removes `background.scripts` (Firefox MV2 compatibility field that emits an Electron MV3 load warning).
@@ -313,7 +378,10 @@ export function validateAndAdaptManifest(extDir: string): ValidatedManifestSumma
     writeFileSync(manifestPath, `${JSON.stringify(parsed, null, 2)}\n`, 'utf8')
   }
 
-  return { name, version }
+  const optionsPage = extractManifestOptionsPage(parsed, extDir)
+  return optionsPage
+    ? { name, version, optionsPage }
+    : { name, version }
 }
 
 function replaceDirectoryAtomically(sourceDir: string, targetDir: string): void {
@@ -342,6 +410,7 @@ export class RefinedGitHubExtensionService {
   private readonly extensionsRootDir: string
   private readonly installDir: string
   private readonly getSession: () => ExtensionSessionLike
+  private readonly createOptionsWindow?: (extensionId: string) => OptionsWindowLike
   private readonly chromeVersion: string
   private readonly fetchFn: typeof fetch
   private readonly onStateChange?: (state: RefinedGitHubExtensionState) => void
@@ -349,6 +418,8 @@ export class RefinedGitHubExtensionService {
   private state: RefinedGitHubExtensionState
   private desiredEnabled = false
   private loadedExtensionId: string | null = null
+  private loadedOptionsPage: string | null = null
+  private optionsWindow: OptionsWindowLike | null = null
   private operationQueue: Promise<RefinedGitHubExtensionState> = Promise.resolve({
     status: 'disabled',
     enabled: false,
@@ -358,6 +429,7 @@ export class RefinedGitHubExtensionService {
     this.extensionsRootDir = join(options.userDataDir, 'extensions')
     this.installDir = join(this.extensionsRootDir, 'refined-github')
     this.getSession = options.getSession
+    this.createOptionsWindow = options.createOptionsWindow
     this.chromeVersion = options.chromeVersion ?? process.versions.chrome ?? '140.0.0.0'
     this.fetchFn = options.fetchFn ?? fetch
     this.onStateChange = options.onStateChange
@@ -367,6 +439,9 @@ export class RefinedGitHubExtensionService {
       status: 'disabled',
       enabled: false,
       version: cached?.version,
+      hasOptionsPage: cached
+        ? Boolean(cached.optionsPage)
+        : undefined,
     }
   }
 
@@ -396,6 +471,62 @@ export class RefinedGitHubExtensionService {
     })
   }
 
+  async openOptions(): Promise<boolean> {
+    if (!this.loadedExtensionId || this.state.status !== 'installed')
+      return false
+
+    const optionsPage = this.loadedOptionsPage ?? this.readInstalledManifest()?.optionsPage ?? null
+    if (!optionsPage || !this.createOptionsWindow)
+      return false
+
+    if (this.optionsWindow && !this.optionsWindow.isDestroyed()) {
+      if (this.optionsWindow.isMinimized())
+        this.optionsWindow.restore()
+      this.optionsWindow.show()
+      this.optionsWindow.focus()
+      return true
+    }
+
+    const extensionId = this.loadedExtensionId
+    const optionsUrl = buildExtensionOptionsUrl(extensionId, optionsPage)
+    const win = this.createOptionsWindow(extensionId)
+    this.optionsWindow = win
+
+    win.on('closed', () => {
+      if (this.optionsWindow === win)
+        this.optionsWindow = null
+    })
+
+    try {
+      await win.loadURL(optionsUrl)
+    }
+    catch {
+      if (this.optionsWindow === win)
+        this.closeOptionsWindow()
+      return false
+    }
+
+    if (this.optionsWindow !== win || win.isDestroyed())
+      return false
+
+    win.show()
+    win.focus()
+    return true
+  }
+
+  closeOptionsWindow(): void {
+    const win = this.optionsWindow
+    this.optionsWindow = null
+    if (win && !win.isDestroyed()) {
+      try {
+        win.close()
+      }
+      catch {
+        // ignore if already destroyed
+      }
+    }
+  }
+
   private enqueue(task: () => Promise<RefinedGitHubExtensionState>): Promise<RefinedGitHubExtensionState> {
     const next = this.operationQueue
       .catch(() => this.getState())
@@ -420,6 +551,7 @@ export class RefinedGitHubExtensionService {
   }
 
   private unloadCurrentlyLoaded(): void {
+    this.closeOptionsWindow()
     const ses = this.getSession()
     const targetIds = new Set<string>()
     if (this.loadedExtensionId)
@@ -440,6 +572,7 @@ export class RefinedGitHubExtensionService {
       }
     }
     this.loadedExtensionId = null
+    this.loadedOptionsPage = null
   }
 
   private disableExtension(): RefinedGitHubExtensionState {
@@ -449,6 +582,9 @@ export class RefinedGitHubExtensionService {
       status: 'disabled',
       enabled: false,
       version: cached?.version,
+      hasOptionsPage: cached
+        ? Boolean(cached.optionsPage)
+        : undefined,
     })
   }
 
@@ -490,7 +626,7 @@ export class RefinedGitHubExtensionService {
         return this.getState()
 
       try {
-        return await this.loadInstalledExtension(existing.version)
+        return await this.loadInstalledExtension(existing.version, existing.optionsPage)
       }
       catch (error) {
         return this.setState({
@@ -507,6 +643,9 @@ export class RefinedGitHubExtensionService {
       enabled: true,
       version: existing?.version,
       extensionId: this.loadedExtensionId ?? undefined,
+      hasOptionsPage: this.loadedOptionsPage
+        ? true
+        : undefined,
     })
 
     let stagedDir: string | null = null
@@ -523,7 +662,7 @@ export class RefinedGitHubExtensionService {
       if (!this.desiredEnabled)
         return this.disableExtension()
 
-      return await this.loadInstalledExtension(staged.summary.version)
+      return await this.loadInstalledExtension(staged.summary.version, staged.summary.optionsPage)
     }
     catch (error) {
       if (!this.desiredEnabled)
@@ -534,6 +673,9 @@ export class RefinedGitHubExtensionService {
         enabled: true,
         version: existing?.version,
         extensionId: this.loadedExtensionId ?? undefined,
+        hasOptionsPage: this.loadedOptionsPage
+          ? true
+          : undefined,
         error: formatErrorMessage(error),
       })
     }
@@ -543,7 +685,10 @@ export class RefinedGitHubExtensionService {
     }
   }
 
-  private async loadInstalledExtension(version: string): Promise<RefinedGitHubExtensionState> {
+  private async loadInstalledExtension(
+    version: string,
+    optionsPage?: string,
+  ): Promise<RefinedGitHubExtensionState> {
     this.unloadCurrentlyLoaded()
     const ses = this.getSession()
     const loaded = await ses.extensions.loadExtension(this.installDir, {
@@ -561,11 +706,13 @@ export class RefinedGitHubExtensionService {
     }
 
     this.loadedExtensionId = loaded.id
+    this.loadedOptionsPage = optionsPage ?? null
     return this.setState({
       status: 'installed',
       enabled: true,
       version: loaded.version || version,
       extensionId: loaded.id,
+      hasOptionsPage: Boolean(this.loadedOptionsPage),
       updatedAt: new Date().toISOString(),
     })
   }

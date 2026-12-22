@@ -247,4 +247,8 @@ export function registerIpcHandlers(deps: IpcDependencies): void {
       return refinedGitHubExtensionService.getState()
     return refinedGitHubExtensionService.reinstall()
   })
+
+  ipcMain.handle(IPC_CHANNELS.openRefinedGitHubOptions, async () => {
+    return refinedGitHubExtensionService.openOptions()
+  })
 }

@@ -67,6 +67,7 @@ const {
   downloadUpdate,
   installUpdate,
   reinstallRefinedGitHubExtension,
+  openRefinedGitHubOptions,
 } = useNotifications()
 
 const settingsOpen = shallowRef(false)
@@ -405,6 +406,7 @@ onBeforeUnmount(() => {
       @download-update="downloadUpdate"
       @install-update="installUpdate"
       @reinstall-refined-github-extension="reinstallRefinedGitHubExtension"
+      @open-refined-github-options="openRefinedGitHubOptions"
     />
 
     <UnsubscribeConfirmModal

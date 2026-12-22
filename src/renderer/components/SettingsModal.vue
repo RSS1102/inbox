@@ -41,6 +41,7 @@ interface Emits {
   (e: 'downloadUpdate'): void
   (e: 'installUpdate'): void
   (e: 'reinstallRefinedGithubExtension'): void
+  (e: 'openRefinedGithubOptions'): void
 }
 
 const props = defineProps<Props>()
@@ -716,6 +717,15 @@ function formatRuleSummary(rule: CustomRule): string {
             </p>
 
             <div v-if="settings.refinedGitHubExtension" class="flex flex-wrap gap-2 items-center">
+              <button
+                v-if="refinedGithubExtensionState.status === 'installed' && refinedGithubExtensionState.hasOptionsPage !== false"
+                type="button"
+                class="text-xs text-neutral-700 font-medium px-2.5 py-1.25 border panel-border rounded-md bg-white inline-flex gap-1.5 cursor-pointer items-center dark:text-neutral-200 focus-visible:outline-none dark:bg-neutral-800 hover:bg-neutral-100 focus-visible:ring-2 focus-visible:ring-sky-500/70 dark:hover:bg-neutral-700"
+                @click="emit('openRefinedGithubOptions')"
+              >
+                <span class="i-lucide-sliders-horizontal text-xs" aria-hidden="true" />
+                <span>Options…</span>
+              </button>
               <button
                 type="button"
                 class="text-xs text-neutral-700 font-medium px-2.5 py-1.25 border panel-border rounded-md bg-white inline-flex gap-1.5 cursor-pointer items-center dark:text-neutral-200 focus-visible:outline-none dark:bg-neutral-800 hover:bg-neutral-100 disabled:opacity-45 disabled:cursor-default focus-visible:ring-2 focus-visible:ring-sky-500/70 dark:hover:bg-neutral-700"

@@ -55,6 +55,7 @@ const api: IpcApi = {
   downloadUpdate: () => ipcRenderer.invoke(IPC_CHANNELS.downloadUpdate),
   installUpdate: () => ipcRenderer.invoke(IPC_CHANNELS.installUpdate),
   reinstallRefinedGitHubExtension: () => ipcRenderer.invoke(IPC_CHANNELS.reinstallRefinedGitHubExtension),
+  openRefinedGitHubOptions: () => ipcRenderer.invoke(IPC_CHANNELS.openRefinedGitHubOptions),
   onNotificationsUpdated: cb => subscribe<NotificationItem[]>(IPC_CHANNELS.eventNotificationsUpdated, cb),
   onDismissedUpdated: cb => subscribe<DismissedEntry[]>(IPC_CHANNELS.eventDismissedUpdated, cb),
   onSyncStatus: cb => subscribe<SyncStatus>(IPC_CHANNELS.eventSyncStatus, cb),

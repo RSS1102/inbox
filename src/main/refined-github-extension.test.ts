@@ -1,13 +1,15 @@
 import type { RefinedGitHubExtensionState } from '../shared/types'
-import type { ExtensionSessionLike } from './refined-github-extension'
+import type { ExtensionSessionLike, OptionsWindowLike } from './refined-github-extension'
 import { Buffer } from 'node:buffer'
-import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { deflateRawSync } from 'node:zlib'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   buildChromeWebStoreCrxUrl,
+  buildExtensionOptionsUrl,
+  extractManifestOptionsPage,
   extractZipBufferToDirectory,
   extractZipFromCrx,
   REFINED_GITHUB_CHROME_STORE_ID,
@@ -118,8 +120,14 @@ function wrapInCrx2(zipBuffer: Buffer, keyLen = 16, sigLen = 24): Buffer {
   return Buffer.concat([header, zipBuffer])
 }
 
-function buildRefinedGitHubCrx(version: string): Buffer {
-  const manifest = {
+interface BuildCrxOptions {
+  optionsPage?: string
+  optionsUiPage?: string
+  includeOptionsHtml?: boolean
+}
+
+function buildRefinedGitHubCrx(version: string, options: BuildCrxOptions = {}): Buffer {
+  const manifest: Record<string, unknown> = {
     name: 'Refined GitHub',
     version,
     manifest_version: 3,
@@ -145,7 +153,12 @@ function buildRefinedGitHubCrx(version: string): Buffer {
     ],
   }
 
-  const zip = buildZipBuffer([
+  if (options.optionsPage !== undefined)
+    manifest.options_page = options.optionsPage
+  if (options.optionsUiPage !== undefined)
+    manifest.options_ui = { page: options.optionsUiPage }
+
+  const entries: ZipFixtureEntry[] = [
     {
       name: 'manifest.json',
       content: JSON.stringify(manifest),
@@ -155,9 +168,55 @@ function buildRefinedGitHubCrx(version: string): Buffer {
     { name: 'assets/background.js', content: 'console.log("bg");', method: 8 },
     { name: 'assets/content-script.js', content: 'document.documentElement.setAttribute("refined-github", "");', method: 8 },
     { name: 'assets/refined-github.css', content: ':root { --rgh-heat-color: #c24e00; }', method: 0 },
-  ])
+  ]
 
-  return wrapInCrx3(zip)
+  if (options.includeOptionsHtml) {
+    entries.push({
+      name: 'assets/options.html',
+      content: '<!doctype html><title>Refined GitHub options</title>',
+      method: 8,
+    })
+  }
+
+  return wrapInCrx3(buildZipBuffer(entries))
+}
+
+function createMockOptionsWindow() {
+  let destroyed = false
+  let minimized = false
+  const closedListeners: Array<() => void> = []
+
+  const emitClosed = () => {
+    destroyed = true
+    for (const listener of [...closedListeners])
+      listener()
+  }
+
+  const win: OptionsWindowLike = {
+    isDestroyed: vi.fn(() => destroyed),
+    isMinimized: vi.fn(() => minimized),
+    restore: vi.fn(() => {
+      minimized = false
+    }),
+    show: vi.fn(),
+    focus: vi.fn(),
+    close: vi.fn(() => {
+      if (!destroyed)
+        emitClosed()
+    }),
+    loadURL: vi.fn(async () => {}),
+    on: vi.fn((_event, listener) => {
+      closedListeners.push(listener)
+    }),
+  }
+
+  return {
+    win,
+    setMinimized: (value: boolean) => {
+      minimized = value
+    },
+    emitClosed,
+  }
 }
 
 function createMockSession() {
@@ -411,5 +470,138 @@ describe('refinedGitHubExtensionService', () => {
     expect(finalState.enabled).toBe(false)
     expect(loadExtension).not.toHaveBeenCalled()
     expect(loaded.size).toBe(0)
+  })
+
+  it('extracts valid options_ui.page and options_page paths and rejects traversal or invalid schemes', () => {
+    const dir = createTempDir()
+    mkdirSync(join(dir, 'assets'), { recursive: true })
+    writeFileSync(join(dir, 'assets/options.html'), '<title>Options</title>', 'utf8')
+    writeFileSync(join(dir, 'assets/ui-options.html'), '<title>UI Options</title>', 'utf8')
+
+    expect(extractManifestOptionsPage({ options_page: 'assets/options.html' }, dir)).toBe('assets/options.html')
+    expect(extractManifestOptionsPage({ options_page: './assets/options.html' }, dir)).toBe('assets/options.html')
+    expect(extractManifestOptionsPage({
+      options_ui: { page: 'assets/ui-options.html' },
+      options_page: 'assets/options.html',
+    }, dir)).toBe('assets/ui-options.html')
+
+    expect(buildExtensionOptionsUrl('abc123', 'assets/options.html')).toBe('chrome-extension://abc123/assets/options.html')
+
+    // Missing file on disk
+    expect(extractManifestOptionsPage({ options_page: 'assets/missing.html' }, dir)).toBeUndefined()
+    // Path traversal, absolute path, query/hash, and URL schemes
+    expect(extractManifestOptionsPage({ options_page: '../secret.html' }, dir)).toBeUndefined()
+    expect(extractManifestOptionsPage({ options_page: 'assets/../../secret.html' }, dir)).toBeUndefined()
+    expect(extractManifestOptionsPage({ options_page: '/assets/options.html' }, dir)).toBeUndefined()
+    expect(extractManifestOptionsPage({ options_page: 'https://evil.example/options.html' }, dir)).toBeUndefined()
+    expect(extractManifestOptionsPage({ options_page: 'javascript:alert(1)' }, dir)).toBeUndefined()
+    expect(extractManifestOptionsPage({
+      options_ui: { page: 'assets/options.html?foo=1' },
+    }, dir)).toBeUndefined()
+    expect(extractManifestOptionsPage({ options_page: 'assets/options.html#hash' }, dir)).toBeUndefined()
+  })
+
+  it('opens, focuses/restores, recreates after close, and closes the options window on disable or reinstall', async () => {
+    const userDataDir = createTempDir()
+    const { mockSession } = createMockSession()
+    const createdWindows: Array<ReturnType<typeof createMockOptionsWindow>> = []
+    const createOptionsWindow = vi.fn((_extensionId: string) => {
+      const mockWin = createMockOptionsWindow()
+      createdWindows.push(mockWin)
+      return mockWin.win
+    })
+    const fetchFn = vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(createCrxResponse(buildRefinedGitHubCrx('26.12.12', {
+        optionsPage: 'assets/options.html',
+        includeOptionsHtml: true,
+      })))
+      .mockResolvedValueOnce(createCrxResponse(buildRefinedGitHubCrx('26.12.13', {
+        optionsUiPage: 'assets/options.html',
+        includeOptionsHtml: true,
+      })))
+
+    const service = new RefinedGitHubExtensionService({
+      userDataDir,
+      getSession: () => mockSession,
+      createOptionsWindow,
+      fetchFn,
+    })
+
+    // Returns false safely when extension is not loaded
+    expect(await service.openOptions()).toBe(false)
+    expect(createOptionsWindow).not.toHaveBeenCalled()
+
+    const installed = await service.syncEnabled(true)
+    expect(installed.status).toBe('installed')
+    expect(installed.hasOptionsPage).toBe(true)
+
+    // Opens the dedicated options window at chrome-extension://<id>/<optionsPage>
+    expect(await service.openOptions()).toBe(true)
+    expect(createOptionsWindow).toHaveBeenCalledTimes(1)
+    expect(createOptionsWindow).toHaveBeenCalledWith('mock-ext-1')
+    expect(createdWindows[0].win.loadURL).toHaveBeenCalledWith('chrome-extension://mock-ext-1/assets/options.html')
+    expect(createdWindows[0].win.focus).toHaveBeenCalledTimes(1)
+
+    // Calling openOptions() again restores & focuses the existing window instead of opening a duplicate
+    createdWindows[0].setMinimized(true)
+    expect(await service.openOptions()).toBe(true)
+    expect(createOptionsWindow).toHaveBeenCalledTimes(1)
+    expect(createdWindows[0].win.restore).toHaveBeenCalledTimes(1)
+    expect(createdWindows[0].win.focus).toHaveBeenCalledTimes(2)
+
+    // Closing the window dereferences it so subsequent openOptions() creates a fresh window
+    createdWindows[0].emitClosed()
+    expect(await service.openOptions()).toBe(true)
+    expect(createOptionsWindow).toHaveBeenCalledTimes(2)
+
+    // Reinstalling unloads the old extension and closes any open options window
+    await service.reinstall()
+    expect(createdWindows[1].win.close).toHaveBeenCalledTimes(1)
+
+    // Open again on the newly loaded extension id, then verify disabling closes it cleanly
+    expect(await service.openOptions()).toBe(true)
+    expect(createOptionsWindow).toHaveBeenLastCalledWith('mock-ext-2')
+    expect(createdWindows[2].win.loadURL).toHaveBeenCalledWith('chrome-extension://mock-ext-2/assets/options.html')
+
+    await service.syncEnabled(false)
+    expect(createdWindows[2].win.close).toHaveBeenCalledTimes(1)
+    expect(await service.openOptions()).toBe(false)
+  })
+
+  it('handles missing options page and loadURL failures safely', async () => {
+    const userDataDir = createTempDir()
+    const { mockSession } = createMockSession()
+    const createOptionsWindow = vi.fn(() => createMockOptionsWindow().win)
+
+    // First test extension without an options page
+    const noOptionsService = new RefinedGitHubExtensionService({
+      userDataDir,
+      getSession: () => mockSession,
+      createOptionsWindow,
+      fetchFn: vi.fn<typeof fetch>(async () => createCrxResponse(buildRefinedGitHubCrx('26.12.12'))),
+    })
+
+    const stateWithoutOptions = await noOptionsService.syncEnabled(true)
+    expect(stateWithoutOptions.hasOptionsPage).toBe(false)
+    expect(await noOptionsService.openOptions()).toBe(false)
+    expect(createOptionsWindow).not.toHaveBeenCalled()
+
+    // Now test loadURL failure closes the window and returns false
+    const failingDir = createTempDir()
+    const failingWin = createMockOptionsWindow()
+    vi.mocked(failingWin.win.loadURL).mockRejectedValueOnce(new Error('ERR_FAILED'))
+    const failingService = new RefinedGitHubExtensionService({
+      userDataDir: failingDir,
+      getSession: () => mockSession,
+      createOptionsWindow: () => failingWin.win,
+      fetchFn: vi.fn<typeof fetch>(async () => createCrxResponse(buildRefinedGitHubCrx('26.12.12', {
+        optionsPage: 'assets/options.html',
+        includeOptionsHtml: true,
+      }))),
+    })
+
+    await failingService.syncEnabled(true)
+    expect(await failingService.openOptions()).toBe(false)
+    expect(failingWin.win.close).toHaveBeenCalledTimes(1)
   })
 })

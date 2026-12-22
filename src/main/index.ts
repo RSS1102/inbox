@@ -12,6 +12,7 @@ import { createApplicationMenuTemplate } from './devtools'
 import { ForgesGitHubClient } from './github-client'
 import { registerIpcHandlers } from './ipc'
 import { RefinedGitHubExtensionService } from './refined-github-extension'
+import { createRefinedGitHubOptionsWindow } from './refined-github-options-window'
 import { SummaryService } from './summary-service'
 import { SyncService } from './sync-service'
 import { UpdateService } from './updater'
@@ -52,7 +53,7 @@ function createWindow(database: AppDatabase, service: SyncService): WindowManage
   const settings = database.getSettings()
   const layout = database.getWindowLayout()
 
-  return new WindowManager(
+  const manager = new WindowManager(
     layout,
     settings.theme,
     settings.injectMinimalCss,
@@ -74,6 +75,12 @@ function createWindow(database: AppDatabase, service: SyncService): WindowManage
       },
     },
   )
+
+  manager.mainWindow.on('closed', () => {
+    refinedGitHubExtensionService?.closeOptionsWindow()
+  })
+
+  return manager
 }
 
 async function bootstrap(): Promise<void> {
@@ -113,6 +120,7 @@ async function bootstrap(): Promise<void> {
     refinedGitHubExtensionService = new RefinedGitHubExtensionService({
       userDataDir: app.getPath('userData'),
       getSession: () => session.fromPartition(GITHUB_PARTITION),
+      createOptionsWindow: createRefinedGitHubOptionsWindow,
       onStateChange: state => sendToRenderer(IPC_CHANNELS.eventRefinedGitHubExtensionState, state),
     })
   }
@@ -259,6 +267,7 @@ else {
   })
 
   app.on('before-quit', () => {
+    refinedGitHubExtensionService?.closeOptionsWindow()
     updateService?.stop()
     syncService?.stopPolling()
     db?.close()

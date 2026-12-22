@@ -198,6 +198,7 @@ export interface RefinedGitHubExtensionState {
   enabled: boolean
   version?: string
   extensionId?: string
+  hasOptionsPage?: boolean
   error?: string
   updatedAt?: string
 }
@@ -382,6 +383,7 @@ export interface IpcApi {
   downloadUpdate: () => Promise<UpdateState>
   installUpdate: () => Promise<void>
   reinstallRefinedGitHubExtension: () => Promise<RefinedGitHubExtensionState>
+  openRefinedGitHubOptions: () => Promise<boolean>
   onNotificationsUpdated: (cb: (items: NotificationItem[]) => void) => () => void
   onDismissedUpdated: (cb: (entries: DismissedEntry[]) => void) => () => void
   onSyncStatus: (cb: (status: SyncStatus) => void) => () => void

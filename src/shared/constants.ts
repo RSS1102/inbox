@@ -144,6 +144,7 @@ export const IPC_CHANNELS = {
   downloadUpdate: 'updater:download',
   installUpdate: 'updater:install',
   reinstallRefinedGitHubExtension: 'extension:refined-github:reinstall',
+  openRefinedGitHubOptions: 'extensions:open-refined-github-options',
   eventNotificationsUpdated: 'event:notifications-updated',
   eventDismissedUpdated: 'event:dismissed-updated',
   eventSyncStatus: 'event:sync-status',

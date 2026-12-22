@@ -500,6 +500,10 @@ export function useNotifications() {
     refinedGitHubExtensionState.value = await window.api.reinstallRefinedGitHubExtension()
   }
 
+  async function openRefinedGitHubOptions(): Promise<void> {
+    await window.api.openRefinedGitHubOptions()
+  }
+
   const unsubscribers: Array<() => void> = []
   let disposed = false
 
@@ -640,5 +644,6 @@ export function useNotifications() {
     downloadUpdate,
     installUpdate,
     reinstallRefinedGitHubExtension,
+    openRefinedGitHubOptions,
   }
 }
