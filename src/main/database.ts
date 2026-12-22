@@ -22,6 +22,13 @@ const DEFAULT_LAYOUT: WindowLayoutState = {
   browserCollapsed: false,
 }
 
+interface DismissedNotificationRecord {
+  notificationId: string
+  updatedAt: string | null
+  dismissedAt: string
+  apiConfirmed: boolean
+}
+
 function cloneSettings(settings: AppSettings): AppSettings {
   return {
     ...settings,
@@ -52,12 +59,18 @@ export class AppDatabase {
   private readonly stmtGetBranchHead: StatementSync
   private readonly stmtSetBranchHead: StatementSync
   private readonly stmtGetDismissedLog: StatementSync
+  private readonly stmtHasDismissedLog: StatementSync
   private readonly stmtInsertDismissed: StatementSync
   private readonly stmtPruneDismissed: StatementSync
+  private readonly stmtGetDismissedNotificationIds: StatementSync
+  private readonly stmtUpsertDismissedNotificationId: StatementSync
+  private readonly stmtConfirmDismissedNotificationId: StatementSync
+  private readonly stmtDeleteDismissedNotificationId: StatementSync
 
   private cachedSettings: AppSettings | null = null
   private cachedCustomRules: CustomRule[] | null = null
   private cachedPinnedIds: Set<string> | null = null
+  private cachedDismissedNotificationIds: Map<string, DismissedNotificationRecord> | null = null
 
   constructor(filename: string) {
     this.db = new DatabaseSync(filename)
@@ -89,6 +102,7 @@ export class AppDatabase {
     this.stmtGetBranchHead = this.db.prepare('SELECT payload FROM branch_heads WHERE cache_key = ?')
     this.stmtSetBranchHead = this.db.prepare('INSERT INTO branch_heads (cache_key, payload, fetched_at) VALUES (?, ?, ?) ON CONFLICT(cache_key) DO UPDATE SET payload = excluded.payload, fetched_at = excluded.fetched_at')
     this.stmtGetDismissedLog = this.db.prepare('SELECT payload FROM dismissed_log ORDER BY dismissed_at DESC LIMIT ?')
+    this.stmtHasDismissedLog = this.db.prepare('SELECT 1 AS found FROM dismissed_log WHERE notification_id = ? LIMIT 1')
     this.stmtInsertDismissed = this.db.prepare('INSERT INTO dismissed_log (id, notification_id, payload, dismissed_at) VALUES (?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET payload = excluded.payload, dismissed_at = excluded.dismissed_at')
     this.stmtPruneDismissed = this.db.prepare(`
       DELETE FROM dismissed_log
@@ -96,6 +110,17 @@ export class AppDatabase {
         SELECT id FROM dismissed_log ORDER BY dismissed_at DESC LIMIT ?
       )
     `)
+    this.stmtGetDismissedNotificationIds = this.db.prepare('SELECT notification_id, updated_at, dismissed_at, api_confirmed FROM dismissed_notification_ids')
+    this.stmtUpsertDismissedNotificationId = this.db.prepare(`
+      INSERT INTO dismissed_notification_ids (notification_id, updated_at, dismissed_at, api_confirmed)
+      VALUES (?, ?, ?, 0)
+      ON CONFLICT(notification_id) DO UPDATE SET
+        updated_at = COALESCE(excluded.updated_at, dismissed_notification_ids.updated_at),
+        dismissed_at = excluded.dismissed_at,
+        api_confirmed = 0
+    `)
+    this.stmtConfirmDismissedNotificationId = this.db.prepare('UPDATE dismissed_notification_ids SET api_confirmed = 1 WHERE notification_id = ?')
+    this.stmtDeleteDismissedNotificationId = this.db.prepare('DELETE FROM dismissed_notification_ids WHERE notification_id = ?')
   }
 
   private initSchema(): void {
@@ -144,6 +169,14 @@ export class AppDatabase {
       );
 
       CREATE INDEX IF NOT EXISTS idx_dismissed_at ON dismissed_log (dismissed_at DESC);
+      CREATE INDEX IF NOT EXISTS idx_dismissed_log_notification_id ON dismissed_log (notification_id);
+
+      CREATE TABLE IF NOT EXISTS dismissed_notification_ids (
+        notification_id TEXT PRIMARY KEY,
+        updated_at TEXT,
+        dismissed_at TEXT NOT NULL,
+        api_confirmed INTEGER NOT NULL DEFAULT 0
+      );
     `)
   }
 
@@ -466,7 +499,105 @@ export class AppDatabase {
     })
   }
 
+  hasDismissedLogForNotification(notificationId: string): boolean {
+    return this.stmtHasDismissedLog.get(notificationId) !== undefined
+  }
+
   clearDismissedLog(): void {
     this.db.exec('DELETE FROM dismissed_log')
+  }
+
+  private ensureDismissedNotificationIdsCache(): Map<string, DismissedNotificationRecord> {
+    if (!this.cachedDismissedNotificationIds) {
+      const rows = this.stmtGetDismissedNotificationIds.all() as Array<{
+        notification_id: string
+        updated_at: string | null
+        dismissed_at: string
+        api_confirmed: number
+      }>
+      const map = new Map<string, DismissedNotificationRecord>()
+      for (const row of rows) {
+        map.set(row.notification_id, {
+          notificationId: row.notification_id,
+          updatedAt: row.updated_at ?? null,
+          dismissedAt: row.dismissed_at,
+          apiConfirmed: row.api_confirmed === 1,
+        })
+      }
+      this.cachedDismissedNotificationIds = map
+    }
+    return this.cachedDismissedNotificationIds
+  }
+
+  getDismissedNotificationIds(): Map<string, DismissedNotificationRecord> {
+    const cache = this.ensureDismissedNotificationIdsCache()
+    const copy = new Map<string, DismissedNotificationRecord>()
+    for (const [id, record] of cache.entries())
+      copy.set(id, { ...record })
+    return copy
+  }
+
+  hasUnconfirmedDismissedNotificationIds(): boolean {
+    const cache = this.ensureDismissedNotificationIdsCache()
+    for (const record of cache.values()) {
+      if (!record.apiConfirmed)
+        return true
+    }
+    return false
+  }
+
+  addDismissedNotificationIds(
+    entries: ReadonlyArray<{ id: string, updatedAt?: string | null }>,
+    dismissedAt = new Date().toISOString(),
+  ): void {
+    if (entries.length === 0)
+      return
+    const cache = this.ensureDismissedNotificationIdsCache()
+    const nextRecords: DismissedNotificationRecord[] = []
+    this.runInTransaction(() => {
+      for (const entry of entries) {
+        const updatedAt = entry.updatedAt ?? null
+        this.stmtUpsertDismissedNotificationId.run(entry.id, updatedAt, dismissedAt)
+        const prev = cache.get(entry.id)
+        nextRecords.push({
+          notificationId: entry.id,
+          updatedAt: updatedAt ?? prev?.updatedAt ?? null,
+          dismissedAt,
+          apiConfirmed: false,
+        })
+      }
+    })
+    for (const record of nextRecords)
+      cache.set(record.notificationId, record)
+  }
+
+  markDismissedNotificationIdConfirmed(notificationId: string): void {
+    this.stmtConfirmDismissedNotificationId.run(notificationId)
+    const existing = this.cachedDismissedNotificationIds?.get(notificationId)
+    if (existing)
+      existing.apiConfirmed = true
+  }
+
+  removeDismissedNotificationId(notificationId: string): void {
+    this.stmtDeleteDismissedNotificationId.run(notificationId)
+    this.cachedDismissedNotificationIds?.delete(notificationId)
+  }
+
+  pruneDismissedNotificationIds(activeNotificationIds: ReadonlySet<string>): number {
+    const cache = this.ensureDismissedNotificationIdsCache()
+    const toPrune: string[] = []
+    for (const [id, record] of cache.entries()) {
+      if (record.apiConfirmed && !activeNotificationIds.has(id))
+        toPrune.push(id)
+    }
+    if (toPrune.length === 0)
+      return 0
+    this.runInTransaction(() => {
+      for (const id of toPrune)
+        this.stmtDeleteDismissedNotificationId.run(id)
+    })
+    for (const id of toPrune)
+      cache.delete(id)
+    return toPrune.length
   }
 }

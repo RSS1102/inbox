@@ -1,8 +1,12 @@
 import type { DismissedEntry, NotificationItem } from '../shared/types'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import { AppDatabase } from './database'
 
 const databases: AppDatabase[] = []
+const tempDirs: string[] = []
 
 function createDb(): AppDatabase {
   const db = new AppDatabase(':memory:')
@@ -13,6 +17,8 @@ function createDb(): AppDatabase {
 afterEach(() => {
   while (databases.length > 0)
     databases.pop()!.close()
+  while (tempDirs.length > 0)
+    rmSync(tempDirs.pop()!, { recursive: true, force: true })
 })
 
 describe('appDatabase', () => {
@@ -253,5 +259,86 @@ describe('appDatabase', () => {
     expect(db.getCustomRules()).toHaveLength(1)
     db.deleteKv('custom_rules')
     expect(db.getCustomRules()).toHaveLength(0)
+  })
+
+  it('persists dismissed notification IDs across reload and prunes only confirmed absent entries', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'gh-notif-db-'))
+    tempDirs.push(dir)
+    const dbPath = join(dir, 'state.sqlite')
+
+    const db1 = new AppDatabase(dbPath)
+    db1.addDismissedNotificationIds(
+      [
+        { id: 'notif-1', updatedAt: '2026-12-22T10:00:00.000Z' },
+        { id: 'notif-2', updatedAt: '2026-12-22T10:05:00.000Z' },
+        { id: 'notif-3', updatedAt: null },
+      ],
+      '2026-12-22T10:10:00.000Z',
+    )
+    expect(db1.hasUnconfirmedDismissedNotificationIds()).toBe(true)
+
+    db1.markDismissedNotificationIdConfirmed('notif-1')
+    db1.markDismissedNotificationIdConfirmed('notif-2')
+
+    // Mutating returned Map / record must not corrupt the internal write-through cache
+    const snapshot = db1.getDismissedNotificationIds()
+    snapshot.get('notif-3')!.apiConfirmed = true
+    snapshot.delete('notif-1')
+    expect(db1.getDismissedNotificationIds().get('notif-3')?.apiConfirmed).toBe(false)
+    expect(db1.getDismissedNotificationIds().has('notif-1')).toBe(true)
+
+    db1.close()
+
+    // Reopen from disk to verify SQLite persistence
+    const db2 = new AppDatabase(dbPath)
+    databases.push(db2)
+
+    const reloaded = db2.getDismissedNotificationIds()
+    expect(reloaded.size).toBe(3)
+    expect(reloaded.get('notif-1')).toEqual({
+      notificationId: 'notif-1',
+      updatedAt: '2026-12-22T10:00:00.000Z',
+      dismissedAt: '2026-12-22T10:10:00.000Z',
+      apiConfirmed: true,
+    })
+    expect(reloaded.get('notif-2')?.apiConfirmed).toBe(true)
+    expect(reloaded.get('notif-3')?.apiConfirmed).toBe(false)
+    expect(db2.hasUnconfirmedDismissedNotificationIds()).toBe(true)
+
+    // Full sync returned notif-2 (still lingering) but not notif-1 or notif-3:
+    // - notif-1 (confirmed + absent) is pruned
+    // - notif-2 (confirmed + still returned) is kept
+    // - notif-3 (unconfirmed + absent) is NEVER pruned early
+    const pruned = db2.pruneDismissedNotificationIds(new Set(['notif-2']))
+    expect(pruned).toBe(1)
+
+    const afterPrune = db2.getDismissedNotificationIds()
+    expect(Array.from(afterPrune.keys()).sort()).toEqual(['notif-2', 'notif-3'])
+
+    db2.removeDismissedNotificationId('notif-3')
+    expect(db2.hasUnconfirmedDismissedNotificationIds()).toBe(false)
+    expect(Array.from(db2.getDismissedNotificationIds().keys())).toEqual(['notif-2'])
+
+    // Verify dismissed_log lookup by notification_id
+    expect(db2.hasDismissedLogForNotification('notif-2')).toBe(false)
+    db2.addDismissedEntries([
+      {
+        id: 'notif-2:1',
+        notificationId: 'notif-2',
+        repoFullName: 'antfu/unocss',
+        title: 'Repo item',
+        reason: 'subscribed',
+        subjectKind: 'pull_request',
+        subjectNumber: 42,
+        subjectUrl: 'https://github.com/antfu/unocss/pull/42',
+        ruleId: 'manual:repo-dismiss-replay',
+        ruleName: 'Repo dismiss',
+        action: 'markDone',
+        dismissedAt: '2026-12-22T10:12:00.000Z',
+        dryRun: false,
+      },
+    ])
+    expect(db2.hasDismissedLogForNotification('notif-2')).toBe(true)
+    expect(db2.hasDismissedLogForNotification('notif-other')).toBe(false)
   })
 })

@@ -2765,4 +2765,353 @@ describe('syncService', () => {
     expect(db.getNotifications()).toHaveLength(0)
     expect(db.getDismissedLog()[0]?.ruleId).toBe('preset:outdated-ci')
   })
+
+  it('persists markManyDone IDs, aborts cleanly on RateLimitedError, and suppresses + retries returning IDs on subsequent syncs', async () => {
+    const db = makeDb()
+    const repoItems = Array.from({ length: 8 }, (_, idx) => makeItem({
+      id: `repo-n-${idx + 1}`,
+      subjectNumber: 100 + idx,
+      reason: 'mention',
+      unread: true,
+      updatedAt: `2026-12-22T10:0${idx}:00.000Z`,
+    }))
+    const otherRepoItem = makeItem({
+      id: 'other-keep',
+      repoOwner: 'antfu',
+      repoName: 'unocss',
+      repoFullName: 'antfu/unocss',
+      subjectNumber: 200,
+      subjectUrl: 'https://github.com/antfu/unocss/pull/200',
+      reason: 'mention',
+      unread: true,
+      updatedAt: '2026-12-22T11:00:00.000Z',
+    })
+    db.replaceNotifications([...repoItems, otherRepoItem])
+
+    const resetAt = new Date(Date.now() + 60_000)
+    let phase: 'bulk-rl' | 'replay-rl' | 'replay-ok' = 'bulk-rl'
+    const markDone = vi.fn().mockImplementation(async (id: string) => {
+      if (phase === 'bulk-rl') {
+        // Succeed only on first two items, then hit RateLimitedError
+        if (id === 'repo-n-1' || id === 'repo-n-2')
+          return
+        throw new RateLimitedError('API rate limit exceeded', 403, '', { resetAt })
+      }
+      if (phase === 'replay-rl') {
+        // During first replay sync, confirm repo-n-3 then hit rate limit again
+        if (id === 'repo-n-3')
+          return
+        throw new RateLimitedError('API rate limit exceeded', 403, '', { resetAt })
+      }
+    })
+
+    let syncItems: NotificationItem[] = []
+    const emittedSnapshots: string[][] = []
+    const statuses: Array<{ error?: string, rateLimitResetAt?: number | null }> = []
+
+    const gateway: GitHubGateway = {
+      getViewer: vi.fn().mockResolvedValue({ login: 'antfu' }),
+      listAllNotifications: vi.fn().mockImplementation(async (options) => {
+        options?.onPage?.(syncItems, 1)
+        return { items: syncItems, throttled: false, partial: false }
+      }),
+      enrichThreads: vi.fn().mockResolvedValue(new Map()),
+      markRead: vi.fn().mockResolvedValue(undefined),
+      markDone,
+      unsubscribe: vi.fn().mockResolvedValue(undefined),
+    }
+
+    const service = new SyncService(db, {
+      onNotifications: (items) => {
+        emittedSnapshots.push(items.map(i => i.id))
+      },
+      onDismissed: vi.fn(),
+      onSyncStatus: (status) => {
+        statuses.push({ error: status.error, rateLimitResetAt: status.rateLimitResetAt })
+      },
+      onUnreadCount: vi.fn(),
+    })
+    service.setGateway(gateway)
+    service.stopPolling()
+
+    await service.markManyDone(repoItems.map(i => i.id))
+
+    // All 8 IDs are persisted immediately, removed locally, and remaining calls beyond the first wave were aborted
+    expect(db.getNotifications().map(i => i.id)).toEqual(['other-keep'])
+    expect(markDone.mock.calls.length).toBeLessThan(repoItems.length)
+    expect(markDone).not.toHaveBeenCalledWith('repo-n-8')
+
+    const persistedAfterBulk = db.getDismissedNotificationIds()
+    expect(persistedAfterBulk.size).toBe(8)
+    expect(persistedAfterBulk.get('repo-n-1')?.apiConfirmed).toBe(true)
+    expect(persistedAfterBulk.get('repo-n-1')?.updatedAt).toBe('2026-12-22T10:00:00.000Z')
+    expect(persistedAfterBulk.get('repo-n-2')?.apiConfirmed).toBe(true)
+    expect(persistedAfterBulk.get('repo-n-3')?.apiConfirmed).toBe(false)
+    expect(persistedAfterBulk.get('repo-n-8')?.apiConfirmed).toBe(false)
+    expect(statuses.some(s => s.rateLimitResetAt === resetAt.getTime())).toBe(true)
+
+    // Next sync: GitHub still returns the 6 unconfirmed items -> suppressed immediately (zero flicker!)
+    // Replay itself hits RateLimitedError after confirming repo-n-3 -> aborts cleanly without re-showing anything
+    phase = 'replay-rl'
+    emittedSnapshots.length = 0
+    syncItems = [
+      ...repoItems.slice(2),
+      otherRepoItem,
+    ]
+    await service.sync(false)
+    service.stopPolling()
+
+    // Zero flicker: NO snapshot ever contained any dismissed repo-n-* ID
+    expect(emittedSnapshots.length).toBeGreaterThan(0)
+    for (const ids of emittedSnapshots) {
+      expect(ids).toEqual(['other-keep'])
+    }
+    expect(db.getNotifications().map(i => i.id)).toEqual(['other-keep'])
+    expect(db.getDismissedNotificationIds().get('repo-n-3')?.apiConfirmed).toBe(true)
+    expect(db.getDismissedNotificationIds().get('repo-n-8')?.apiConfirmed).toBe(false)
+    // repo-n-1 and repo-n-2 were confirmed AND absent from this full sync -> pruned
+    expect(db.getDismissedNotificationIds().has('repo-n-1')).toBe(false)
+    expect(db.getDismissedNotificationIds().has('repo-n-2')).toBe(false)
+
+    // Final sync: rate limit cleared -> remaining unconfirmed items (repo-n-4..8) are suppressed & confirmed
+    phase = 'replay-ok'
+    emittedSnapshots.length = 0
+    syncItems = [
+      ...repoItems.slice(3),
+      otherRepoItem,
+    ]
+    await service.sync(false)
+    service.stopPolling()
+
+    for (const ids of emittedSnapshots) {
+      expect(ids).toEqual(['other-keep'])
+    }
+    expect(db.getNotifications().map(i => i.id)).toEqual(['other-keep'])
+    for (let idx = 4; idx <= 8; idx++) {
+      expect(db.getDismissedNotificationIds().get(`repo-n-${idx}`)?.apiConfirmed).toBe(true)
+    }
+    const replayLogIds = db.getDismissedLog()
+      .filter(e => e.ruleId === 'manual:repo-dismiss-replay' && e.ruleName === 'Repo dismiss')
+      .map(e => e.notificationId)
+      .sort()
+    expect(replayLogIds).toEqual([
+      'repo-n-3',
+      'repo-n-4',
+      'repo-n-5',
+      'repo-n-6',
+      'repo-n-7',
+      'repo-n-8',
+    ])
+  })
+
+  it('suppresses eventual-consistency returning IDs after confirmed markManyDone, avoids duplicate logs, and prunes once full sync confirms gone', async () => {
+    const db = makeDb()
+    // Disable auto-dismiss rules & enable dryRun to verify manual repo dismiss replay is unaffected
+    const baseSettings = db.getSettings()
+    db.saveSettings({
+      ...baseSettings,
+      autoDismissEnabled: false,
+      dryRun: true,
+    })
+
+    const ec1 = makeItem({
+      id: 'ec-1',
+      subjectNumber: 301,
+      reason: 'mention',
+      unread: true,
+    })
+    const ec2 = makeItem({
+      id: 'ec-2',
+      subjectNumber: 302,
+      reason: 'mention',
+      unread: true,
+    })
+    const keep = makeItem({
+      id: 'keep-other',
+      repoOwner: 'antfu',
+      repoName: 'unocss',
+      repoFullName: 'antfu/unocss',
+      subjectNumber: 303,
+      subjectUrl: 'https://github.com/antfu/unocss/pull/303',
+      reason: 'mention',
+      unread: true,
+    })
+    db.replaceNotifications([ec1, ec2, keep])
+
+    const markDone = vi.fn().mockResolvedValue(undefined)
+    let syncResponse: { items: NotificationItem[], partial?: boolean, notModified?: boolean } = { items: [] }
+    const emittedSnapshots: string[][] = []
+
+    const gateway: GitHubGateway = {
+      getViewer: vi.fn().mockResolvedValue({ login: 'antfu' }),
+      listAllNotifications: vi.fn().mockImplementation(async (options) => {
+        if (!syncResponse.notModified)
+          options?.onPage?.(syncResponse.items, 1)
+        return {
+          items: syncResponse.items,
+          throttled: false,
+          partial: syncResponse.partial ?? false,
+          notModified: syncResponse.notModified ?? false,
+        }
+      }),
+      enrichThreads: vi.fn().mockResolvedValue(new Map()),
+      markRead: vi.fn().mockResolvedValue(undefined),
+      markDone,
+      unsubscribe: vi.fn().mockResolvedValue(undefined),
+    }
+
+    const service = new SyncService(db, {
+      onNotifications: (items) => {
+        emittedSnapshots.push(items.map(i => i.id))
+      },
+      onDismissed: vi.fn(),
+      onSyncStatus: vi.fn(),
+      onUnreadCount: vi.fn(),
+    })
+    service.setGateway(gateway)
+    service.stopPolling()
+
+    // Initial bulk dismiss succeeds for both ec-1 and ec-2
+    await service.markManyDone(['ec-1', 'ec-2'])
+    expect(markDone).toHaveBeenCalledTimes(2)
+    expect(db.getDismissedNotificationIds().get('ec-1')?.apiConfirmed).toBe(true)
+    expect(db.getDismissedNotificationIds().get('ec-2')?.apiConfirmed).toBe(true)
+
+    // Partial sync does NOT prune ec-2 even though it wasn't returned
+    syncResponse = {
+      items: [keep],
+      partial: true,
+    }
+    await service.sync(false)
+    service.stopPolling()
+    expect(db.getDismissedNotificationIds().has('ec-1')).toBe(true)
+    expect(db.getDismissedNotificationIds().has('ec-2')).toBe(true)
+
+    // Full sync 1: GitHub eventual consistency STILL returns ec-1 (while ec-2 is gone)
+    emittedSnapshots.length = 0
+    syncResponse = {
+      items: [ec1, keep],
+      partial: false,
+    }
+    await service.sync(true)
+    service.stopPolling()
+
+    // ec-1 suppressed with zero flicker, re-dismissed via API, logged once, and NOT pruned yet; ec-2 IS pruned
+    for (const ids of emittedSnapshots) {
+      expect(ids).toEqual(['keep-other'])
+    }
+    expect(db.getNotifications().map(i => i.id)).toEqual(['keep-other'])
+    expect(markDone).toHaveBeenCalledTimes(3)
+    expect(markDone).toHaveBeenLastCalledWith('ec-1')
+    expect(db.getDismissedLog().filter(e => e.notificationId === 'ec-1')).toHaveLength(1)
+    expect(db.getDismissedNotificationIds().has('ec-1')).toBe(true)
+    expect(db.getDismissedNotificationIds().has('ec-2')).toBe(false)
+
+    // Full sync 2: GitHub STILL returns ec-1 once more -> suppressed again, NO duplicate dismissed_log row
+    syncResponse = {
+      items: [ec1, keep],
+      partial: false,
+    }
+    await service.sync(true)
+    service.stopPolling()
+    expect(markDone).toHaveBeenCalledTimes(4)
+    expect(db.getDismissedLog().filter(e => e.notificationId === 'ec-1')).toHaveLength(1)
+    expect(db.getDismissedNotificationIds().has('ec-1')).toBe(true)
+
+    // Full sync 3: GitHub finally stops returning ec-1 -> ec-1 is pruned!
+    syncResponse = {
+      items: [keep],
+      partial: false,
+    }
+    await service.sync(true)
+    service.stopPolling()
+    expect(db.getDismissedNotificationIds().size).toBe(0)
+  })
+
+  it('matches dismissed IDs strictly by notification id (not issue/PR number), respects pins, and cleans up on notModified', async () => {
+    const db = makeDb()
+    const dismissedItem = makeItem({
+      id: 'notif-pr42-old',
+      repoOwner: 'antfu',
+      repoName: 'unocss',
+      repoFullName: 'antfu/unocss',
+      title: 'Important PR #42',
+      subjectKind: 'pull_request',
+      subjectNumber: 42,
+      subjectUrl: 'https://github.com/antfu/unocss/pull/42',
+      reason: 'mention',
+      unread: true,
+    })
+    const newNotificationForSamePr: NotificationItem = {
+      ...dismissedItem,
+      id: 'notif-pr42-new',
+      updatedAt: '2026-12-22T12:00:00.000Z',
+    }
+    const pinnedDismissedItem = makeItem({
+      id: 'notif-pinned',
+      subjectNumber: 43,
+      reason: 'mention',
+      unread: true,
+    })
+    const cachedDismissedItem = makeItem({
+      id: 'notif-cached-304',
+      subjectNumber: 44,
+      reason: 'mention',
+      unread: true,
+    })
+
+    db.replaceNotifications([dismissedItem, pinnedDismissedItem])
+
+    const markDone = vi.fn().mockResolvedValue(undefined)
+    let mode: 'full' | 'notModified' = 'full'
+    const gateway: GitHubGateway = {
+      getViewer: vi.fn().mockResolvedValue({ login: 'antfu' }),
+      listAllNotifications: vi.fn().mockImplementation(async (options) => {
+        if (mode === 'notModified')
+          return { items: [], throttled: false, notModified: true }
+        const items = [dismissedItem, newNotificationForSamePr, pinnedDismissedItem]
+        options?.onPage?.(items, 1)
+        return { items, throttled: false, partial: false }
+      }),
+      enrichThreads: vi.fn().mockResolvedValue(new Map()),
+      markRead: vi.fn().mockResolvedValue(undefined),
+      markDone,
+      unsubscribe: vi.fn().mockResolvedValue(undefined),
+    }
+
+    const service = new SyncService(db, {
+      onNotifications: vi.fn(),
+      onDismissed: vi.fn(),
+      onSyncStatus: vi.fn(),
+      onUnreadCount: vi.fn(),
+    })
+    service.setGateway(gateway)
+    service.stopPolling()
+
+    await service.markManyDone(['notif-pr42-old', 'notif-pinned'])
+    // User explicitly pins notif-pinned later -> must NOT be auto-dismissed on sync
+    db.setPinned('notif-pinned', true)
+
+    await service.sync(true)
+    service.stopPolling()
+
+    // notif-pr42-old was suppressed & re-dismissed, while notif-pr42-new (same PR #42!) and notif-pinned were kept!
+    expect(db.getNotifications().map(i => i.id).sort()).toEqual(['notif-pinned', 'notif-pr42-new'])
+    expect(markDone).toHaveBeenCalledWith('notif-pr42-old')
+    expect(markDone).not.toHaveBeenCalledWith('notif-pr42-new')
+
+    // Also verify 304 notModified suppresses any cached item whose id is in dismissed_notification_ids
+    db.replaceNotifications([newNotificationForSamePr, cachedDismissedItem])
+    db.addDismissedNotificationIds([
+      { id: 'notif-cached-304', updatedAt: cachedDismissedItem.updatedAt },
+    ])
+    mode = 'notModified'
+
+    await service.sync(false)
+    service.stopPolling()
+
+    expect(db.getNotifications().map(i => i.id)).toEqual(['notif-pr42-new'])
+    expect(markDone).toHaveBeenCalledWith('notif-cached-304')
+    expect(db.getDismissedNotificationIds().get('notif-cached-304')?.apiConfirmed).toBe(true)
+  })
 })

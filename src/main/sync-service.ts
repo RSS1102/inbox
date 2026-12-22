@@ -44,6 +44,11 @@ const AUTO_DISMISS_CONCURRENCY = 5
 const SYNC_EMIT_THROTTLE_MS = 100
 const KV_NOTIFICATIONS_ETAG = 'notifications_etag'
 const KV_LAST_FULL_SYNC_AT = 'last_full_sync_at'
+const REPO_DISMISS_REPLAY_MATCH: RuleMatch = {
+  ruleId: 'manual:repo-dismiss-replay',
+  ruleName: 'Repo dismiss',
+  action: 'markDone',
+}
 
 export interface SyncEvents {
   onNotifications: (items: NotificationItem[]) => void
@@ -202,18 +207,19 @@ async function runWithConcurrency<T>(
   items: T[],
   concurrency: number,
   worker: (item: T) => Promise<void>,
+  shouldAbort?: () => boolean,
 ): Promise<void> {
   if (items.length === 0)
     return
   let index = 0
   const runner = async (): Promise<void> => {
-    while (index < items.length) {
+    while (index < items.length && !shouldAbort?.()) {
       const current = items[index++]
       try {
         await worker(current)
       }
       catch {
-        // Individual failure should not abort remaining items
+        // Individual failure should not abort remaining items unless shouldAbort trips
       }
     }
   }
@@ -410,9 +416,12 @@ interface CollectionRuleMatches {
 class SyncPipeline {
   readonly fetchedById = new Map<string, NotificationItem>()
   private readonly seenIds = new Set<string>()
+  private readonly returnedFromGitHubIds = new Set<string>()
   private readonly enqueuedCacheKeys = new Set<string>()
   private readonly enqueuedBranchKeys = new Set<string>()
   private readonly enqueuedDismissIds = new Set<string>()
+  private readonly loggedReplayDismissIds = new Set<string>()
+  private dismissRateLimited = false
   private listFinished = false
   private partialStopBoundaryMs: number | null = null
   private oldestFetchedMs = Number.POSITIVE_INFINITY
@@ -440,6 +449,10 @@ class SyncPipeline {
 
   get dismissedCount(): number {
     return this.dismissedTotal
+  }
+
+  getReturnedFromGitHubIds(): ReadonlySet<string> {
+    return this.returnedFromGitHubIds
   }
 
   hasPendingWork(): boolean {
@@ -473,11 +486,17 @@ class SyncPipeline {
     return !dryRun && Boolean(match && (match.action === 'markDone' || match.action === 'unsubscribe'))
   }
 
-  private collectNewItems(rawItems: NotificationItem[]): { freshItems: NotificationItem[], cacheKeys: string[] } {
+  private collectNewItems(
+    rawItems: NotificationItem[],
+    pinnedIds: ReadonlySet<string>,
+  ): { freshItems: NotificationItem[], cacheKeys: string[], replayedItems: NotificationItem[] } {
+    const dismissedIds = this.host.db.getDismissedNotificationIds()
     const freshItems: NotificationItem[] = []
     const cacheKeys: string[] = []
+    const replayedItems: NotificationItem[] = []
 
     for (const rawItem of rawItems) {
+      this.returnedFromGitHubIds.add(rawItem.id)
       if (this.seenIds.has(rawItem.id))
         continue
       this.seenIds.add(rawItem.id)
@@ -486,13 +505,57 @@ class SyncPipeline {
         this.oldestFetchedMs = ts
       if (this.host.syncRemovedIds.has(rawItem.id))
         continue
+      if (!pinnedIds.has(rawItem.id) && dismissedIds.has(rawItem.id)) {
+        this.host.syncRemovedIds.add(rawItem.id)
+        replayedItems.push(rawItem)
+        continue
+      }
       freshItems.push(rawItem)
       const cacheKey = getEnrichmentCacheKey(rawItem)
       if (cacheKey)
         cacheKeys.push(cacheKey)
     }
 
-    return { freshItems, cacheKeys }
+    return { freshItems, cacheKeys, replayedItems }
+  }
+
+  private enqueueDismissedReplay(id: string, item?: NotificationItem): void {
+    if (this.dismissRateLimited || this.enqueuedDismissIds.has(id))
+      return
+    this.enqueuedDismissIds.add(id)
+    this.dismissQueue.enqueue(() => this.runDismissedReplay(id, item))
+  }
+
+  private async runDismissedReplay(id: string, item?: NotificationItem): Promise<void> {
+    try {
+      if (this.dismissRateLimited || this.host.db.getPinnedIds().has(id))
+        return
+
+      await this.host.gateway.markDone(id)
+      this.host.db.markDismissedNotificationIdConfirmed(id)
+
+      if (item && !this.loggedReplayDismissIds.has(id) && !this.host.db.hasDismissedLogForNotification(id)) {
+        const now = Date.now()
+        this.loggedReplayDismissIds.add(id)
+        this.dismissedTotal++
+        this.pendingDismissedEntries.push(
+          createDismissedEntry(item, REPO_DISMISS_REPLAY_MATCH, now, new Date(now).toISOString()),
+        )
+        this.scheduleFlush()
+      }
+    }
+    catch (error) {
+      if (isRateLimitError(error)) {
+        this.dismissQueue.cancel()
+        if (!this.dismissRateLimited) {
+          this.dismissRateLimited = true
+          await this.host.onRateLimitError(error)
+        }
+      }
+    }
+    finally {
+      this.enqueuedDismissIds.delete(id)
+    }
   }
 
   private computeSupersededReleases(pinnedIds: ReadonlySet<string>): Map<string, RuleMatch> {
@@ -763,7 +826,7 @@ class SyncPipeline {
     const now = Date.now()
     const pinnedIds = this.host.db.getPinnedIds()
     const settings = this.host.db.getSettings()
-    const { freshItems, cacheKeys } = this.collectNewItems(rawItems)
+    const { freshItems, cacheKeys, replayedItems } = this.collectNewItems(rawItems, pinnedIds)
     const cachedEnrichments = cacheKeys.length > 0
       ? this.host.db.getEnrichments(cacheKeys)
       : new Map<string, ThreadEnrichment>()
@@ -791,12 +854,21 @@ class SyncPipeline {
         toEnrich.push(item)
     }
 
+    if (replayedItems.length > 0)
+      this.host.db.removeNotifications(replayedItems.map(item => item.id))
+
     if (emitImmediately) {
       this.dirtyNotifications = false
       const visible = this.buildVisibleItems()
       this.host.setInFlightItems(visible)
       this.host.emitNotifications(visible, true)
     }
+    else if (replayedItems.length > 0) {
+      this.dirtyNotifications = true
+    }
+
+    for (const item of replayedItems)
+      this.enqueueDismissedReplay(item.id, item)
 
     this.dispatchIngestedItems(readyForRules, toEnrich, newIds, hasNewRelease, hasNewCi, pinnedIds)
   }
@@ -813,8 +885,21 @@ class SyncPipeline {
       : new Map<string, ThreadEnrichment>()
   }
 
+  private enqueueUnconfirmedDismissedIds(
+    dismissedIds: ReadonlyMap<string, { notificationId: string, apiConfirmed: boolean }>,
+    replayedIds: ReadonlySet<string>,
+    pinnedIds: ReadonlySet<string>,
+  ): void {
+    for (const record of dismissedIds.values()) {
+      if (!record.apiConfirmed && !replayedIds.has(record.notificationId) && !pinnedIds.has(record.notificationId))
+        this.enqueueDismissedReplay(record.notificationId)
+    }
+  }
+
   async autoDismissCached(): Promise<void> {
-    if (this.cachedItems.length === 0)
+    const dismissedIds = this.host.db.getDismissedNotificationIds()
+    const hasUnconfirmed = this.host.db.hasUnconfirmedDismissedNotificationIds()
+    if (this.cachedItems.length === 0 && !hasUnconfirmed)
       return
 
     const now = Date.now()
@@ -824,6 +909,7 @@ class SyncPipeline {
 
     const cachedEnrichments = this.loadCachedEnrichments(this.cachedItems)
     const ready: Array<{ item: NotificationItem, skippedEnrichment: boolean }> = []
+    const replayedIds = new Set<string>()
     let hasRelease = false
     let hasCi = false
 
@@ -831,6 +917,14 @@ class SyncPipeline {
       if (this.seenIds.has(rawItem.id) || this.host.syncRemovedIds.has(rawItem.id))
         continue
       this.seenIds.add(rawItem.id)
+      if (!pinnedIds.has(rawItem.id) && dismissedIds.has(rawItem.id)) {
+        replayedIds.add(rawItem.id)
+        this.host.syncRemovedIds.add(rawItem.id)
+        this.pendingRemovedIds.push(rawItem.id)
+        this.dirtyNotifications = true
+        this.enqueueDismissedReplay(rawItem.id, rawItem)
+        continue
+      }
       const { item, needsFetch } = hydrateItemEnrichment(rawItem, cachedEnrichments, pinnedIds, now)
       const hasFreshInline = isEnrichmentCacheFresh(rawItem.enrichment, rawItem.updatedAt, now)
       this.fetchedById.set(item.id, item)
@@ -838,6 +932,10 @@ class SyncPipeline {
       hasCi ||= isCiActivityNotification(item)
       ready.push({ item, skippedEnrichment: needsFetch && !hasFreshInline })
     }
+
+    this.enqueueUnconfirmedDismissedIds(dismissedIds, replayedIds, pinnedIds)
+    if (this.dirtyNotifications)
+      this.flush()
 
     const collectionMatches = this.computeCollectionMatches(hasRelease, hasCi, pinnedIds)
     for (const entry of ready)
@@ -1306,7 +1404,7 @@ export class SyncService {
   }
 
   private shouldUseIncrementalStop(force: boolean, cachedItems: NotificationItem[], now: number): boolean {
-    if (force || cachedItems.length === 0)
+    if (force || cachedItems.length === 0 || this.db.hasUnconfirmedDismissedNotificationIds())
       return false
     const lastFullSync = this.db.getKv(KV_LAST_FULL_SYNC_AT)
     if (!lastFullSync)
@@ -1357,8 +1455,10 @@ export class SyncService {
 
     const syncedAt = new Date().toISOString()
     this.db.setKv('last_synced_at', syncedAt)
-    if (!partial)
+    if (!partial) {
+      this.db.pruneDismissedNotificationIds(pipeline.getReturnedFromGitHubIds())
       this.db.setKv(KV_LAST_FULL_SYNC_AT, syncedAt)
+    }
 
     this.emitNotifications(finalKept, true)
     this.emitStatus({
@@ -1376,8 +1476,9 @@ export class SyncService {
       return
 
     const cachedItems = this.db.getNotifications()
+    const hasPendingDismissedRetries = this.db.hasUnconfirmedDismissedNotificationIds()
     const shouldStopAfterPage = this.buildIncrementalStopChecker(force, cachedItems, Date.now())
-    const savedEtag = !force && cachedItems.length > 0
+    const savedEtag = !force && !hasPendingDismissedRetries && cachedItems.length > 0
       ? (this.db.getKv(KV_NOTIFICATIONS_ETAG) ?? undefined)
       : undefined
 
@@ -1566,6 +1667,48 @@ export class SyncService {
       await this.gateway.markRead(id).catch(() => {})
   }
 
+  private collectDismissRecords(ids: string[]): Array<{ id: string, updatedAt: string | null }> {
+    const inFlightById = this.inFlightItems !== null
+      ? new Map(this.inFlightItems.map(item => [item.id, item]))
+      : null
+    return ids.map((id) => {
+      const item = inFlightById?.get(id) ?? this.db.getNotification(id)
+      return {
+        id,
+        updatedAt: item?.updatedAt ?? null,
+      }
+    })
+  }
+
+  private async confirmDismissedIdsWithGateway(gateway: GitHubGateway, uniqueIds: string[]): Promise<void> {
+    let aborted = false
+    let rateLimitError: unknown = null
+
+    await runWithConcurrency(
+      uniqueIds,
+      AUTO_DISMISS_CONCURRENCY,
+      async (id) => {
+        if (aborted)
+          return
+        try {
+          await gateway.markDone(id)
+          this.db.markDismissedNotificationIdConfirmed(id)
+        }
+        catch (error) {
+          aborted = true
+          if (isRateLimitError(error))
+            rateLimitError ??= error
+        }
+      },
+      () => aborted,
+    )
+
+    if (rateLimitError) {
+      const errorPatch = await this.buildErrorStatusPatch(gateway, rateLimitError)
+      this.emitStatus(errorPatch)
+    }
+  }
+
   async markDone(id: string): Promise<void> {
     await this.markManyDone([id])
   }
@@ -1573,12 +1716,16 @@ export class SyncService {
   async markManyDone(ids: string[]): Promise<void> {
     if (ids.length === 0)
       return
-    const idSet = new Set(ids)
+    const uniqueIds = Array.from(new Set(ids))
+    const idSet = new Set(uniqueIds)
+
+    this.db.addDismissedNotificationIds(this.collectDismissRecords(uniqueIds))
+
     if (this.syncing) {
-      for (const id of ids)
+      for (const id of uniqueIds)
         this.syncRemovedIds.add(id)
     }
-    this.db.removeNotifications(ids)
+    this.db.removeNotifications(uniqueIds)
 
     if (this.inFlightItems !== null) {
       this.inFlightItems = this.inFlightItems.filter(item => !idSet.has(item.id))
@@ -1588,10 +1735,8 @@ export class SyncService {
       this.emitNotifications(this.db.getNotifications())
     }
 
-    if (this.gateway) {
-      const uniqueIds = Array.from(idSet)
-      await runWithConcurrency(uniqueIds, AUTO_DISMISS_CONCURRENCY, id => this.gateway!.markDone(id))
-    }
+    if (this.gateway)
+      await this.confirmDismissedIdsWithGateway(this.gateway, uniqueIds)
   }
 
   async unsubscribe(id: string): Promise<void> {
@@ -1617,6 +1762,8 @@ export class SyncService {
     const pinnedIds = this.db.getPinnedIds()
     const nextPinned = !pinnedIds.has(id)
     this.db.setPinned(id, nextPinned)
+    if (nextPinned)
+      this.db.removeDismissedNotificationId(id)
 
     const dbTarget = this.db.getNotification(id)
     if (dbTarget)
