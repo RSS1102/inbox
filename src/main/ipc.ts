@@ -45,6 +45,10 @@ export function registerIpcHandlers(deps: IpcDependencies): void {
     await syncService.sync(Boolean(force))
   })
 
+  ipcMain.handle(IPC_CHANNELS.refreshItem, async (_event, id: string) => {
+    await syncService.refreshItem(id)
+  })
+
   ipcMain.handle(IPC_CHANNELS.markRead, async (_event, id: string) => {
     await syncService.markRead(id)
   })

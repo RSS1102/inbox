@@ -24,6 +24,7 @@ function subscribe<T>(channel: string, cb: (payload: T) => void): () => void {
 const api: IpcApi = {
   getInitialState: () => ipcRenderer.invoke(IPC_CHANNELS.getInitialState),
   syncNow: (force = true) => ipcRenderer.invoke(IPC_CHANNELS.syncNow, force),
+  refreshItem: (id: string) => ipcRenderer.invoke(IPC_CHANNELS.refreshItem, id),
   markRead: (id: string) => ipcRenderer.invoke(IPC_CHANNELS.markRead, id),
   markDone: (id: string) => ipcRenderer.invoke(IPC_CHANNELS.markDone, id),
   markManyDone: (ids: string[]) => ipcRenderer.invoke(IPC_CHANNELS.markManyDone, ids),

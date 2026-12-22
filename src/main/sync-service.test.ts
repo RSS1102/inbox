@@ -367,4 +367,464 @@ describe('syncService', () => {
 
     expect(db.getNotifications().map(i => i.id)).toEqual(['a', 'b'])
   })
+
+  it('refreshes an open PR that became merged, auto-dismisses it, and respects pinned and dryRun settings', async () => {
+    const db = makeDb()
+    const baseItem: NotificationItem = {
+      id: 'pr-10',
+      repoOwner: 'antfu',
+      repoName: 'unocss',
+      repoFullName: 'antfu/unocss',
+      title: 'Feature PR',
+      reason: 'mention',
+      unread: false,
+      subjectKind: 'pull_request',
+      subjectNumber: 10,
+      subjectUrl: 'https://github.com/antfu/unocss/pull/10',
+      updatedAt: '2026-12-22T10:00:00.000Z',
+      pinned: false,
+      enrichment: {
+        state: 'open',
+        participants: [],
+        fetchedAt: Date.now(),
+        updatedAt: '2026-12-22T10:00:00.000Z',
+      },
+    }
+    const pinnedItem: NotificationItem = {
+      ...baseItem,
+      id: 'pr-11',
+      subjectNumber: 11,
+      subjectUrl: 'https://github.com/antfu/unocss/pull/11',
+      pinned: true,
+    }
+    db.setPinned('pr-11', true)
+    db.replaceNotifications([baseItem, pinnedItem])
+    // Seed stale 'open' cache in SQLite to verify refreshItem bypasses cache
+    db.setEnrichment(getEnrichmentCacheKey(baseItem)!, baseItem.enrichment!)
+    db.setEnrichment(getEnrichmentCacheKey(pinnedItem)!, pinnedItem.enrichment!)
+
+    const markDone = vi.fn().mockResolvedValue(undefined)
+    const enrichThreads = vi.fn().mockImplementation(async (targets: NotificationItem[]) => {
+      const map = new Map<string, ThreadEnrichment>()
+      for (const t of targets) {
+        map.set(getEnrichmentCacheKey(t)!, {
+          state: 'merged',
+          participants: [],
+          fetchedAt: Date.now(),
+          updatedAt: t.updatedAt,
+        })
+      }
+      return map
+    })
+    const gateway: GitHubGateway = {
+      getViewer: vi.fn().mockResolvedValue({ login: 'antfu' }),
+      listAllNotifications: vi.fn().mockResolvedValue({ items: [], throttled: false }),
+      enrichThreads,
+      markRead: vi.fn().mockResolvedValue(undefined),
+      markDone,
+      unsubscribe: vi.fn().mockResolvedValue(undefined),
+    }
+
+    const onNotifications = vi.fn()
+    const onDismissed = vi.fn()
+    const service = new SyncService(db, {
+      onNotifications,
+      onDismissed,
+      onSyncStatus: vi.fn(),
+      onUnreadCount: vi.fn(),
+    })
+    service.setGateway(gateway)
+    service.stopPolling()
+
+    // Unpinned read PR becomes merged -> auto-dismissed via preset:closed-or-merged
+    await service.refreshItem('pr-10')
+    expect(markDone).toHaveBeenCalledTimes(1)
+    expect(markDone).toHaveBeenCalledWith('pr-10')
+    expect(db.getNotifications().map(i => i.id)).toEqual(['pr-11'])
+    expect(db.getDismissedLog()).toHaveLength(1)
+    expect(db.getDismissedLog()[0]?.notificationId).toBe('pr-10')
+    expect(db.getEnrichment(getEnrichmentCacheKey(baseItem)!)?.state).toBe('merged')
+    expect(onDismissed).toHaveBeenCalledTimes(1)
+
+    // Pinned PR becomes merged -> updated in place, NOT dismissed
+    await service.refreshItem('pr-11')
+    expect(markDone).toHaveBeenCalledTimes(1)
+    expect(db.getNotifications()).toHaveLength(1)
+    expect(db.getNotifications()[0]?.enrichment?.state).toBe('merged')
+
+    // Dry-run mode -> updated in place with dryRunMatch, NOT dismissed
+    const dryRunItem: NotificationItem = {
+      ...baseItem,
+      id: 'pr-12',
+      subjectNumber: 12,
+      subjectUrl: 'https://github.com/antfu/unocss/pull/12',
+    }
+    db.saveSettings({
+      ...db.getSettings(),
+      dryRun: true,
+    })
+    db.upsertNotification(dryRunItem)
+    await service.refreshItem('pr-12')
+    expect(markDone).toHaveBeenCalledTimes(1)
+    const refreshedDryRun = db.getNotifications().find(i => i.id === 'pr-12')
+    expect(refreshedDryRun?.enrichment?.state).toBe('merged')
+    expect(refreshedDryRun?.dryRunMatch?.ruleId).toBe('preset:closed-or-merged')
+  })
+
+  it('updates item state in place when refreshed state does not trigger auto-dismiss', async () => {
+    const db = makeDb()
+    const draftPr: NotificationItem = {
+      id: 'pr-20',
+      repoOwner: 'antfu',
+      repoName: 'unocss',
+      repoFullName: 'antfu/unocss',
+      title: 'Draft PR',
+      reason: 'review_requested',
+      unread: false,
+      subjectKind: 'pull_request',
+      subjectNumber: 20,
+      subjectUrl: 'https://github.com/antfu/unocss/pull/20',
+      updatedAt: '2026-12-22T10:00:00.000Z',
+      pinned: false,
+      enrichment: {
+        state: 'draft',
+        participants: [],
+        fetchedAt: Date.now(),
+        updatedAt: '2026-12-22T10:00:00.000Z',
+      },
+    }
+    db.replaceNotifications([draftPr])
+
+    const gateway: GitHubGateway = {
+      getViewer: vi.fn().mockResolvedValue({ login: 'antfu' }),
+      listAllNotifications: vi.fn().mockResolvedValue({ items: [], throttled: false }),
+      enrichThreads: vi.fn().mockResolvedValue(new Map([
+        [
+          getEnrichmentCacheKey(draftPr)!,
+          {
+            state: 'open',
+            participants: [
+              { login: 'antfu', isBot: false },
+            ],
+            commentCount: 3,
+            fetchedAt: Date.now(),
+            updatedAt: draftPr.updatedAt,
+          },
+        ],
+      ])),
+      markRead: vi.fn().mockResolvedValue(undefined),
+      markDone: vi.fn().mockResolvedValue(undefined),
+      unsubscribe: vi.fn().mockResolvedValue(undefined),
+    }
+
+    let latestEmitted: NotificationItem[] = []
+    const service = new SyncService(db, {
+      onNotifications: (items) => {
+        latestEmitted = items
+      },
+      onDismissed: vi.fn(),
+      onSyncStatus: vi.fn(),
+      onUnreadCount: vi.fn(),
+    })
+    service.setGateway(gateway)
+    service.stopPolling()
+
+    await service.refreshItem('pr-20')
+
+    expect(db.getNotifications()[0]?.enrichment?.state).toBe('open')
+    expect(db.getNotifications()[0]?.enrichment?.commentCount).toBe(3)
+    expect(latestEmitted[0]?.enrichment?.state).toBe('open')
+    expect(gateway.markDone).not.toHaveBeenCalled()
+  })
+
+  it('safely coordinates refreshItem with an active sync (inFlightItems, syncRemovedIds, and refreshed enrichment)', async () => {
+    const db = makeDb()
+    const prMerged: NotificationItem = {
+      id: 'sync-pr-1',
+      repoOwner: 'antfu',
+      repoName: 'unocss',
+      repoFullName: 'antfu/unocss',
+      title: 'Will be merged during sync',
+      reason: 'subscribed',
+      unread: false,
+      subjectKind: 'pull_request',
+      subjectNumber: 101,
+      subjectUrl: 'https://github.com/antfu/unocss/pull/101',
+      updatedAt: '2026-12-22T12:00:00.000Z',
+      pinned: false,
+    }
+    const prOpened: NotificationItem = {
+      ...prMerged,
+      id: 'sync-pr-2',
+      title: 'Will become open during sync',
+      reason: 'mention',
+      subjectNumber: 102,
+      subjectUrl: 'https://github.com/antfu/unocss/pull/102',
+      updatedAt: '2026-12-22T11:00:00.000Z',
+    }
+    // Pre-cache both as draft so sync() skips enriching them in enrichMissingThreads
+    const freshNow = Date.now()
+    db.setEnrichment(getEnrichmentCacheKey(prMerged)!, {
+      state: 'open',
+      participants: [],
+      fetchedAt: freshNow,
+      updatedAt: prMerged.updatedAt,
+    })
+    db.setEnrichment(getEnrichmentCacheKey(prOpened)!, {
+      state: 'draft',
+      participants: [],
+      fetchedAt: freshNow,
+      updatedAt: prOpened.updatedAt,
+    })
+    const extraToEnrich: NotificationItem = {
+      ...prOpened,
+      id: 'sync-pr-3',
+      title: 'Uncached item to pause sync in enrichment',
+      subjectNumber: 103,
+      subjectUrl: 'https://github.com/antfu/unocss/pull/103',
+      updatedAt: '2026-12-22T10:00:00.000Z',
+    }
+
+    let releaseSyncEnrich!: () => void
+    const syncEnrichGate = new Promise<void>((resolve) => {
+      releaseSyncEnrich = resolve
+    })
+    let notifySyncEnrichStarted!: () => void
+    const syncEnrichStarted = new Promise<void>((resolve) => {
+      notifySyncEnrichStarted = resolve
+    })
+
+    const gateway: GitHubGateway = {
+      getViewer: vi.fn().mockResolvedValue({ login: 'antfu' }),
+      listAllNotifications: vi.fn().mockResolvedValue({
+        items: [prMerged, prOpened, extraToEnrich],
+        throttled: false,
+      }),
+      enrichThreads: vi.fn().mockImplementation(async (targets: NotificationItem[]) => {
+        if (targets.some(t => t.id === 'sync-pr-3')) {
+          notifySyncEnrichStarted()
+          await syncEnrichGate
+          return new Map([
+            [
+              getEnrichmentCacheKey(extraToEnrich)!,
+              {
+                state: 'open',
+                participants: [],
+                fetchedAt: Date.now(),
+                updatedAt: extraToEnrich.updatedAt,
+              },
+            ],
+          ])
+        }
+        const map = new Map<string, ThreadEnrichment>()
+        for (const t of targets) {
+          map.set(getEnrichmentCacheKey(t)!, {
+            state: t.id === 'sync-pr-1'
+              ? 'merged'
+              : 'open',
+            participants: [],
+            fetchedAt: Date.now(),
+            updatedAt: t.updatedAt,
+          })
+        }
+        return map
+      }),
+      markRead: vi.fn().mockResolvedValue(undefined),
+      markDone: vi.fn().mockResolvedValue(undefined),
+      unsubscribe: vi.fn().mockResolvedValue(undefined),
+    }
+
+    let latestEmitted: NotificationItem[] = []
+    const service = new SyncService(db, {
+      onNotifications: (items) => {
+        latestEmitted = items
+      },
+      onDismissed: vi.fn(),
+      onSyncStatus: vi.fn(),
+      onUnreadCount: vi.fn(),
+    })
+    service.setGateway(gateway)
+
+    const syncPromise = service.sync(true)
+    await syncEnrichStarted
+
+    // While sync() is paused in enrichMissingThreads, refresh both items
+    await service.refreshItem('sync-pr-1')
+    await service.refreshItem('sync-pr-2')
+
+    expect(latestEmitted.map(i => i.id)).toEqual(['sync-pr-2', 'sync-pr-3'])
+    expect(latestEmitted.find(i => i.id === 'sync-pr-2')?.enrichment?.state).toBe('open')
+
+    releaseSyncEnrich()
+    await syncPromise
+    service.stopPolling()
+
+    // sync-pr-1 must NOT be resurrected by sync() finishing; sync-pr-2 must retain its refreshed 'open' state
+    expect(db.getNotifications().map(i => i.id)).toEqual(['sync-pr-2', 'sync-pr-3'])
+    expect(db.getNotifications().find(i => i.id === 'sync-pr-2')?.enrichment?.state).toBe('open')
+  })
+
+  it('deduplicates in-flight refreshes, enforces cooldown, and fails silently on errors or non-enrichable items', async () => {
+    vi.useFakeTimers()
+    try {
+      const db = makeDb()
+      const pr: NotificationItem = {
+        id: 'pr-30',
+        repoOwner: 'antfu',
+        repoName: 'unocss',
+        repoFullName: 'antfu/unocss',
+        title: 'Rate-limited PR',
+        reason: 'mention',
+        unread: false,
+        subjectKind: 'pull_request',
+        subjectNumber: 30,
+        subjectUrl: 'https://github.com/antfu/unocss/pull/30',
+        updatedAt: '2026-12-22T10:00:00.000Z',
+        pinned: false,
+      }
+      const commitItem: NotificationItem = {
+        ...pr,
+        id: 'commit-1',
+        subjectKind: 'commit',
+        subjectNumber: undefined,
+        subjectUrl: 'https://github.com/antfu/unocss/commit/abc123',
+      }
+      db.replaceNotifications([pr, commitItem])
+
+      let resolveEnrich!: () => void
+      const enrichGate = new Promise<void>((resolve) => {
+        resolveEnrich = resolve
+      })
+      let callCount = 0
+      const enrichThreads = vi.fn().mockImplementation(async () => {
+        callCount++
+        if (callCount === 1) {
+          await enrichGate
+          return new Map([
+            [
+              getEnrichmentCacheKey(pr)!,
+              {
+                state: 'open',
+                participants: [],
+                fetchedAt: Date.now(),
+                updatedAt: pr.updatedAt,
+              },
+            ],
+          ])
+        }
+        throw new Error('API rate limit exceeded')
+      })
+
+      const gateway: GitHubGateway = {
+        getViewer: vi.fn().mockResolvedValue({ login: 'antfu' }),
+        listAllNotifications: vi.fn().mockResolvedValue({ items: [], throttled: false }),
+        enrichThreads,
+        markRead: vi.fn().mockResolvedValue(undefined),
+        markDone: vi.fn().mockResolvedValue(undefined),
+        unsubscribe: vi.fn().mockResolvedValue(undefined),
+      }
+
+      const service = new SyncService(db, {
+        onNotifications: vi.fn(),
+        onDismissed: vi.fn(),
+        onSyncStatus: vi.fn(),
+        onUnreadCount: vi.fn(),
+      })
+
+      // Unauthenticated (no gateway) is a silent no-op
+      await service.refreshItem('pr-30')
+      expect(enrichThreads).not.toHaveBeenCalled()
+
+      service.setGateway(gateway)
+      service.stopPolling()
+
+      // Non-enrichable or missing items do not hit GitHub
+      await service.refreshItem('commit-1')
+      await service.refreshItem('does-not-exist')
+      expect(enrichThreads).not.toHaveBeenCalled()
+
+      // Concurrent calls for the same ID deduplicate to 1 API call
+      const first = service.refreshItem('pr-30')
+      const second = service.refreshItem('pr-30')
+      resolveEnrich()
+      await Promise.all([first, second])
+      expect(enrichThreads).toHaveBeenCalledTimes(1)
+
+      // Immediate retry within cooldown is suppressed
+      await service.refreshItem('pr-30')
+      expect(enrichThreads).toHaveBeenCalledTimes(1)
+
+      // After cooldown expires, errors fail silently without wiping stored items
+      vi.advanceTimersByTime(3_000)
+      await service.refreshItem('pr-30')
+      expect(enrichThreads).toHaveBeenCalledTimes(2)
+      expect(db.getNotifications().map(i => i.id)).toEqual(['pr-30', 'commit-1'])
+    }
+    finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('does not resurrect an item that was manually marked done while refreshItem was in flight', async () => {
+    const db = makeDb()
+    const pr: NotificationItem = {
+      id: 'pr-40',
+      repoOwner: 'antfu',
+      repoName: 'unocss',
+      repoFullName: 'antfu/unocss',
+      title: 'Race PR',
+      reason: 'mention',
+      unread: false,
+      subjectKind: 'pull_request',
+      subjectNumber: 40,
+      subjectUrl: 'https://github.com/antfu/unocss/pull/40',
+      updatedAt: '2026-12-22T10:00:00.000Z',
+      pinned: false,
+    }
+    db.replaceNotifications([pr])
+
+    let resolveEnrich!: () => void
+    const enrichGate = new Promise<void>((resolve) => {
+      resolveEnrich = resolve
+    })
+    const markDone = vi.fn().mockResolvedValue(undefined)
+    const gateway: GitHubGateway = {
+      getViewer: vi.fn().mockResolvedValue({ login: 'antfu' }),
+      listAllNotifications: vi.fn().mockResolvedValue({ items: [], throttled: false }),
+      enrichThreads: vi.fn().mockImplementation(async () => {
+        await enrichGate
+        return new Map([
+          [
+            getEnrichmentCacheKey(pr)!,
+            {
+              state: 'open',
+              participants: [],
+              fetchedAt: Date.now(),
+              updatedAt: pr.updatedAt,
+            },
+          ],
+        ])
+      }),
+      markRead: vi.fn().mockResolvedValue(undefined),
+      markDone,
+      unsubscribe: vi.fn().mockResolvedValue(undefined),
+    }
+
+    const service = new SyncService(db, {
+      onNotifications: vi.fn(),
+      onDismissed: vi.fn(),
+      onSyncStatus: vi.fn(),
+      onUnreadCount: vi.fn(),
+    })
+    service.setGateway(gateway)
+    service.stopPolling()
+
+    const refreshPromise = service.refreshItem('pr-40')
+    await service.markDone('pr-40')
+    resolveEnrich()
+    await refreshPromise
+
+    expect(db.getNotifications()).toHaveLength(0)
+    expect(markDone).toHaveBeenCalledTimes(1)
+  })
 })

@@ -10,7 +10,7 @@ import type {
 } from '../shared/types'
 import type { AppDatabase } from './database'
 import type { GitHubGateway } from './github-client'
-import { DEFAULT_POLL_INTERVAL_MS, ENRICHMENT_TTL_MS } from '../shared/constants'
+import { DEFAULT_POLL_INTERVAL_MS, ENRICHMENT_TTL_MS, ITEM_REFRESH_COOLDOWN_MS } from '../shared/constants'
 import { sortNotificationsByDate } from '../shared/filter'
 import { evaluateNotificationRules } from '../shared/rules'
 import { stripNotificationReferrer } from '../shared/url'
@@ -113,6 +113,9 @@ export class SyncService {
   private inFlightItems: NotificationItem[] | null = null
   private syncRemovedIds = new Set<string>()
   private syncReadAt = new Map<string, string>()
+  private syncRefreshedEnrichment = new Map<string, ThreadEnrichment>()
+  private refreshingIds = new Set<string>()
+  private lastRefreshedAt = new Map<string, number>()
   private status: SyncStatus = {
     syncing: false,
     enriching: false,
@@ -154,11 +157,16 @@ export class SyncService {
       if (this.syncRemovedIds.has(item.id))
         continue
       const readAt = this.syncReadAt.get(item.id)
+      const refreshed = this.syncRefreshedEnrichment.get(item.id)
       next.push({
         ...item,
         pinned: pinnedIds.has(item.id),
         unread: readAt ? false : item.unread,
         lastReadAt: readAt ?? item.lastReadAt,
+        enrichment: refreshed ?? item.enrichment,
+        subjectUrl: refreshed?.canonicalUrl
+          ? stripNotificationReferrer(refreshed.canonicalUrl)
+          : item.subjectUrl,
       })
     }
     return next
@@ -225,6 +233,7 @@ export class SyncService {
     this.syncing = true
     this.syncRemovedIds.clear()
     this.syncReadAt.clear()
+    this.syncRefreshedEnrichment.clear()
     this.inFlightItems = sortNotificationsByDate(cachedItems)
     this.stopPolling()
     this.emitStatus({
@@ -323,6 +332,7 @@ export class SyncService {
       this.inFlightItems = null
       this.syncRemovedIds.clear()
       this.syncReadAt.clear()
+      this.syncRefreshedEnrichment.clear()
       this.scheduleNextPoll(nextPollAt)
     }
   }
@@ -514,5 +524,150 @@ export class SyncService {
       this.emitNotifications(this.db.getNotifications())
     }
     return nextPinned
+  }
+
+  private persistUpdatedItem(updated: NotificationItem): void {
+    const dbTarget = this.db.getNotifications().find(item => item.id === updated.id)
+    if (dbTarget)
+      this.db.upsertNotification(updated)
+
+    if (this.inFlightItems !== null) {
+      this.inFlightItems = this.inFlightItems.map(item => (item.id === updated.id
+        ? updated
+        : item))
+      this.emitNotifications(this.inFlightItems)
+    }
+    else if (dbTarget) {
+      this.emitNotifications(this.db.getNotifications())
+    }
+  }
+
+  private removeRefreshedItem(id: string): void {
+    if (this.syncing)
+      this.syncRemovedIds.add(id)
+    this.db.removeNotifications([id])
+
+    if (this.inFlightItems !== null) {
+      this.inFlightItems = this.inFlightItems.filter(item => item.id !== id)
+      this.emitNotifications(this.inFlightItems)
+    }
+    else {
+      this.emitNotifications(this.db.getNotifications())
+    }
+  }
+
+  private async applyRefreshedItemRules(updatedItem: NotificationItem): Promise<void> {
+    const settings = this.db.getSettings()
+    const customRules = this.db.getCustomRules()
+    const now = Date.now()
+    const match = evaluateNotificationRules(updatedItem, settings, customRules, now)
+
+    if (!match) {
+      this.persistUpdatedItem({ ...updatedItem, dryRunMatch: undefined })
+      return
+    }
+
+    if (settings.dryRun) {
+      this.persistUpdatedItem({ ...updatedItem, dryRunMatch: match })
+      return
+    }
+
+    const succeeded = await this.executeRuleAction(updatedItem.id, match.action)
+    if (!succeeded) {
+      this.persistUpdatedItem({ ...updatedItem, dryRunMatch: undefined })
+      return
+    }
+
+    if (!this.getNotifications().some(item => item.id === updatedItem.id))
+      return
+
+    const nowIso = new Date(now).toISOString()
+    this.db.addDismissedEntries([
+      {
+        id: `${updatedItem.id}:${now}`,
+        notificationId: updatedItem.id,
+        repoFullName: updatedItem.repoFullName,
+        title: updatedItem.title,
+        reason: updatedItem.reason,
+        subjectKind: updatedItem.subjectKind,
+        subjectNumber: updatedItem.subjectNumber,
+        subjectUrl: updatedItem.subjectUrl,
+        ruleId: match.ruleId,
+        ruleName: match.ruleName,
+        action: match.action,
+        dismissedAt: nowIso,
+        dryRun: false,
+      },
+    ])
+    this.events.onDismissed(this.db.getDismissedLog())
+
+    if (match.action === 'markRead') {
+      if (this.syncing)
+        this.syncReadAt.set(updatedItem.id, nowIso)
+      this.persistUpdatedItem({
+        ...updatedItem,
+        unread: false,
+        lastReadAt: nowIso,
+        dryRunMatch: undefined,
+      })
+      return
+    }
+
+    this.removeRefreshedItem(updatedItem.id)
+  }
+
+  async refreshItem(id: string): Promise<void> {
+    if (!this.gateway || this.refreshingIds.has(id))
+      return
+
+    const now = Date.now()
+    const lastRefreshed = this.lastRefreshedAt.get(id)
+    if (lastRefreshed !== undefined && now - lastRefreshed < ITEM_REFRESH_COOLDOWN_MS)
+      return
+
+    const target = this.getNotifications().find(item => item.id === id)
+    if (!target)
+      return
+
+    const cacheKey = getEnrichmentCacheKey(target)
+    if (!cacheKey)
+      return
+
+    this.refreshingIds.add(id)
+    this.lastRefreshedAt.set(id, now)
+
+    try {
+      const fetched = await this.gateway.enrichThreads([target])
+      const fresh = fetched.get(cacheKey)
+      if (!fresh)
+        return
+
+      this.db.setEnrichment(cacheKey, fresh)
+      if (this.syncing)
+        this.syncRefreshedEnrichment.set(id, fresh)
+
+      if (this.syncing && this.syncRemovedIds.has(id))
+        return
+
+      const latest = this.getNotifications().find(item => item.id === id)
+      if (!latest)
+        return
+
+      const updatedItem: NotificationItem = {
+        ...latest,
+        pinned: this.db.getPinnedIds().has(id),
+        enrichment: fresh,
+        subjectUrl: fresh.canonicalUrl
+          ? stripNotificationReferrer(fresh.canonicalUrl)
+          : latest.subjectUrl,
+      }
+      await this.applyRefreshedItemRules(updatedItem)
+    }
+    catch {
+      // Fail silently on transient network, rate-limit, or permission errors
+    }
+    finally {
+      this.refreshingIds.delete(id)
+    }
   }
 }

@@ -13,6 +13,7 @@ import type {
 import { computed, onBeforeUnmount, onMounted, shallowRef, watch } from 'vue'
 import { DEFAULT_SETTINGS, MENTION_REVIEW_REASONS, PARTICIPATING_REASONS } from '../../shared/constants'
 import { filterNotifications, groupNotificationsByRepo, resolveRepoAvatarUrl } from '../../shared/filter'
+import { LeaveRefetchTracker } from '../../shared/leave-refetch'
 
 function detectMacPlatform(): boolean {
   if (typeof navigator === 'undefined')
@@ -59,6 +60,12 @@ export function useNotifications() {
   const sidebarWidth = shallowRef(360)
   const browserCollapsed = shallowRef(false)
   const ready = shallowRef(false)
+  const leaveTracker = new LeaveRefetchTracker()
+
+  function triggerRefreshItem(id: string | null): void {
+    if (id)
+      void window.api.refreshItem(id).catch(() => {})
+  }
 
   const tabItems = computed<NotificationItem[]>(() => {
     if (activeTab.value === 'dismissed')
@@ -161,6 +168,15 @@ export function useNotifications() {
       selectedRepo.value = null
   })
 
+  watch(activeTab, () => {
+    triggerRefreshItem(leaveTracker.leaveCurrent())
+  })
+
+  watch(browserCollapsed, (collapsed) => {
+    if (collapsed)
+      triggerRefreshItem(leaveTracker.leaveCurrent())
+  })
+
   watch([
     tabItems,
     () => syncStatus.value.syncing,
@@ -193,11 +209,14 @@ export function useNotifications() {
   }
 
   function openRepo(repoFullName: string): void {
+    if (selectedNotification.value && selectedNotification.value.repoFullName !== repoFullName)
+      triggerRefreshItem(leaveTracker.leaveCurrent())
     focusedRepo.value = repoFullName
     selectedRepo.value = repoFullName
   }
 
   function closeRepo(): void {
+    triggerRefreshItem(leaveTracker.leaveCurrent())
     if (selectedRepo.value)
       focusedRepo.value = selectedRepo.value
     selectedRepo.value = null
@@ -218,6 +237,7 @@ export function useNotifications() {
   }
 
   async function selectNotification(item: NotificationItem): Promise<void> {
+    triggerRefreshItem(leaveTracker.selectItem(item, browserState.value))
     selectedId.value = item.id
     selectedDismissedEntry.value = null
     focusedRepo.value = item.repoFullName
@@ -236,6 +256,7 @@ export function useNotifications() {
   }
 
   async function openDismissedEntry(entry: DismissedEntry): Promise<void> {
+    triggerRefreshItem(leaveTracker.leaveCurrent())
     selectedId.value = null
     selectedDismissedEntry.value = entry
     if (browserCollapsed.value) {
@@ -262,6 +283,7 @@ export function useNotifications() {
   }
 
   async function markDone(id: string, advance = true): Promise<void> {
+    leaveTracker.cancelItem(id)
     const nextItem = advance && selectedId.value === id
       ? findNextAfter(id)
       : null
@@ -287,6 +309,7 @@ export function useNotifications() {
     if (ids.length === 0)
       return
 
+    leaveTracker.cancelItems(ids)
     const idSet = new Set(ids)
     const clearingSelected = selectedId.value !== null && idSet.has(selectedId.value)
     const wasDrilledIn = selectedRepo.value === repoFullName
@@ -310,6 +333,7 @@ export function useNotifications() {
   }
 
   async function unsubscribe(id: string, advance = true): Promise<void> {
+    leaveTracker.cancelItem(id)
     const nextItem = advance && selectedId.value === id
       ? findNextAfter(id)
       : null
@@ -380,6 +404,7 @@ export function useNotifications() {
       window.api.onBrowserState((state) => {
         live.add('browserState')
         browserState.value = state
+        triggerRefreshItem(leaveTracker.onBrowserState(state))
       }),
       window.api.onThemeResolved((theme) => {
         live.add('theme')

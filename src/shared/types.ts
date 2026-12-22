@@ -225,6 +225,7 @@ export interface BrowserBounds {
 export interface IpcApi {
   getInitialState: () => Promise<InitialStatePayload>
   syncNow: (force?: boolean) => Promise<void>
+  refreshItem: (id: string) => Promise<void>
   markRead: (id: string) => Promise<void>
   markDone: (id: string) => Promise<void>
   markManyDone: (ids: string[]) => Promise<void>
