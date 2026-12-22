@@ -39,6 +39,7 @@ export function useNotifications() {
     collapsed: false,
   })
   const resolvedTheme = shallowRef<'light' | 'dark'>('light')
+  const hasTrafficLights = shallowRef(false)
 
   const activeTab = shallowRef<FilterTab>('inbox')
   const searchQuery = shallowRef('')
@@ -210,6 +211,7 @@ export function useNotifications() {
     browserState.value = initial.browserState
     sidebarWidth.value = initial.layout.sidebarWidth
     browserCollapsed.value = initial.layout.browserCollapsed
+    hasTrafficLights.value = initial.hasTrafficLights
     applyDocumentTheme(initial.resolvedTheme)
     ready.value = true
 
@@ -228,6 +230,9 @@ export function useNotifications() {
       }),
       window.api.onThemeResolved((theme) => {
         applyDocumentTheme(theme)
+      }),
+      window.api.onTrafficLightsChanged((visible) => {
+        hasTrafficLights.value = visible
       }),
       window.api.onShortcutMarkDone(() => {
         if (selectedId.value)
@@ -251,6 +256,7 @@ export function useNotifications() {
     syncStatus,
     browserState,
     resolvedTheme,
+    hasTrafficLights,
     activeTab,
     searchQuery,
     selectedId,

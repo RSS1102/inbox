@@ -202,6 +202,7 @@ export interface InitialStatePayload {
   layout: WindowLayoutState
   browserState: BrowserPaneState
   resolvedTheme: 'light' | 'dark'
+  hasTrafficLights: boolean
 }
 
 export interface BrowserBounds {
@@ -234,5 +235,6 @@ export interface IpcApi {
   onSyncStatus: (cb: (status: SyncStatus) => void) => () => void
   onBrowserState: (cb: (state: BrowserPaneState) => void) => () => void
   onThemeResolved: (cb: (theme: 'light' | 'dark') => void) => () => void
+  onTrafficLightsChanged: (cb: (visible: boolean) => void) => () => void
   onShortcutMarkDone: (cb: () => void) => () => void
 }

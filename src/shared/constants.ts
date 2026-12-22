@@ -122,6 +122,7 @@ export const IPC_CHANNELS = {
   eventSyncStatus: 'event:sync-status',
   eventBrowserState: 'event:browser-state',
   eventThemeResolved: 'event:theme-resolved',
+  eventTrafficLightsChanged: 'event:traffic-lights-changed',
   eventShortcutMarkDone: 'event:shortcut-mark-done',
 } as const
 

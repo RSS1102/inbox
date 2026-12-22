@@ -20,7 +20,7 @@ const emit = defineEmits<Emits>()
 </script>
 
 <template>
-  <div class="app-drag px-2.5 border-b panel-border bg-neutral-50/80 flex shrink-0 gap-1.5 h-10 items-center dark:bg-[#0d1117]">
+  <div class="app-drag px-2.5 border-b panel-border bg-neutral-50/80 flex shrink-0 gap-1.5 h-[38px] items-center dark:bg-[#0d1117]">
     <div class="app-no-drag flex gap-0.5 items-center">
       <button
         type="button"

@@ -37,6 +37,7 @@ export function registerIpcHandlers(deps: IpcDependencies): void {
       layout: db.getWindowLayout(),
       browserState: windowManager.getBrowserState(),
       resolvedTheme: windowManager.getResolvedTheme(),
+      hasTrafficLights: windowManager.hasTrafficLights(),
     }
   })
 

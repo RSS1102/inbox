@@ -9,6 +9,7 @@ import { isGitHubUrl } from '../shared/url'
 export interface WindowManagerCallbacks {
   onBrowserState: (state: BrowserPaneState) => void
   onThemeResolved: (theme: 'light' | 'dark') => void
+  onTrafficLightsChanged: (visible: boolean) => void
   onShortcutMarkDone: () => void
   onWindowFocus: () => void
   onWindowResize: (width: number, height: number) => void
@@ -22,7 +23,7 @@ export class WindowManager {
   private browserVisible = false
   private currentBounds: BrowserBounds = {
     x: 360,
-    y: 40,
+    y: 38,
     width: 1080,
     height: 860,
   }
@@ -98,6 +99,16 @@ export class WindowManager {
       const [width, height] = this.mainWindow.getSize()
       this.callbacks.onWindowResize(width, height)
     })
+
+    if (process.platform === 'darwin') {
+      this.mainWindow.on('enter-full-screen', () => {
+        this.callbacks.onTrafficLightsChanged(false)
+      })
+
+      this.mainWindow.on('leave-full-screen', () => {
+        this.callbacks.onTrafficLightsChanged(true)
+      })
+    }
 
     this.mainWindow.webContents.on('before-input-event', (event, input) => {
       this.handleGlobalShortcut(event, input)
@@ -226,6 +237,10 @@ export class WindowManager {
 
   getResolvedTheme(): 'light' | 'dark' {
     return nativeTheme.shouldUseDarkColors ? 'dark' : 'light'
+  }
+
+  hasTrafficLights(): boolean {
+    return process.platform === 'darwin' && !this.mainWindow.isFullScreen()
   }
 
   setThemeMode(mode: ThemeMode): void {

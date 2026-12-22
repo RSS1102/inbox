@@ -19,6 +19,7 @@ interface Props {
   syncStatus: SyncStatus
   counts: TabCounts
   browserCollapsed: boolean
+  hasTrafficLights: boolean
 }
 
 interface Emits {
@@ -63,30 +64,33 @@ defineExpose({ focusSearch })
 
 <template>
   <header class="border-b panel-border bg-neutral-50/70 shrink-0 dark:bg-[#0d1117]">
-    <div class="app-drag pl-20 pr-2.5 flex h-10 items-center justify-between">
+    <div
+      class="app-drag pr-2.5 flex gap-2 h-[38px] select-none items-center justify-between"
+      :class="hasTrafficLights ? 'pl-[88px]' : 'pl-2.5'"
+    >
       <div class="flex gap-1.5 min-w-0 items-center">
         <img
           v-if="authStatus.avatarUrl"
           :src="authStatus.avatarUrl"
           :alt="authStatus.login"
-          class="rounded-full h-4.5 w-4.5"
+          class="rounded-full shrink-0 h-4.5 w-4.5"
         >
         <span
           v-else
-          class="i-octicon-bell-16 text-sm text-neutral-500"
+          class="i-octicon-bell-16 text-sm text-neutral-500 shrink-0"
         />
         <span class="text-xs text-neutral-800 tracking-tight font-semibold truncate dark:text-neutral-100">
           {{ authStatus.login ? authStatus.login : 'Notifications' }}
         </span>
         <span
           v-if="settings.dryRun"
-          class="text-[9.5px] text-orange-600 font-medium px-1.25 py-0.25 rounded bg-orange-500/15 dark:text-orange-400"
+          class="text-[9.5px] text-orange-600 font-medium px-1.25 py-0.25 rounded bg-orange-500/15 shrink-0 dark:text-orange-400"
         >
           DRY RUN
         </span>
       </div>
 
-      <div class="app-no-drag flex gap-0.5 items-center">
+      <div class="app-no-drag flex shrink-0 gap-0.5 items-center">
         <button
           type="button"
           class="icon-btn"

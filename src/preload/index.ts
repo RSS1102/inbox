@@ -44,6 +44,7 @@ const api: IpcApi = {
   onSyncStatus: cb => subscribe<SyncStatus>(IPC_CHANNELS.eventSyncStatus, cb),
   onBrowserState: cb => subscribe<BrowserPaneState>(IPC_CHANNELS.eventBrowserState, cb),
   onThemeResolved: cb => subscribe<'light' | 'dark'>(IPC_CHANNELS.eventThemeResolved, cb),
+  onTrafficLightsChanged: cb => subscribe<boolean>(IPC_CHANNELS.eventTrafficLightsChanged, cb),
   onShortcutMarkDone: (cb) => {
     const listener = (): void => cb()
     ipcRenderer.on(IPC_CHANNELS.eventShortcutMarkDone, listener)

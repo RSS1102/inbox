@@ -43,6 +43,7 @@ function createWindow(database: AppDatabase, service: SyncService): WindowManage
   return new WindowManager(layout, settings.theme, settings.injectMinimalCss, {
     onBrowserState: state => sendToRenderer(IPC_CHANNELS.eventBrowserState, state),
     onThemeResolved: theme => sendToRenderer(IPC_CHANNELS.eventThemeResolved, theme),
+    onTrafficLightsChanged: visible => sendToRenderer(IPC_CHANNELS.eventTrafficLightsChanged, visible),
     onShortcutMarkDone: () => sendToRenderer(IPC_CHANNELS.eventShortcutMarkDone),
     onWindowFocus: () => {
       void service.sync(false)

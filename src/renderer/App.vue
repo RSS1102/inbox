@@ -21,6 +21,7 @@ const {
   authStatus,
   syncStatus,
   browserState,
+  hasTrafficLights,
   activeTab,
   searchQuery,
   selectedId,
@@ -177,6 +178,7 @@ onBeforeUnmount(() => {
         :sync-status="syncStatus"
         :counts="counts"
         :browser-collapsed="browserCollapsed"
+        :has-traffic-lights="hasTrafficLights"
         @sync="syncNow(true)"
         @toggle-grouping="toggleGrouping"
         @cycle-theme="cycleTheme"
