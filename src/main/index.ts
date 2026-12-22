@@ -1,0 +1,182 @@
+// @env node
+import type { AuthStatus } from '../shared/types'
+import { mkdirSync } from 'node:fs'
+import { join } from 'node:path'
+import process from 'node:process'
+import { app, BrowserWindow } from 'electron'
+import { IPC_CHANNELS } from '../shared/constants'
+import { AuthManager, maskToken } from './auth'
+import { AppDatabase } from './database'
+import { ForgesGitHubClient } from './github-client'
+import { registerIpcHandlers } from './ipc'
+import { SyncService } from './sync-service'
+import { WindowManager } from './window-manager'
+
+let db: AppDatabase | null = null
+let windowManager: WindowManager | null = null
+let syncService: SyncService | null = null
+let ipcRegistered = false
+let currentAuthStatus: AuthStatus = {
+  configured: false,
+  source: 'none',
+  ghCliAvailable: false,
+}
+
+function sendToRenderer(channel: string, payload?: unknown): void {
+  const wc = windowManager?.mainWindow.webContents
+  if (wc && !wc.isDestroyed())
+    wc.send(channel, payload)
+}
+
+function updateDockBadge(unreadCount: number): void {
+  if (process.platform === 'darwin' && app.dock) {
+    app.dock.setBadge(unreadCount > 0
+      ? String(unreadCount)
+      : '')
+  }
+}
+
+function createWindow(database: AppDatabase, service: SyncService): WindowManager {
+  const settings = database.getSettings()
+  const layout = database.getWindowLayout()
+
+  return new WindowManager(layout, settings.theme, settings.injectMinimalCss, {
+    onBrowserState: state => sendToRenderer(IPC_CHANNELS.eventBrowserState, state),
+    onThemeResolved: theme => sendToRenderer(IPC_CHANNELS.eventThemeResolved, theme),
+    onShortcutMarkDone: () => sendToRenderer(IPC_CHANNELS.eventShortcutMarkDone),
+    onWindowFocus: () => {
+      void service.sync(false)
+    },
+    onWindowResize: (width, height) => {
+      const prev = database.getWindowLayout()
+      database.saveWindowLayout({ ...prev, width, height })
+    },
+  })
+}
+
+async function bootstrap(): Promise<void> {
+  if (!db) {
+    const userDataDir = app.getPath('userData')
+    mkdirSync(userDataDir, { recursive: true })
+    db = new AppDatabase(join(userDataDir, 'refined-notifications.sqlite'))
+  }
+
+  const database = db
+  const auth = new AuthManager(database)
+
+  if (!syncService) {
+    syncService = new SyncService(database, {
+      onNotifications: items => sendToRenderer(IPC_CHANNELS.eventNotificationsUpdated, items),
+      onDismissed: entries => sendToRenderer(IPC_CHANNELS.eventDismissedUpdated, entries),
+      onSyncStatus: status => sendToRenderer(IPC_CHANNELS.eventSyncStatus, status),
+      onUnreadCount: count => updateDockBadge(count),
+    })
+  }
+
+  const service = syncService
+  windowManager = createWindow(database, service)
+
+  const refreshAuthAndGateway = async (): Promise<AuthStatus> => {
+    const resolved = await auth.resolveToken()
+    if (!resolved.token || resolved.error) {
+      currentAuthStatus = {
+        configured: false,
+        source: resolved.source,
+        maskedToken: resolved.token
+          ? maskToken(resolved.token)
+          : undefined,
+        error: resolved.error,
+        ghCliAvailable: resolved.ghCliAvailable,
+      }
+      service.setGateway(null)
+      return currentAuthStatus
+    }
+
+    const client = new ForgesGitHubClient(resolved.token)
+    try {
+      const viewer = await client.getViewer()
+      currentAuthStatus = {
+        configured: true,
+        source: resolved.source,
+        maskedToken: maskToken(resolved.token),
+        login: viewer.login,
+        avatarUrl: viewer.avatarUrl,
+        ghCliAvailable: resolved.ghCliAvailable,
+      }
+      service.setGateway(client)
+      return currentAuthStatus
+    }
+    catch (error) {
+      const message = error instanceof Error
+        ? error.message
+        : String(error)
+      currentAuthStatus = {
+        configured: false,
+        source: resolved.source,
+        maskedToken: maskToken(resolved.token),
+        error: `GitHub authentication failed: ${message}`,
+        ghCliAvailable: resolved.ghCliAvailable,
+      }
+      service.setGateway(null)
+      return currentAuthStatus
+    }
+  }
+
+  if (!ipcRegistered) {
+    registerIpcHandlers({
+      db: database,
+      auth,
+      syncService: service,
+      getWindowManager: () => windowManager!,
+      refreshAuthAndGateway,
+      getAuthStatus: () => ({ ...currentAuthStatus }),
+    })
+    ipcRegistered = true
+  }
+
+  await refreshAuthAndGateway()
+  await windowManager.loadRenderer()
+
+  const cachedUnread = database.getNotifications().filter(item => item.unread).length
+  updateDockBadge(cachedUnread)
+
+  if (currentAuthStatus.configured)
+    void service.sync(true)
+}
+
+const gotSingleInstanceLock = app.requestSingleInstanceLock()
+
+if (!gotSingleInstanceLock) {
+  app.quit()
+}
+else {
+  app.on('second-instance', () => {
+    if (windowManager?.mainWindow && !windowManager.mainWindow.isDestroyed()) {
+      if (windowManager.mainWindow.isMinimized())
+        windowManager.mainWindow.restore()
+      windowManager.mainWindow.focus()
+    }
+  })
+
+  void app.whenReady().then(async () => {
+    await bootstrap()
+
+    app.on('activate', () => {
+      if (BrowserWindow.getAllWindows().length === 0 && db && syncService) {
+        windowManager = createWindow(db, syncService)
+        void windowManager.loadRenderer()
+      }
+    })
+  })
+
+  app.on('window-all-closed', () => {
+    if (process.platform !== 'darwin')
+      app.quit()
+  })
+
+  app.on('before-quit', () => {
+    syncService?.stopPolling()
+    db?.close()
+    db = null
+  })
+}

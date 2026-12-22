@@ -1,0 +1,276 @@
+// @env browser
+import type {
+  AppSettings,
+  AuthStatus,
+  BrowserPaneState,
+  CustomRule,
+  DismissedEntry,
+  FilterTab,
+  NotificationItem,
+  RepoGroup,
+  SyncStatus,
+} from '../../shared/types'
+import { computed, onBeforeUnmount, onMounted, shallowRef } from 'vue'
+import { DEFAULT_SETTINGS, MENTION_REVIEW_REASONS, PARTICIPATING_REASONS } from '../../shared/constants'
+import { filterNotifications, groupNotificationsByRepo } from '../../shared/filter'
+
+export function useNotifications() {
+  const notifications = shallowRef<NotificationItem[]>([])
+  const dismissed = shallowRef<DismissedEntry[]>([])
+  const settings = shallowRef<AppSettings>({
+    ...DEFAULT_SETTINGS,
+    presets: { ...DEFAULT_SETTINGS.presets },
+  })
+  const customRules = shallowRef<CustomRule[]>([])
+  const authStatus = shallowRef<AuthStatus>({ configured: false, source: 'none', ghCliAvailable: false })
+  const syncStatus = shallowRef<SyncStatus>({
+    syncing: false,
+    enriching: false,
+    progressPages: 0,
+    progressCount: 0,
+    dismissedLastSync: 0,
+  })
+  const browserState = shallowRef<BrowserPaneState>({
+    url: '',
+    title: '',
+    loading: false,
+    canGoBack: false,
+    canGoForward: false,
+    collapsed: false,
+  })
+  const resolvedTheme = shallowRef<'light' | 'dark'>('light')
+
+  const activeTab = shallowRef<FilterTab>('inbox')
+  const searchQuery = shallowRef('')
+  const selectedId = shallowRef<string | null>(null)
+  const sidebarWidth = shallowRef(360)
+  const browserCollapsed = shallowRef(false)
+  const ready = shallowRef(false)
+
+  const filteredItems = computed<NotificationItem[]>(() => {
+    if (activeTab.value === 'dismissed')
+      return []
+    return filterNotifications(notifications.value, activeTab.value, searchQuery.value)
+  })
+
+  const repoGroups = computed<RepoGroup[]>(() => {
+    return groupNotificationsByRepo(filteredItems.value)
+  })
+
+  const selectedNotification = computed<NotificationItem | null>(() => {
+    if (!selectedId.value)
+      return null
+    return notifications.value.find(item => item.id === selectedId.value) ?? null
+  })
+
+  const counts = computed(() => {
+    const all = notifications.value
+    return {
+      inbox: all.length,
+      unread: all.filter(i => i.unread).length,
+      participating: all.filter(i => PARTICIPATING_REASONS.has(i.reason)).length,
+      mentions: all.filter(i => MENTION_REVIEW_REASONS.has(i.reason)).length,
+      pinned: all.filter(i => i.pinned).length,
+      dismissed: dismissed.value.length,
+    }
+  })
+
+  function applyDocumentTheme(theme: 'light' | 'dark'): void {
+    resolvedTheme.value = theme
+    document.documentElement.classList.toggle('dark', theme === 'dark')
+  }
+
+  async function selectNotification(item: NotificationItem): Promise<void> {
+    selectedId.value = item.id
+    if (browserCollapsed.value) {
+      browserCollapsed.value = false
+      void window.api.saveSidebarLayout(sidebarWidth.value, false)
+    }
+    await window.api.openUrlInPane(item.subjectUrl)
+    if (item.unread) {
+      notifications.value = notifications.value.map(n => (n.id === item.id
+        ? { ...n, unread: false }
+        : n))
+      void window.api.markRead(item.id)
+    }
+  }
+
+  async function openDismissedEntry(entry: DismissedEntry): Promise<void> {
+    selectedId.value = null
+    if (browserCollapsed.value) {
+      browserCollapsed.value = false
+      void window.api.saveSidebarLayout(sidebarWidth.value, false)
+    }
+    await window.api.openUrlInPane(entry.subjectUrl)
+  }
+
+  function findNextAfter(id: string): NotificationItem | null {
+    const list = filteredItems.value
+    const idx = list.findIndex(item => item.id === id)
+    if (idx === -1)
+      return list[0] ?? null
+    return list[idx + 1] ?? list[idx - 1] ?? null
+  }
+
+  async function markDone(id: string, advance = true): Promise<void> {
+    const nextItem = advance && selectedId.value === id
+      ? findNextAfter(id)
+      : null
+    notifications.value = notifications.value.filter(n => n.id !== id)
+    await window.api.markDone(id)
+
+    if (selectedId.value === id) {
+      if (nextItem) {
+        await selectNotification(nextItem)
+      }
+      else {
+        selectedId.value = null
+      }
+    }
+  }
+
+  async function markRepoDone(repoFullName: string): Promise<void> {
+    const ids = filteredItems.value
+      .filter(i => i.repoFullName === repoFullName)
+      .map(i => i.id)
+    if (ids.length === 0)
+      return
+
+    const idSet = new Set(ids)
+    const clearingSelected = selectedId.value !== null && idSet.has(selectedId.value)
+    notifications.value = notifications.value.filter(n => !idSet.has(n.id))
+    await window.api.markManyDone(ids)
+
+    if (clearingSelected) {
+      const next = filteredItems.value[0] ?? null
+      if (next)
+        await selectNotification(next)
+      else
+        selectedId.value = null
+    }
+  }
+
+  async function unsubscribe(id: string, advance = true): Promise<void> {
+    const nextItem = advance && selectedId.value === id
+      ? findNextAfter(id)
+      : null
+    notifications.value = notifications.value.filter(n => n.id !== id)
+    await window.api.unsubscribe(id)
+
+    if (selectedId.value === id) {
+      if (nextItem)
+        await selectNotification(nextItem)
+      else
+        selectedId.value = null
+    }
+  }
+
+  async function togglePin(id: string): Promise<void> {
+    const nextPinned = await window.api.togglePin(id)
+    notifications.value = notifications.value.map(n => (n.id === id
+      ? { ...n, pinned: nextPinned }
+      : n))
+  }
+
+  async function syncNow(force = true): Promise<void> {
+    await window.api.syncNow(force)
+  }
+
+  async function updateSettings(partial: Partial<AppSettings>): Promise<void> {
+    settings.value = await window.api.updateSettings(partial)
+  }
+
+  async function saveCustomRules(rules: CustomRule[]): Promise<void> {
+    customRules.value = await window.api.saveCustomRules(rules)
+  }
+
+  async function setManualToken(token: string | null): Promise<void> {
+    authStatus.value = await window.api.setManualToken(token)
+  }
+
+  async function refreshAuth(): Promise<void> {
+    authStatus.value = await window.api.refreshAuth()
+  }
+
+  async function clearDismissedLog(): Promise<void> {
+    await window.api.clearDismissedLog()
+    dismissed.value = []
+  }
+
+  const unsubscribers: Array<() => void> = []
+
+  onMounted(async () => {
+    const initial = await window.api.getInitialState()
+    notifications.value = initial.notifications
+    dismissed.value = initial.dismissed
+    settings.value = initial.settings
+    customRules.value = initial.customRules
+    authStatus.value = initial.authStatus
+    syncStatus.value = initial.syncStatus
+    browserState.value = initial.browserState
+    sidebarWidth.value = initial.layout.sidebarWidth
+    browserCollapsed.value = initial.layout.browserCollapsed
+    applyDocumentTheme(initial.resolvedTheme)
+    ready.value = true
+
+    unsubscribers.push(
+      window.api.onNotificationsUpdated((items) => {
+        notifications.value = items
+      }),
+      window.api.onDismissedUpdated((entries) => {
+        dismissed.value = entries
+      }),
+      window.api.onSyncStatus((status) => {
+        syncStatus.value = status
+      }),
+      window.api.onBrowserState((state) => {
+        browserState.value = state
+      }),
+      window.api.onThemeResolved((theme) => {
+        applyDocumentTheme(theme)
+      }),
+      window.api.onShortcutMarkDone(() => {
+        if (selectedId.value)
+          void markDone(selectedId.value, true)
+      }),
+    )
+  })
+
+  onBeforeUnmount(() => {
+    for (const off of unsubscribers)
+      off()
+  })
+
+  return {
+    ready,
+    notifications,
+    dismissed,
+    settings,
+    customRules,
+    authStatus,
+    syncStatus,
+    browserState,
+    resolvedTheme,
+    activeTab,
+    searchQuery,
+    selectedId,
+    selectedNotification,
+    sidebarWidth,
+    browserCollapsed,
+    filteredItems,
+    repoGroups,
+    counts,
+    selectNotification,
+    openDismissedEntry,
+    markDone,
+    markRepoDone,
+    unsubscribe,
+    togglePin,
+    syncNow,
+    updateSettings,
+    saveCustomRules,
+    setManualToken,
+    refreshAuth,
+    clearDismissedLog,
+  }
+}

@@ -1,0 +1,56 @@
+// @env node
+import type { IpcRendererEvent } from 'electron'
+import type {
+  AppSettings,
+  BrowserBounds,
+  BrowserPaneState,
+  CustomRule,
+  DismissedEntry,
+  IpcApi,
+  NotificationItem,
+  SyncStatus,
+} from '../shared/types'
+import { contextBridge, ipcRenderer } from 'electron'
+import { IPC_CHANNELS } from '../shared/constants'
+
+function subscribe<T>(channel: string, cb: (payload: T) => void): () => void {
+  const listener = (_event: IpcRendererEvent, payload: T): void => cb(payload)
+  ipcRenderer.on(channel, listener)
+  return () => {
+    ipcRenderer.removeListener(channel, listener)
+  }
+}
+
+const api: IpcApi = {
+  getInitialState: () => ipcRenderer.invoke(IPC_CHANNELS.getInitialState),
+  syncNow: (force = true) => ipcRenderer.invoke(IPC_CHANNELS.syncNow, force),
+  markRead: (id: string) => ipcRenderer.invoke(IPC_CHANNELS.markRead, id),
+  markDone: (id: string) => ipcRenderer.invoke(IPC_CHANNELS.markDone, id),
+  markManyDone: (ids: string[]) => ipcRenderer.invoke(IPC_CHANNELS.markManyDone, ids),
+  unsubscribe: (id: string) => ipcRenderer.invoke(IPC_CHANNELS.unsubscribe, id),
+  togglePin: (id: string) => ipcRenderer.invoke(IPC_CHANNELS.togglePin, id),
+  clearDismissedLog: () => ipcRenderer.invoke(IPC_CHANNELS.clearDismissedLog),
+  updateSettings: (partial: Partial<AppSettings>) => ipcRenderer.invoke(IPC_CHANNELS.updateSettings, partial),
+  saveCustomRules: (rules: CustomRule[]) => ipcRenderer.invoke(IPC_CHANNELS.saveCustomRules, rules),
+  setManualToken: (token: string | null) => ipcRenderer.invoke(IPC_CHANNELS.setManualToken, token),
+  refreshAuth: () => ipcRenderer.invoke(IPC_CHANNELS.refreshAuth),
+  openUrlInPane: (url: string) => ipcRenderer.invoke(IPC_CHANNELS.openUrlInPane, url),
+  openExternalUrl: (url: string) => ipcRenderer.invoke(IPC_CHANNELS.openExternalUrl, url),
+  browserNavigate: (action: 'back' | 'forward' | 'reload') => ipcRenderer.invoke(IPC_CHANNELS.browserNavigate, action),
+  setBrowserLayout: (bounds: BrowserBounds, visible: boolean) => ipcRenderer.invoke(IPC_CHANNELS.setBrowserLayout, bounds, visible),
+  saveSidebarLayout: (sidebarWidth: number, collapsed: boolean) => ipcRenderer.invoke(IPC_CHANNELS.saveSidebarLayout, sidebarWidth, collapsed),
+  onNotificationsUpdated: cb => subscribe<NotificationItem[]>(IPC_CHANNELS.eventNotificationsUpdated, cb),
+  onDismissedUpdated: cb => subscribe<DismissedEntry[]>(IPC_CHANNELS.eventDismissedUpdated, cb),
+  onSyncStatus: cb => subscribe<SyncStatus>(IPC_CHANNELS.eventSyncStatus, cb),
+  onBrowserState: cb => subscribe<BrowserPaneState>(IPC_CHANNELS.eventBrowserState, cb),
+  onThemeResolved: cb => subscribe<'light' | 'dark'>(IPC_CHANNELS.eventThemeResolved, cb),
+  onShortcutMarkDone: (cb) => {
+    const listener = (): void => cb()
+    ipcRenderer.on(IPC_CHANNELS.eventShortcutMarkDone, listener)
+    return () => {
+      ipcRenderer.removeListener(IPC_CHANNELS.eventShortcutMarkDone, listener)
+    }
+  },
+}
+
+contextBridge.exposeInMainWorld('api', api)

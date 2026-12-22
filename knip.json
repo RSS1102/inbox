@@ -1,0 +1,16 @@
+{
+  "$schema": "https://unpkg.com/knip@6/schema.json",
+  "project": [
+    "src/**/*.ts",
+    "src/**/*.vue"
+  ],
+  "ignoreDependencies": [
+    "@antfu/ni",
+    "@antfu/skills",
+    "@antfu/utils",
+    "@iconify-json/lucide",
+    "@iconify-json/octicon",
+    "skills",
+    "taze"
+  ]
+}

@@ -1,0 +1,62 @@
+{
+  "name": "github-notifications",
+  "type": "module",
+  "version": "0.1.0",
+  "private": true,
+  "packageManager": "pnpm@12.21.0",
+  "description": "Refined GitHub Notifications desktop manager built with Electron, Vue, UnoCSS, and forges",
+  "author": "Anthony Fu <anthonyfu117@hotmail.com>",
+  "license": "MIT",
+  "main": "./out/main/index.js",
+  "scripts": {
+    "build": "electron-vite build",
+    "dev": "electron-vite dev",
+    "dist": "pnpm run build && electron-builder --mac",
+    "knip": "knip",
+    "lint": "eslint --cache",
+    "preview": "electron-vite preview",
+    "release": "bumpp",
+    "test": "vitest",
+    "typecheck": "tsc --noEmit -p tsconfig.node.json && vue-tsc --noEmit -p tsconfig.web.json",
+    "ci": "pnpm run lint && pnpm run typecheck && pnpm run knip && pnpm run test --run && pnpm run build",
+    "prepare": "test -d .git && git config core.hooksPath .githooks && simple-git-hooks || true"
+  },
+  "dependencies": {
+    "forges": "catalog:app"
+  },
+  "devDependencies": {
+    "@antfu/eslint-config": "catalog:cli",
+    "@antfu/ni": "catalog:cli",
+    "@antfu/skills": "catalog:agentic",
+    "@antfu/utils": "catalog:inlined",
+    "@iconify-json/lucide": "catalog:frontend",
+    "@iconify-json/octicon": "catalog:frontend",
+    "@types/node": "catalog:types",
+    "@unocss/eslint-plugin": "catalog:cli",
+    "@vitejs/plugin-vue": "catalog:frontend",
+    "bumpp": "catalog:cli",
+    "electron": "catalog:cli",
+    "electron-builder": "catalog:cli",
+    "electron-vite": "catalog:cli",
+    "eslint": "catalog:cli",
+    "eslint-plugin-slop": "catalog:cli",
+    "eslint-plugin-sonarjs": "catalog:cli",
+    "knip": "catalog:cli",
+    "nano-staged": "catalog:cli",
+    "simple-git-hooks": "catalog:cli",
+    "skills": "catalog:agentic",
+    "taze": "catalog:cli",
+    "typescript": "catalog:cli",
+    "unocss": "catalog:frontend",
+    "vite": "catalog:cli",
+    "vitest": "catalog:testing",
+    "vue": "catalog:frontend",
+    "vue-tsc": "catalog:cli"
+  },
+  "simple-git-hooks": {
+    "pre-commit": "pnpm i --frozen-lockfile --ignore-scripts --offline && pnpm run ci && pnpx nano-staged"
+  },
+  "nano-staged": {
+    "*.{js,ts,tsx,json,css,md,yaml,vue}": "eslint --fix --no-warn-ignored"
+  }
+}

@@ -1,0 +1,300 @@
+<script setup lang="ts">
+import type { ThemeMode } from '../shared/types'
+import { computed, nextTick, onBeforeUnmount, onMounted, shallowRef, useTemplateRef, watch } from 'vue'
+import AuthBanner from './components/AuthBanner.vue'
+import BrowserToolbar from './components/BrowserToolbar.vue'
+import DismissedList from './components/DismissedList.vue'
+import NotificationList from './components/NotificationList.vue'
+import SettingsModal from './components/SettingsModal.vue'
+import SidebarHeader from './components/SidebarHeader.vue'
+import { useKeyboard } from './composables/useKeyboard'
+import { useNotifications } from './composables/useNotifications'
+
+const MIN_SIDEBAR_WIDTH = 260
+const MAX_SIDEBAR_RATIO = 0.62
+
+const {
+  ready,
+  dismissed,
+  settings,
+  customRules,
+  authStatus,
+  syncStatus,
+  browserState,
+  activeTab,
+  searchQuery,
+  selectedId,
+  selectedNotification,
+  sidebarWidth,
+  browserCollapsed,
+  filteredItems,
+  repoGroups,
+  counts,
+  selectNotification,
+  openDismissedEntry,
+  markDone,
+  markRepoDone,
+  unsubscribe,
+  togglePin,
+  syncNow,
+  updateSettings,
+  saveCustomRules,
+  setManualToken,
+  refreshAuth,
+  clearDismissedLog,
+} = useNotifications()
+
+const settingsOpen = shallowRef(false)
+const dragging = shallowRef(false)
+
+const headerRef = useTemplateRef<InstanceType<typeof SidebarHeader>>('headerRef')
+const viewportRef = useTemplateRef<HTMLDivElement>('viewportRef')
+
+const shouldShowBrowserView = computed(() => {
+  return !browserCollapsed.value
+    && !settingsOpen.value
+    && Boolean(browserState.value.url)
+})
+
+let resizeObserver: ResizeObserver | null = null
+
+function syncBrowserBounds(): void {
+  const el = viewportRef.value
+  if (!el || !shouldShowBrowserView.value) {
+    void window.api.setBrowserLayout({ x: 0, y: 0, width: 0, height: 0 }, false)
+    return
+  }
+  const rect = el.getBoundingClientRect()
+  void window.api.setBrowserLayout({
+    x: Math.round(rect.left),
+    y: Math.round(rect.top),
+    width: Math.round(rect.width),
+    height: Math.round(rect.height),
+  }, true)
+}
+
+function clampSidebarWidth(raw: number): number {
+  const max = Math.max(MIN_SIDEBAR_WIDTH, Math.floor(window.innerWidth * MAX_SIDEBAR_RATIO))
+  return Math.min(max, Math.max(MIN_SIDEBAR_WIDTH, Math.round(raw)))
+}
+
+function onDividerPointerDown(event: PointerEvent): void {
+  const handle = event.currentTarget as HTMLElement
+  handle.setPointerCapture(event.pointerId)
+  dragging.value = true
+}
+
+function onDividerPointerMove(event: PointerEvent): void {
+  if (!dragging.value)
+    return
+  sidebarWidth.value = clampSidebarWidth(event.clientX)
+  syncBrowserBounds()
+}
+
+function onDividerPointerUp(event: PointerEvent): void {
+  if (!dragging.value)
+    return
+  const handle = event.currentTarget as HTMLElement
+  if (handle.hasPointerCapture(event.pointerId))
+    handle.releasePointerCapture(event.pointerId)
+  dragging.value = false
+  void window.api.saveSidebarLayout(sidebarWidth.value, browserCollapsed.value)
+  syncBrowserBounds()
+}
+
+function toggleBrowserPane(): void {
+  browserCollapsed.value = !browserCollapsed.value
+  void window.api.saveSidebarLayout(sidebarWidth.value, browserCollapsed.value)
+  void nextTick(syncBrowserBounds)
+}
+
+function toggleGrouping(): void {
+  const next = settings.value.grouping === 'flat'
+    ? 'repo'
+    : 'flat'
+  void updateSettings({ grouping: next })
+}
+
+function cycleTheme(): void {
+  const order: ThemeMode[] = ['system', 'light', 'dark']
+  const next = order[(order.indexOf(settings.value.theme) + 1) % order.length]
+  void updateSettings({ theme: next })
+}
+
+function onBrowserNavigate(action: 'back' | 'forward' | 'reload'): void {
+  void window.api.browserNavigate(action)
+}
+
+function onOpenExternal(url: string): void {
+  void window.api.openExternalUrl(url)
+}
+
+useKeyboard({
+  items: filteredItems,
+  selectedId,
+  isModalOpen: settingsOpen,
+  onSelect: item => void selectNotification(item),
+  onMarkDone: id => void markDone(id, true),
+  onUnsubscribe: id => void unsubscribe(id, true),
+  onTogglePin: id => void togglePin(id),
+  onRefresh: () => void syncNow(true),
+  onFocusSearch: () => headerRef.value?.focusSearch(),
+  onCloseModal: () => {
+    settingsOpen.value = false
+  },
+})
+
+watch([shouldShowBrowserView, sidebarWidth, browserCollapsed], () => {
+  void nextTick(syncBrowserBounds)
+})
+
+onMounted(() => {
+  window.addEventListener('resize', syncBrowserBounds)
+  if (viewportRef.value) {
+    resizeObserver = new ResizeObserver(() => syncBrowserBounds())
+    resizeObserver.observe(viewportRef.value)
+  }
+})
+
+onBeforeUnmount(() => {
+  window.removeEventListener('resize', syncBrowserBounds)
+  resizeObserver?.disconnect()
+})
+</script>
+
+<template>
+  <div v-if="ready" class="bg-white flex h-screen w-screen overflow-hidden dark:bg-[#0d1117]">
+    <aside
+      class="border-r panel-border bg-white flex shrink-0 flex-col h-full dark:bg-[#0d1117]"
+      :style="browserCollapsed ? { width: '100%' } : { width: `${sidebarWidth}px` }"
+    >
+      <SidebarHeader
+        ref="headerRef"
+        v-model:active-tab="activeTab"
+        v-model:search-query="searchQuery"
+        :settings="settings"
+        :auth-status="authStatus"
+        :sync-status="syncStatus"
+        :counts="counts"
+        :browser-collapsed="browserCollapsed"
+        @sync="syncNow(true)"
+        @toggle-grouping="toggleGrouping"
+        @cycle-theme="cycleTheme"
+        @toggle-browser="toggleBrowserPane"
+        @open-settings="settingsOpen = true"
+      />
+
+      <AuthBanner
+        :auth-status="authStatus"
+        @open-settings="settingsOpen = true"
+        @retry="refreshAuth"
+      />
+
+      <DismissedList
+        v-if="activeTab === 'dismissed'"
+        :entries="dismissed"
+        @open="openDismissedEntry"
+        @clear="clearDismissedLog"
+      />
+
+      <NotificationList
+        v-else
+        :items="filteredItems"
+        :repo-groups="repoGroups"
+        :selected-id="selectedId"
+        :settings="settings"
+        :syncing="syncStatus.syncing"
+        :progress-pages="syncStatus.progressPages"
+        :progress-count="syncStatus.progressCount"
+        :enriching="syncStatus.enriching"
+        @select="selectNotification"
+        @mark-done="markDone($event, true)"
+        @mark-repo-done="markRepoDone"
+        @unsubscribe="unsubscribe($event, true)"
+        @toggle-pin="togglePin"
+      />
+    </aside>
+
+    <div
+      v-if="!browserCollapsed"
+      class="bg-transparent shrink-0 w-1 cursor-col-resize transition-colors hover:bg-sky-500/50"
+      :class="dragging ? 'bg-sky-500' : ''"
+      title="Drag to resize sidebar"
+      @pointerdown="onDividerPointerDown"
+      @pointermove="onDividerPointerMove"
+      @pointerup="onDividerPointerUp"
+      @pointercancel="onDividerPointerUp"
+    />
+
+    <main
+      v-show="!browserCollapsed"
+      class="bg-neutral-50 flex flex-1 flex-col min-w-0 dark:bg-[#090c10]"
+    >
+      <BrowserToolbar
+        :browser-state="browserState"
+        :active-item="selectedNotification"
+        @navigate="onBrowserNavigate"
+        @open-external="onOpenExternal"
+        @mark-done="markDone($event, true)"
+        @unsubscribe="unsubscribe($event, true)"
+        @toggle-pin="togglePin"
+        @collapse="toggleBrowserPane"
+      />
+
+      <div ref="viewportRef" class="flex-1 relative overflow-hidden">
+        <div
+          v-if="!browserState.url"
+          class="text-neutral-400 px-8 text-center flex flex-col h-full items-center justify-center"
+        >
+          <span class="i-octicon-mark-github-16 text-3xl mb-3 opacity-35" />
+          <p class="text-sm text-neutral-600 font-medium m-0 dark:text-neutral-300">
+            Select a notification to open GitHub side-by-side
+          </p>
+          <p class="text-xs text-neutral-500 mt-1 max-w-md">
+            GitHub loads directly in this embedded Chromium pane with persistent login, with no CSP issues and the full GitHub UI intact.
+          </p>
+
+          <div class="text-[11.5px] text-neutral-500 mt-6 text-left gap-x-6 gap-y-2 grid grid-cols-2">
+            <div class="flex gap-2 items-center">
+              <kbd class="text-[10px] font-mono px-1.5 py-0.5 border panel-border rounded bg-white dark:bg-neutral-900">j</kbd>
+              <kbd class="text-[10px] font-mono px-1.5 py-0.5 border panel-border rounded bg-white dark:bg-neutral-900">k</kbd>
+              <span>Navigate list</span>
+            </div>
+            <div class="flex gap-2 items-center">
+              <kbd class="text-[10px] font-mono px-1.5 py-0.5 border panel-border rounded bg-white dark:bg-neutral-900">⌥X</kbd>
+              <span>Mark Done & next</span>
+            </div>
+            <div class="flex gap-2 items-center">
+              <kbd class="text-[10px] font-mono px-1.5 py-0.5 border panel-border rounded bg-white dark:bg-neutral-900">m</kbd>
+              <span>Unsubscribe & done</span>
+            </div>
+            <div class="flex gap-2 items-center">
+              <kbd class="text-[10px] font-mono px-1.5 py-0.5 border panel-border rounded bg-white dark:bg-neutral-900">s</kbd>
+              <span>Pin / bypass rules</span>
+            </div>
+            <div class="flex gap-2 items-center">
+              <kbd class="text-[10px] font-mono px-1.5 py-0.5 border panel-border rounded bg-white dark:bg-neutral-900">r</kbd>
+              <span>Force refresh</span>
+            </div>
+            <div class="flex gap-2 items-center">
+              <kbd class="text-[10px] font-mono px-1.5 py-0.5 border panel-border rounded bg-white dark:bg-neutral-900">/</kbd>
+              <span>Filter notifications</span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </main>
+
+    <SettingsModal
+      v-if="settingsOpen"
+      :settings="settings"
+      :custom-rules="customRules"
+      :auth-status="authStatus"
+      @close="settingsOpen = false"
+      @update-settings="updateSettings"
+      @save-custom-rules="saveCustomRules"
+      @set-manual-token="setManualToken"
+      @refresh-auth="refreshAuth"
+    />
+  </div>
+</template>

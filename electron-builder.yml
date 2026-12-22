@@ -1,0 +1,16 @@
+appId: me.antfu.github-notifications
+productName: Refined Notifications
+directories:
+  buildResources: build
+  output: release
+files:
+  - out/**/*
+  - package.json
+mac:
+  category: public.app-category.developer-tools
+  target:
+    - dmg
+    - zip
+  hardenedRuntime: true
+dmg:
+  artifactName: ${productName}-${version}-${arch}.${ext}

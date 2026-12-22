@@ -1,0 +1,207 @@
+<script setup lang="ts">
+import type { ActorInfo, AppSettings, NotificationItem, ReactionCounts } from '../../shared/types'
+import { computed } from 'vue'
+import { REACTION_EMOJI, REASON_META } from '../../shared/constants'
+import { formatRelativeTime } from '../../shared/filter'
+
+interface Props {
+  item: NotificationItem
+  selected: boolean
+  settings: AppSettings
+}
+
+interface Emits {
+  (e: 'select', item: NotificationItem): void
+  (e: 'markDone', id: string): void
+  (e: 'unsubscribe', id: string): void
+  (e: 'togglePin', id: string): void
+}
+
+const props = defineProps<Props>()
+const emit = defineEmits<Emits>()
+
+const stateIcon = computed(() => {
+  const kind = props.item.subjectKind
+  const state = props.item.enrichment?.state ?? 'unknown'
+
+  if (kind === 'pull_request') {
+    if (state === 'merged')
+      return { icon: 'i-octicon-git-merge-16', color: 'text-purple-500' }
+    if (state === 'closed')
+      return { icon: 'i-octicon-git-pull-request-closed-16', color: 'text-red-500' }
+    if (state === 'draft')
+      return { icon: 'i-octicon-git-pull-request-draft-16', color: 'text-neutral-400' }
+    return { icon: 'i-octicon-git-pull-request-16', color: 'text-emerald-500' }
+  }
+  if (kind === 'issue') {
+    if (state === 'closed')
+      return { icon: 'i-octicon-issue-closed-16', color: 'text-purple-500' }
+    return { icon: 'i-octicon-issue-opened-16', color: 'text-emerald-500' }
+  }
+  if (kind === 'discussion') {
+    return {
+      icon: 'i-octicon-comment-discussion-16',
+      color: state === 'closed'
+        ? 'text-neutral-400'
+        : 'text-emerald-500',
+    }
+  }
+  if (kind === 'release')
+    return { icon: 'i-octicon-tag-16', color: 'text-sky-500' }
+  if (kind === 'commit')
+    return { icon: 'i-octicon-git-commit-16', color: 'text-neutral-500' }
+  if (kind === 'check_suite')
+    return { icon: 'i-octicon-workflow-16', color: 'text-neutral-500' }
+  if (kind === 'security_alert')
+    return { icon: 'i-octicon-shield-16', color: 'text-red-500' }
+  return { icon: 'i-octicon-bell-16', color: 'text-neutral-400' }
+})
+
+const reasonMeta = computed(() => REASON_META[props.item.reason] ?? REASON_META.unknown)
+
+const visibleParticipants = computed<ActorInfo[]>(() => {
+  const list = props.item.enrichment?.participants ?? []
+  const filtered = props.settings.hideBotAvatars
+    ? list.filter(actor => !actor.isBot)
+    : list
+  return filtered.slice(0, 3)
+})
+
+const notableReactions = computed(() => {
+  if (!props.settings.showReactions || !props.item.enrichment?.reactions)
+    return []
+  const reactions = props.item.enrichment.reactions
+  const keys = Object.keys(REACTION_EMOJI) as Array<keyof ReactionCounts>
+  return keys
+    .filter(k => reactions[k] >= 3)
+    .map(k => ({ emoji: REACTION_EMOJI[k], count: reactions[k] }))
+    .slice(0, 3)
+})
+
+const relativeTime = computed(() => formatRelativeTime(props.item.updatedAt))
+</script>
+
+<template>
+  <div
+    class="group px-3 py-2 border-b border-neutral-200/70 flex gap-2.5 cursor-pointer transition-colors items-start relative dark:border-neutral-800/70"
+    :class="[
+      selected
+        ? 'bg-sky-500/12 dark:bg-sky-500/15'
+        : 'hover:bg-neutral-100/80 dark:hover:bg-neutral-800/50',
+      !item.unread && !selected ? 'opacity-72' : '',
+    ]"
+    @click="emit('select', item)"
+  >
+    <span
+      v-if="item.unread"
+      class="rounded-full bg-sky-500 w-0.75 bottom-1.5 left-0.5 top-1.5 absolute"
+    />
+
+    <span
+      class="text-sm mt-0.5 shrink-0"
+      :class="[stateIcon.icon, stateIcon.color]"
+    />
+
+    <div class="flex-1 min-w-0">
+      <div class="flex gap-1.5 items-start justify-between">
+        <p
+          class="text-[12.5px] leading-snug m-0 break-words line-clamp-2"
+          :class="item.unread ? 'font-medium text-neutral-900 dark:text-neutral-50' : 'text-neutral-700 dark:text-neutral-300'"
+        >
+          <span>{{ item.title }}</span>
+          <span
+            v-if="!settings.hideIssueNumber && item.subjectNumber"
+            class="text-neutral-400 font-normal ml-1"
+          >
+            #{{ item.subjectNumber }}
+          </span>
+        </p>
+
+        <span class="text-[11px] text-neutral-400 mt-0.5 shrink-0 tabular-nums group-hover:hidden">
+          {{ relativeTime }}
+        </span>
+
+        <div
+          class="shrink-0 gap-0.5 hidden items-center group-hover:flex"
+          @click.stop
+        >
+          <button
+            type="button"
+            class="icon-btn p-1!"
+            :class="item.pinned ? 'text-amber-500!' : ''"
+            :title="item.pinned ? 'Unpin' : 'Pin (bypass auto-dismiss)'"
+            @click="emit('togglePin', item.id)"
+          >
+            <span class="i-lucide-pin text-xs" />
+          </button>
+          <button
+            type="button"
+            class="icon-btn p-1!"
+            title="Unsubscribe & mute"
+            @click="emit('unsubscribe', item.id)"
+          >
+            <span class="i-lucide-bell-off text-xs" />
+          </button>
+          <button
+            type="button"
+            class="icon-btn p-1! hover:text-emerald-600! dark:hover:text-emerald-400!"
+            title="Mark done (Alt+X)"
+            @click="emit('markDone', item.id)"
+          >
+            <span class="i-lucide-check text-xs" />
+          </button>
+        </div>
+      </div>
+
+      <div class="text-[11px] text-neutral-500 mt-1 flex flex-wrap gap-1.5 items-center dark:text-neutral-400">
+        <span class="max-w-44 truncate">{{ item.repoFullName }}</span>
+
+        <span
+          v-if="!reasonMeta.hidden"
+          class="text-[10px] leading-none font-medium px-1.25 py-0.25 rounded"
+          :class="reasonMeta.colorClass"
+        >
+          {{ reasonMeta.label }}
+        </span>
+
+        <span
+          v-if="item.pinned"
+          class="text-[10px] text-amber-600 px-1 py-0.25 rounded bg-amber-500/12 inline-flex gap-0.5 items-center dark:text-amber-400"
+        >
+          <span class="i-lucide-pin text-[10px]" />
+          pinned
+        </span>
+
+        <span
+          v-if="item.dryRunMatch"
+          class="text-[10px] text-orange-600 px-1.25 py-0.25 rounded bg-orange-500/15 dark:text-orange-400"
+          :title="`Dry-run match: ${item.dryRunMatch.ruleName} (${item.dryRunMatch.action})`"
+        >
+          noise: {{ item.dryRunMatch.ruleName }}
+        </span>
+
+        <span
+          v-for="reaction in notableReactions"
+          :key="reaction.emoji"
+          class="text-[10.5px] text-neutral-500 dark:text-neutral-400"
+        >
+          {{ reaction.emoji }} {{ reaction.count }}
+        </span>
+
+        <div
+          v-if="visibleParticipants.length > 0"
+          class="ml-auto flex items-center -space-x-1"
+        >
+          <img
+            v-for="actor in visibleParticipants"
+            :key="actor.login"
+            :src="actor.avatarUrl"
+            :alt="actor.login"
+            :title="actor.login"
+            class="rounded-full h-4 w-4 ring-1 ring-white dark:ring-[#0d1117]"
+          >
+        </div>
+      </div>
+    </div>
+  </div>
+</template>

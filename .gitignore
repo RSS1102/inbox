@@ -1,0 +1,17 @@
+.cache
+.DS_Store
+.githooks
+.idea
+*.log
+*.tgz
+coverage
+dist
+out
+release
+lib-cov
+logs
+node_modules
+temp
+.eslintcache
+.agents/skills
+*.tsbuildinfo
