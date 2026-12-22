@@ -28,7 +28,7 @@ export function registerIpcHandlers(deps: IpcDependencies): void {
   ipcMain.handle(IPC_CHANNELS.getInitialState, (): InitialStatePayload => {
     const windowManager = getWindowManager()
     return {
-      notifications: db.getNotifications(),
+      notifications: syncService.getNotifications(),
       dismissed: db.getDismissedLog(),
       settings: db.getSettings(),
       customRules: db.getCustomRules(),
@@ -90,7 +90,8 @@ export function registerIpcHandlers(deps: IpcDependencies): void {
     if (partial.injectMinimalCss !== undefined)
       windowManager.setInjectMinimalCss(next.injectMinimalCss)
 
-    syncService.reEvaluateDryRunBadges()
+    if (partial.autoDismissEnabled !== undefined || partial.dryRun !== undefined || partial.presets !== undefined)
+      syncService.reEvaluateDryRunBadges()
     return next
   })
 

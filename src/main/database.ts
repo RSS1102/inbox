@@ -188,7 +188,7 @@ export class AppDatabase {
     this.db.exec('BEGIN')
     try {
       this.db.exec('DELETE FROM notifications')
-      const stmt = this.db.prepare('INSERT INTO notifications (id, payload, updated_at) VALUES (?, ?, ?)')
+      const stmt = this.db.prepare('INSERT OR REPLACE INTO notifications (id, payload, updated_at) VALUES (?, ?, ?)')
       for (const item of items)
         stmt.run(item.id, JSON.stringify(item), item.updatedAt)
       this.db.exec('COMMIT')

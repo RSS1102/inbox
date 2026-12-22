@@ -18,6 +18,7 @@ import { resolveNotificationWebUrl } from '../shared/url'
 export interface ListNotificationsResult {
   items: NotificationItem[]
   throttled: boolean
+  notModified?: boolean
   nextPollAt?: string
 }
 
@@ -440,6 +441,18 @@ export function parseEnrichmentGraphQLResponse(
   return results
 }
 
+function collectUniqueNotifications(
+  target: Map<string, NotificationItem>,
+  pageItems: ForgeNotification[],
+  emptyPins: ReadonlySet<string>,
+): void {
+  for (const item of pageItems) {
+    const mapped = mapForgeNotification(item, emptyPins)
+    if (!target.has(mapped.id))
+      target.set(mapped.id, mapped)
+  }
+}
+
 export class ForgesGitHubClient implements GitHubGateway {
   private readonly provider: GitHubProvider
 
@@ -464,7 +477,7 @@ export class ForgesGitHubClient implements GitHubGateway {
     force?: boolean
     onPage?: (items: NotificationItem[], page: number) => void
   } = {}): Promise<ListNotificationsResult> {
-    const allItems: NotificationItem[] = []
+    const itemsById = new Map<string, NotificationItem>()
     const emptyPins = new Set<string>()
     let cursor: Cursor | undefined
     let pageNumber = 0
@@ -481,22 +494,25 @@ export class ForgesGitHubClient implements GitHubGateway {
         force: forceFirstPage,
       }).page()
 
-      if (pageNumber === 0 && page.nextPollAt)
-        nextPollAt = page.nextPollAt.toISOString()
+      if (pageNumber === 0) {
+        if (page.nextPollAt)
+          nextPollAt = page.nextPollAt.toISOString()
 
-      if (pageNumber === 0 && (page.throttled || page.warnings?.some(w => w.code === 'feed_throttled'))) {
-        return {
-          items: [],
-          throttled: true,
-          nextPollAt,
+        const isThrottled = Boolean(page.throttled || page.warnings?.some(w => w.code === 'feed_throttled'))
+        if (isThrottled || page.notModified) {
+          return {
+            items: [],
+            throttled: isThrottled,
+            notModified: Boolean(page.notModified),
+            nextPollAt,
+          }
         }
       }
 
       pageNumber++
-      for (const item of page.items)
-        allItems.push(mapForgeNotification(item, emptyPins))
+      collectUniqueNotifications(itemsById, page.items, emptyPins)
 
-      options.onPage?.(allItems, pageNumber)
+      options.onPage?.(Array.from(itemsById.values()), pageNumber)
 
       if (!page.cursor || page.items.length === 0)
         break
@@ -504,7 +520,7 @@ export class ForgesGitHubClient implements GitHubGateway {
     }
 
     return {
-      items: allItems,
+      items: Array.from(itemsById.values()),
       throttled: false,
       nextPollAt,
     }

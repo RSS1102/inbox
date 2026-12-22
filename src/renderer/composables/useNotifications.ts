@@ -14,6 +14,12 @@ import { computed, onBeforeUnmount, onMounted, shallowRef, watch } from 'vue'
 import { DEFAULT_SETTINGS, MENTION_REVIEW_REASONS, PARTICIPATING_REASONS } from '../../shared/constants'
 import { filterNotifications, groupNotificationsByRepo, resolveRepoAvatarUrl } from '../../shared/filter'
 
+function detectMacPlatform(): boolean {
+  if (typeof navigator === 'undefined')
+    return false
+  return /mac/i.test(navigator.platform || navigator.userAgent)
+}
+
 export function useNotifications() {
   const notifications = shallowRef<NotificationItem[]>([])
   const dismissed = shallowRef<DismissedEntry[]>([])
@@ -39,7 +45,8 @@ export function useNotifications() {
     collapsed: false,
   })
   const resolvedTheme = shallowRef<'light' | 'dark'>('light')
-  const hasTrafficLights = shallowRef(false)
+  const defaultHasTrafficLights = detectMacPlatform()
+  const hasTrafficLights = shallowRef(defaultHasTrafficLights)
 
   const activeTab = shallowRef<FilterTab>('inbox')
   const searchQuery = shallowRef('')
@@ -201,11 +208,20 @@ export function useNotifications() {
     return list[idx + 1] ?? list[idx - 1] ?? null
   }
 
+  function clearSelectedRepoIfEmpty(repoFullName: string | undefined): void {
+    if (!repoFullName || selectedRepo.value !== repoFullName)
+      return
+    if (!tabItems.value.some(item => item.repoFullName === repoFullName))
+      selectedRepo.value = null
+  }
+
   async function markDone(id: string, advance = true): Promise<void> {
     const nextItem = advance && selectedId.value === id
       ? findNextAfter(id)
       : null
+    const removedRepo = notifications.value.find(n => n.id === id)?.repoFullName
     notifications.value = notifications.value.filter(n => n.id !== id)
+    clearSelectedRepoIfEmpty(removedRepo)
     await window.api.markDone(id)
 
     if (selectedId.value === id) {
@@ -251,7 +267,9 @@ export function useNotifications() {
     const nextItem = advance && selectedId.value === id
       ? findNextAfter(id)
       : null
+    const removedRepo = notifications.value.find(n => n.id === id)?.repoFullName
     notifications.value = notifications.value.filter(n => n.id !== id)
+    clearSelectedRepoIfEmpty(removedRepo)
     await window.api.unsubscribe(id)
 
     if (selectedId.value === id) {
@@ -295,49 +313,76 @@ export function useNotifications() {
   }
 
   const unsubscribers: Array<() => void> = []
+  let disposed = false
 
   onMounted(async () => {
-    const initial = await window.api.getInitialState()
-    notifications.value = initial.notifications
-    dismissed.value = initial.dismissed
-    settings.value = initial.settings
-    customRules.value = initial.customRules
-    authStatus.value = initial.authStatus
-    syncStatus.value = initial.syncStatus
-    browserState.value = initial.browserState
-    sidebarWidth.value = initial.layout.sidebarWidth
-    browserCollapsed.value = initial.layout.browserCollapsed
-    hasTrafficLights.value = initial.hasTrafficLights
-    applyDocumentTheme(initial.resolvedTheme)
-    ready.value = true
+    const live = new Set<string>()
 
     unsubscribers.push(
       window.api.onNotificationsUpdated((items) => {
+        live.add('notifications')
         notifications.value = items
       }),
       window.api.onDismissedUpdated((entries) => {
+        live.add('dismissed')
         dismissed.value = entries
       }),
       window.api.onSyncStatus((status) => {
+        live.add('syncStatus')
         syncStatus.value = status
       }),
       window.api.onBrowserState((state) => {
+        live.add('browserState')
         browserState.value = state
       }),
       window.api.onThemeResolved((theme) => {
+        live.add('theme')
         applyDocumentTheme(theme)
-      }),
-      window.api.onTrafficLightsChanged((visible) => {
-        hasTrafficLights.value = visible
       }),
       window.api.onShortcutMarkDone(() => {
         if (selectedId.value)
           void markDone(selectedId.value, true)
       }),
     )
+
+    if (typeof window.api.onTrafficLightsChanged === 'function') {
+      unsubscribers.push(
+        window.api.onTrafficLightsChanged((visible) => {
+          live.add('trafficLights')
+          hasTrafficLights.value = visible
+        }),
+      )
+    }
+
+    const initial = await window.api.getInitialState()
+    if (disposed)
+      return
+
+    if (!live.has('notifications'))
+      notifications.value = initial.notifications
+    if (!live.has('dismissed'))
+      dismissed.value = initial.dismissed
+    settings.value = initial.settings
+    customRules.value = initial.customRules
+    authStatus.value = initial.authStatus
+    if (!live.has('syncStatus'))
+      syncStatus.value = initial.syncStatus
+    if (!live.has('browserState'))
+      browserState.value = initial.browserState
+    sidebarWidth.value = initial.layout.sidebarWidth
+    browserCollapsed.value = initial.layout.browserCollapsed
+    if (!live.has('trafficLights')) {
+      hasTrafficLights.value = typeof initial.hasTrafficLights === 'boolean'
+        ? initial.hasTrafficLights
+        : defaultHasTrafficLights
+    }
+    if (!live.has('theme'))
+      applyDocumentTheme(initial.resolvedTheme)
+    ready.value = true
   })
 
   onBeforeUnmount(() => {
+    disposed = true
     for (const off of unsubscribers)
       off()
   })

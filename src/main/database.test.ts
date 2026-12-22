@@ -72,4 +72,30 @@ describe('appDatabase', () => {
     db.clearDismissedLog()
     expect(db.getDismissedLog()).toHaveLength(0)
   })
+
+  it('deduplicates duplicate notification IDs during replaceNotifications without failing', () => {
+    const db = createDb()
+    const item: NotificationItem = {
+      id: 'dup-1',
+      repoOwner: 'antfu',
+      repoName: 'unocss',
+      repoFullName: 'antfu/unocss',
+      title: 'Original title',
+      reason: 'mention',
+      unread: true,
+      subjectKind: 'issue',
+      subjectNumber: 1,
+      subjectUrl: 'https://github.com/antfu/unocss/issues/1',
+      updatedAt: '2026-12-22T10:00:00.000Z',
+      pinned: false,
+    }
+
+    db.replaceNotifications([
+      item,
+      { ...item, title: 'Updated title' },
+    ])
+    const stored = db.getNotifications()
+    expect(stored).toHaveLength(1)
+    expect(stored[0]?.title).toBe('Updated title')
+  })
 })

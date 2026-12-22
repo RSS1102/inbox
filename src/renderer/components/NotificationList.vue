@@ -109,7 +109,7 @@ watch(() => props.activeRepoGroup?.repoFullName, (next, prev) => {
       </div>
 
       <div
-        v-if="activeRepoGroup.items.length === 0 && !syncing"
+        v-if="activeRepoGroup.items.length === 0"
         class="text-neutral-400 px-6 py-16 text-center flex flex-col items-center justify-center"
       >
         <span class="i-lucide-inbox text-2xl mb-2 opacity-60" />
@@ -137,7 +137,17 @@ watch(() => props.activeRepoGroup?.repoFullName, (next, prev) => {
     </template>
 
     <div
-      v-else-if="items.length === 0 && !syncing"
+      v-else-if="items.length === 0 && syncing"
+      class="text-neutral-400 px-6 py-16 text-center flex flex-col items-center justify-center"
+    >
+      <span class="i-lucide-loader-2 text-xl mb-2 opacity-60 animate-spin" />
+      <p class="text-xs text-neutral-600 font-medium m-0 dark:text-neutral-300">
+        {{ enriching ? 'Enriching notifications…' : 'Loading notifications…' }}
+      </p>
+    </div>
+
+    <div
+      v-else-if="items.length === 0"
       class="text-neutral-400 px-6 py-16 text-center flex flex-col items-center justify-center"
     >
       <span class="i-lucide-inbox text-2xl mb-2 opacity-60" />

@@ -89,10 +89,30 @@ function mergeFreshEnrichment(
   }
 }
 
+function mergePageWithCached(
+  pageItems: NotificationItem[],
+  cachedItems: NotificationItem[],
+): NotificationItem[] {
+  if (cachedItems.length === 0)
+    return pageItems
+
+  const merged = new Map<string, NotificationItem>()
+  for (const item of pageItems)
+    merged.set(item.id, item)
+  for (const item of cachedItems) {
+    if (!merged.has(item.id))
+      merged.set(item.id, item)
+  }
+  return Array.from(merged.values())
+}
+
 export class SyncService {
   private gateway: GitHubGateway | null = null
   private pollTimer: ReturnType<typeof setTimeout> | null = null
   private syncing = false
+  private inFlightItems: NotificationItem[] | null = null
+  private syncRemovedIds = new Set<string>()
+  private syncReadAt = new Map<string, string>()
   private status: SyncStatus = {
     syncing: false,
     enriching: false,
@@ -119,6 +139,29 @@ export class SyncService {
 
   getStatus(): SyncStatus {
     return { ...this.status }
+  }
+
+  getNotifications(): NotificationItem[] {
+    return this.inFlightItems
+      ? [...this.inFlightItems]
+      : this.db.getNotifications()
+  }
+
+  private applyLocalSyncMutations(items: NotificationItem[]): NotificationItem[] {
+    const pinnedIds = this.db.getPinnedIds()
+    const next: NotificationItem[] = []
+    for (const item of items) {
+      if (this.syncRemovedIds.has(item.id))
+        continue
+      const readAt = this.syncReadAt.get(item.id)
+      next.push({
+        ...item,
+        pinned: pinnedIds.has(item.id),
+        unread: readAt ? false : item.unread,
+        lastReadAt: readAt ?? item.lastReadAt,
+      })
+    }
+    return next
   }
 
   private emitStatus(patch: Partial<SyncStatus>): void {
@@ -178,7 +221,11 @@ export class SyncService {
     if (!this.gateway || this.syncing)
       return
 
+    const cachedItems = this.db.getNotifications()
     this.syncing = true
+    this.syncRemovedIds.clear()
+    this.syncReadAt.clear()
+    this.inFlightItems = sortNotificationsByDate(cachedItems)
     this.stopPolling()
     this.emitStatus({
       syncing: true,
@@ -190,24 +237,27 @@ export class SyncService {
     })
 
     let nextPollAt: string | undefined
+    let receivedAnyPage = false
 
     try {
-      const pinnedIds = this.db.getPinnedIds()
       const listResult = await this.gateway.listAllNotifications({
         force,
         onPage: (itemsSoFar, page) => {
+          receivedAnyPage = true
           this.emitStatus({
             progressPages: page,
             progressCount: itemsSoFar.length,
           })
-          const { enriched } = attachCachedEnrichment(itemsSoFar, this.db, pinnedIds, Date.now())
-          this.emitNotifications(enriched)
+          const { enriched } = attachCachedEnrichment(itemsSoFar, this.db, this.db.getPinnedIds(), Date.now())
+          const merged = this.applyLocalSyncMutations(mergePageWithCached(enriched, cachedItems))
+          this.inFlightItems = sortNotificationsByDate(merged)
+          this.emitNotifications(this.inFlightItems)
         },
       })
 
       nextPollAt = listResult.nextPollAt
 
-      if (listResult.throttled) {
+      if (listResult.throttled || listResult.notModified) {
         this.emitStatus({
           syncing: false,
           enriching: false,
@@ -216,16 +266,29 @@ export class SyncService {
         return
       }
 
-      const { enriched, needsFetch } = attachCachedEnrichment(listResult.items, this.db, pinnedIds, Date.now())
+      const { enriched, needsFetch } = attachCachedEnrichment(
+        this.applyLocalSyncMutations(listResult.items),
+        this.db,
+        this.db.getPinnedIds(),
+        Date.now(),
+      )
+      const preEnrich = sortNotificationsByDate(enriched)
+      this.inFlightItems = preEnrich
+      this.db.replaceNotifications(preEnrich)
+      this.emitNotifications(preEnrich)
+
       await this.enrichMissingThreads(enriched, needsFetch)
 
+      const readyForRules = this.applyLocalSyncMutations(enriched)
       const { kept, dismissedEntries } = await this.applyAutoDismiss(
-        enriched,
+        readyForRules,
         this.db.getSettings(),
         this.db.getCustomRules(),
       )
 
-      this.db.replaceNotifications(kept)
+      const finalKept = sortNotificationsByDate(this.applyLocalSyncMutations(kept))
+      this.db.replaceNotifications(finalKept)
+      this.inFlightItems = null
       if (dismissedEntries.length > 0) {
         this.db.addDismissedEntries(dismissedEntries)
         this.events.onDismissed(this.db.getDismissedLog())
@@ -234,7 +297,7 @@ export class SyncService {
       const syncedAt = new Date().toISOString()
       this.db.setKv('last_synced_at', syncedAt)
 
-      this.emitNotifications(kept)
+      this.emitNotifications(finalKept)
       this.emitStatus({
         syncing: false,
         enriching: false,
@@ -244,6 +307,8 @@ export class SyncService {
       })
     }
     catch (error) {
+      if (receivedAnyPage && this.inFlightItems)
+        this.db.replaceNotifications(this.applyLocalSyncMutations(this.inFlightItems))
       const message = error instanceof Error
         ? error.message
         : String(error)
@@ -255,6 +320,9 @@ export class SyncService {
     }
     finally {
       this.syncing = false
+      this.inFlightItems = null
+      this.syncRemovedIds.clear()
+      this.syncReadAt.clear()
       this.scheduleNextPoll(nextPollAt)
     }
   }
@@ -335,32 +403,51 @@ export class SyncService {
     const settings = this.db.getSettings()
     const customRules = this.db.getCustomRules()
     const now = Date.now()
-    const current = this.db.getNotifications().map((item) => {
+    const source = this.inFlightItems ?? this.db.getNotifications()
+    const current = source.map((item) => {
       if (!settings.dryRun || !settings.autoDismissEnabled)
         return { ...item, dryRunMatch: undefined }
       const match = evaluateNotificationRules(item, settings, customRules, now)
       return { ...item, dryRunMatch: match ?? undefined }
     })
-    this.db.replaceNotifications(current)
+    if (this.inFlightItems !== null)
+      this.inFlightItems = current
+    else
+      this.db.replaceNotifications(current)
     this.emitNotifications(current)
   }
 
   async markRead(id: string): Promise<void> {
-    const current = this.db.getNotifications()
-    const target = current.find(item => item.id === id)
-    if (target && target.unread) {
-      const updated = {
-        ...target,
+    const lastReadAt = new Date().toISOString()
+    if (this.syncing)
+      this.syncReadAt.set(id, lastReadAt)
+
+    const dbTarget = this.db.getNotifications().find(item => item.id === id)
+    if (dbTarget && dbTarget.unread) {
+      this.db.upsertNotification({
+        ...dbTarget,
         unread: false,
-        lastReadAt: new Date().toISOString(),
-      }
-      this.db.upsertNotification(updated)
-      this.emitNotifications(current.map(i => (i.id === id
-        ? updated
-        : i)))
+        lastReadAt,
+      })
     }
+
+    if (this.inFlightItems !== null) {
+      let changed = false
+      this.inFlightItems = this.inFlightItems.map((item) => {
+        if (item.id !== id || !item.unread)
+          return item
+        changed = true
+        return { ...item, unread: false, lastReadAt }
+      })
+      if (changed)
+        this.emitNotifications(this.inFlightItems)
+    }
+    else if (dbTarget && dbTarget.unread) {
+      this.emitNotifications(this.db.getNotifications())
+    }
+
     if (this.gateway)
-      await this.gateway.markRead(id)
+      await this.gateway.markRead(id).catch(() => {})
   }
 
   async markDone(id: string): Promise<void> {
@@ -371,22 +458,40 @@ export class SyncService {
     if (ids.length === 0)
       return
     const idSet = new Set(ids)
-    const remaining = this.db.getNotifications().filter(item => !idSet.has(item.id))
+    if (this.syncing) {
+      for (const id of ids)
+        this.syncRemovedIds.add(id)
+    }
     this.db.removeNotifications(ids)
-    this.emitNotifications(remaining)
+
+    if (this.inFlightItems !== null) {
+      this.inFlightItems = this.inFlightItems.filter(item => !idSet.has(item.id))
+      this.emitNotifications(this.inFlightItems)
+    }
+    else {
+      this.emitNotifications(this.db.getNotifications())
+    }
 
     if (this.gateway)
       await Promise.allSettled(ids.map(id => this.gateway!.markDone(id)))
   }
 
   async unsubscribe(id: string): Promise<void> {
-    const remaining = this.db.getNotifications().filter(item => item.id !== id)
+    if (this.syncing)
+      this.syncRemovedIds.add(id)
     this.db.removeNotifications([id])
-    this.emitNotifications(remaining)
+
+    if (this.inFlightItems !== null) {
+      this.inFlightItems = this.inFlightItems.filter(item => item.id !== id)
+      this.emitNotifications(this.inFlightItems)
+    }
+    else {
+      this.emitNotifications(this.db.getNotifications())
+    }
 
     if (this.gateway) {
-      await this.gateway.unsubscribe(id)
-      await this.gateway.markDone(id)
+      await this.gateway.unsubscribe(id).catch(() => {})
+      await this.gateway.markDone(id).catch(() => {})
     }
   }
 
@@ -395,12 +500,19 @@ export class SyncService {
     const nextPinned = !pinnedIds.has(id)
     this.db.setPinned(id, nextPinned)
 
-    const current = this.db.getNotifications()
-    const updated = current.map(item => (item.id === id
-      ? { ...item, pinned: nextPinned }
-      : item))
-    this.db.replaceNotifications(updated)
-    this.emitNotifications(updated)
+    const dbTarget = this.db.getNotifications().find(item => item.id === id)
+    if (dbTarget)
+      this.db.upsertNotification({ ...dbTarget, pinned: nextPinned })
+
+    if (this.inFlightItems !== null) {
+      this.inFlightItems = this.inFlightItems.map(item => (item.id === id
+        ? { ...item, pinned: nextPinned }
+        : item))
+      this.emitNotifications(this.inFlightItems)
+    }
+    else {
+      this.emitNotifications(this.db.getNotifications())
+    }
     return nextPinned
   }
 }
