@@ -4,11 +4,14 @@ import { SUMMARY_TTL_MS } from './constants'
 import {
   computePreviewCardBounds,
   formatLabelColors,
+  formatPreviewCardShadow,
   getSummaryCacheKey,
   HoverIntentController,
   isSummaryCacheFresh,
   PREVIEW_CARD_DEFAULT_WIDTH,
   PREVIEW_CARD_GAP,
+  PREVIEW_CARD_SHADOW_LAYERS,
+  PREVIEW_SHADOW_PADDING,
   PREVIEW_VIEWPORT_MARGIN,
   truncateSummaryText,
 } from './hover-preview'
@@ -51,6 +54,24 @@ describe('computePreviewCardBounds', () => {
     expect(layout!.cardHeight).toBe(240)
     // Shadow padding on the left must never intrude into x < sidebarWidth
     expect(layout!.viewBounds.x).toBeGreaterThanOrEqual(360)
+    // Interior cards must receive the full unclipped shadow padding on all 4 sides
+    expect(layout!.padding).toEqual(PREVIEW_SHADOW_PADDING)
+  })
+
+  it('allocates enough shadow padding and sidebar gap for the full 3-sigma blur on every side', () => {
+    expect(PREVIEW_SHADOW_PADDING.left).toBeLessThanOrEqual(PREVIEW_CARD_GAP)
+    expect(PREVIEW_SHADOW_PADDING.top).toBeLessThanOrEqual(PREVIEW_VIEWPORT_MARGIN)
+
+    for (const { offsetX, offsetY, blur, spread } of PREVIEW_CARD_SHADOW_LAYERS) {
+      const fullBlurRadius = Math.ceil(blur * 1.5 + spread)
+      expect(PREVIEW_SHADOW_PADDING.top).toBeGreaterThanOrEqual(fullBlurRadius - offsetY)
+      expect(PREVIEW_SHADOW_PADDING.right).toBeGreaterThanOrEqual(fullBlurRadius + offsetX)
+      expect(PREVIEW_SHADOW_PADDING.bottom).toBeGreaterThanOrEqual(fullBlurRadius + offsetY)
+      expect(PREVIEW_SHADOW_PADDING.left).toBeGreaterThanOrEqual(fullBlurRadius - offsetX)
+    }
+
+    expect(formatPreviewCardShadow('light')).toContain('px')
+    expect(formatPreviewCardShadow('dark')).not.toBe(formatPreviewCardShadow('light'))
   })
 
   it('clamps vertically near the top and bottom edges of the viewport', () => {

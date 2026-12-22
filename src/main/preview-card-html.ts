@@ -8,7 +8,7 @@ import type {
 } from '../shared/types'
 import { REASON_META } from '../shared/constants'
 import { formatRelativeTime } from '../shared/filter'
-import { formatLabelColors } from '../shared/hover-preview'
+import { formatLabelColors, formatPreviewCardShadow } from '../shared/hover-preview'
 import { resolveSubjectNumber } from '../shared/url'
 
 type PreviewIconKey
@@ -299,6 +299,8 @@ const OCTICON_PATHS: Record<PreviewIconKey, string> = {
 
 export function buildPreviewOverlayHtml(): string {
   const iconPathsJson = JSON.stringify(OCTICON_PATHS)
+  const lightShadow = formatPreviewCardShadow('light')
+  const darkShadow = formatPreviewCardShadow('dark')
   return `<!doctype html>
 <html lang="en" data-theme="light">
 <head>
@@ -307,7 +309,7 @@ export function buildPreviewOverlayHtml(): string {
   :root {
     --card-bg: #ffffff;
     --card-border: rgba(24, 24, 27, 0.11);
-    --card-shadow: 0 12px 28px rgba(15, 23, 42, 0.16), 0 2px 8px rgba(15, 23, 42, 0.08);
+    --card-shadow: ${lightShadow};
     --text-primary: #171717;
     --text-secondary: #525252;
     --text-muted: #737373;
@@ -333,7 +335,7 @@ export function buildPreviewOverlayHtml(): string {
   html[data-theme="dark"] {
     --card-bg: #161b22;
     --card-border: rgba(240, 246, 252, 0.12);
-    --card-shadow: 0 14px 32px rgba(0, 0, 0, 0.56), 0 2px 8px rgba(0, 0, 0, 0.35);
+    --card-shadow: ${darkShadow};
     --text-primary: #f0f6fc;
     --text-secondary: #b1bac4;
     --text-muted: #8b949e;
@@ -358,9 +360,12 @@ export function buildPreviewOverlayHtml(): string {
   }
   * { box-sizing: border-box; }
   html, body {
+    width: 100%;
+    height: 100%;
     margin: 0;
     padding: 0;
-    background: transparent;
+    background: transparent !important;
+    color-scheme: normal;
     overflow: hidden;
     font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
     font-size: 12.5px;

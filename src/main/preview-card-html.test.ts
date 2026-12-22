@@ -1,5 +1,6 @@
 import type { NotificationItem, ThreadSummary } from '../shared/types'
 import { describe, expect, it } from 'vitest'
+import { PREVIEW_SHADOW_PADDING } from '../shared/hover-preview'
 import { buildPreviewCardModel, buildPreviewOverlayHtml } from './preview-card-html'
 
 function makeItem(overrides: Partial<NotificationItem> = {}): NotificationItem {
@@ -116,5 +117,39 @@ describe('buildPreviewOverlayHtml', () => {
     expect(html).toContain('data-theme="dark"')
     expect(html).toContain('window.__renderPreview')
     expect(html).toContain('skeleton-line')
+  })
+
+  it('keeps the overlay canvas transparent and all CSS box-shadow layers inside PREVIEW_SHADOW_PADDING', () => {
+    const html = buildPreviewOverlayHtml()
+    expect(html).toContain('background: transparent !important;')
+    expect(html).toContain('color-scheme: normal;')
+    expect(html).toContain('width: 100%;')
+    expect(html).toContain('height: 100%;')
+
+    const shadowRules = Array.from(
+      html.matchAll(/--card-shadow: ([^;]+);/g),
+      match => match[1].trim(),
+    )
+    expect(shadowRules).toHaveLength(2)
+
+    const layerPattern = /(-?\d+(?:\.\d+)?)px\s+(-?\d+(?:\.\d+)?)px\s+(\d+(?:\.\d+)?)px(?:\s+(-?\d+(?:\.\d+)?)px)?/g
+    for (const rule of shadowRules) {
+      const layers = Array.from(rule.matchAll(layerPattern))
+      expect(layers.length).toBeGreaterThan(0)
+      for (const layer of layers) {
+        const offsetX = Number(layer[1])
+        const offsetY = Number(layer[2])
+        const blur = Number(layer[3])
+        const spread = layer[4]
+          ? Number(layer[4])
+          : 0
+        const fullBlurRadius = Math.ceil(blur * 1.5 + spread)
+
+        expect(PREVIEW_SHADOW_PADDING.top).toBeGreaterThanOrEqual(fullBlurRadius - offsetY)
+        expect(PREVIEW_SHADOW_PADDING.right).toBeGreaterThanOrEqual(fullBlurRadius + offsetX)
+        expect(PREVIEW_SHADOW_PADDING.bottom).toBeGreaterThanOrEqual(fullBlurRadius + offsetY)
+        expect(PREVIEW_SHADOW_PADDING.left).toBeGreaterThanOrEqual(fullBlurRadius - offsetX)
+      }
+    }
   })
 })

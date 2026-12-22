@@ -9,19 +9,79 @@ export interface PreviewShadowPadding {
   left: number
 }
 
+interface PreviewShadowLayer {
+  offsetX: number
+  offsetY: number
+  blur: number
+  spread: number
+  lightColor: string
+  darkColor: string
+}
+
+/**
+ * Skia/Chromium Gaussian box-shadow blur uses sigma = blur / 2 and decays to zero at ~3 * sigma (1.5 * blur).
+ * Negative spread keeps the elevation crisp beneath the card without spilling over the sidebar boundary.
+ */
+export const PREVIEW_CARD_SHADOW_LAYERS: readonly PreviewShadowLayer[] = [
+  {
+    offsetX: 0,
+    offsetY: 6,
+    blur: 12,
+    spread: -3,
+    lightColor: 'rgba(15, 23, 42, 0.14)',
+    darkColor: 'rgba(0, 0, 0, 0.48)',
+  },
+  {
+    offsetX: 0,
+    offsetY: 2,
+    blur: 5,
+    spread: -1,
+    lightColor: 'rgba(15, 23, 42, 0.08)',
+    darkColor: 'rgba(0, 0, 0, 0.28)',
+  },
+]
+
+const SHADOW_BLEED_MULTIPLIER = 1.5
+const SHADOW_SAFETY_BUFFER = 1
+
+function computeShadowPadding(layers: readonly PreviewShadowLayer[]): PreviewShadowPadding {
+  let top = 0
+  let right = 0
+  let bottom = 0
+  let left = 0
+  for (const { offsetX, offsetY, blur, spread } of layers) {
+    const radius = Math.ceil(blur * SHADOW_BLEED_MULTIPLIER + spread)
+    top = Math.max(top, radius - offsetY)
+    right = Math.max(right, radius + offsetX)
+    bottom = Math.max(bottom, radius + offsetY)
+    left = Math.max(left, radius - offsetX)
+  }
+  return {
+    top: top + SHADOW_SAFETY_BUFFER,
+    right: right + SHADOW_SAFETY_BUFFER,
+    bottom: bottom + SHADOW_SAFETY_BUFFER,
+    left: left + SHADOW_SAFETY_BUFFER,
+  }
+}
+
+export function formatPreviewCardShadow(theme: 'light' | 'dark'): string {
+  return PREVIEW_CARD_SHADOW_LAYERS
+    .map((layer) => {
+      const color = theme === 'dark'
+        ? layer.darkColor
+        : layer.lightColor
+      return `${layer.offsetX}px ${layer.offsetY}px ${layer.blur}px ${layer.spread}px ${color}`
+    })
+    .join(', ')
+}
+
 export const PREVIEW_CARD_DEFAULT_WIDTH = 368
 const PREVIEW_CARD_MIN_WIDTH = 220
 const PREVIEW_CARD_MIN_HEIGHT = 120
 const PREVIEW_CARD_MAX_HEIGHT = 520
-export const PREVIEW_CARD_GAP = 8
+export const PREVIEW_SHADOW_PADDING: PreviewShadowPadding = computeShadowPadding(PREVIEW_CARD_SHADOW_LAYERS)
+export const PREVIEW_CARD_GAP = PREVIEW_SHADOW_PADDING.left
 export const PREVIEW_VIEWPORT_MARGIN = 10
-
-export const PREVIEW_SHADOW_PADDING: PreviewShadowPadding = {
-  top: 10,
-  right: 16,
-  bottom: 18,
-  left: 6,
-}
 
 export interface PreviewCardLayoutInput {
   anchor: HoverPreviewAnchor
