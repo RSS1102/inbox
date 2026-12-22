@@ -51,15 +51,18 @@ describe('buildSummaryGraphQLRequest', () => {
     const pr = buildSummaryGraphQLRequest(makeItem({ subjectKind: 'pull_request', subjectNumber: 12 }))
     expect(pr?.variables).toEqual({ owner: 'antfu', name: 'unocss', number: 12 })
     expect(pr?.query).toContain('pullRequest(number: $number)')
+    expect(pr?.query).toContain('authorAssociation')
     expect(pr?.query).toContain('reviewDecision')
     expect(pr?.query).toContain('headRefName')
 
     const issue = buildSummaryGraphQLRequest(makeItem({ subjectKind: 'issue', subjectNumber: 88 }))
     expect(issue?.query).toContain('issue(number: $number)')
+    expect(issue?.query).toContain('authorAssociation')
     expect(issue?.query).not.toContain('additions')
 
     const discussion = buildSummaryGraphQLRequest(makeItem({ subjectKind: 'discussion', subjectNumber: 5 }))
     expect(discussion?.query).toContain('discussion(number: $number)')
+    expect(discussion?.query).toContain('authorAssociation')
     expect(discussion?.query).toContain('closed')
   })
 
@@ -81,6 +84,7 @@ describe('parseSummaryGraphQLResponse', () => {
           updatedAt: '2026-12-22T10:00:00.000Z',
           bodyText: 'Adds a transparent WebContentsView overlay above the browser pane.\n\nIncludes aggressive caching.',
           author: { __typename: 'User', login: 'antfu', avatarUrl: 'https://avatars.githubusercontent.com/u/1?s=64' },
+          authorAssociation: 'OWNER',
           labels: {
             nodes: [
               { name: 'enhancement', color: 'a2eeef' },
@@ -116,6 +120,7 @@ describe('parseSummaryGraphQLResponse', () => {
         avatarUrl: 'https://avatars.githubusercontent.com/u/1?s=64',
         isBot: false,
       },
+      authorAssociation: 'OWNER',
       createdAt: '2026-12-20T08:00:00.000Z',
       updatedAt: '2026-12-22T10:00:00.000Z',
       bodyExcerpt: 'Adds a transparent WebContentsView overlay above the browser pane.\n\nIncludes aggressive caching.',

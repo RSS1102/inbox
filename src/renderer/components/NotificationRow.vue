@@ -1,17 +1,20 @@
 <script setup lang="ts">
+import type { SemanticBadgeTone } from '../../shared/row-display'
 import type {
   AppSettings,
-  AuthorAssociation,
   CiRollupState,
   NotificationItem,
-  NotificationReason,
   ReactionCounts,
-  ReviewDecision,
 } from '../../shared/types'
 import { computed, shallowRef, watch } from 'vue'
 import { REACTION_EMOJI, REASON_META } from '../../shared/constants'
 import { formatRelativeTime } from '../../shared/filter'
 import { formatLabelColors } from '../../shared/hover-preview'
+import {
+  getReasonBadgeTone,
+  getVisibleAuthorRoleLabel,
+  getVisibleReviewDecision,
+} from '../../shared/row-display'
 import { resolveSubjectNumber } from '../../shared/url'
 import RepoAvatar from './RepoAvatar.vue'
 
@@ -51,53 +54,26 @@ const emit = defineEmits<Emits>()
 
 const MAX_VISIBLE_LABELS = 4
 
-const REASON_BADGE_CLASSES: Record<NotificationReason, string> = {
-  review_requested: 'bg-amber-500/12 text-amber-700 dark:text-amber-300',
-  approval_requested: 'bg-amber-500/12 text-amber-700 dark:text-amber-300',
-  access_requested: 'bg-amber-500/12 text-amber-700 dark:text-amber-300',
-  mention: 'bg-emerald-500/12 text-emerald-700 dark:text-emerald-300',
-  team_mention: 'bg-teal-500/12 text-teal-700 dark:text-teal-300',
-  assigned: 'bg-sky-500/12 text-sky-700 dark:text-sky-300',
-  author: 'bg-violet-500/12 text-violet-700 dark:text-violet-300',
-  comment: 'bg-indigo-500/10 text-indigo-600 dark:text-indigo-300',
-  review_submitted: 'bg-purple-500/12 text-purple-700 dark:text-purple-300',
-  security_alert: 'bg-red-500/12 text-red-700 dark:text-red-300',
-  merge_blocked: 'bg-rose-500/12 text-rose-700 dark:text-rose-300',
-  ci_activity: 'bg-orange-500/12 text-orange-700 dark:text-orange-300',
-  state_change: 'bg-fuchsia-500/12 text-fuchsia-700 dark:text-fuchsia-300',
-  invitation: 'bg-blue-500/12 text-blue-700 dark:text-blue-300',
-  starred: 'bg-yellow-500/12 text-yellow-800 dark:text-yellow-300',
-  manual: 'bg-neutral-500/12 text-neutral-600 dark:text-neutral-300',
-  followed: 'bg-neutral-500/12 text-neutral-600 dark:text-neutral-300',
-  subscribed: '',
-  unknown: 'bg-neutral-500/12 text-neutral-600 dark:text-neutral-300',
+const BADGE_TONE_CLASSES: Record<SemanticBadgeTone, string> = {
+  amber: 'bg-amber-500/12 text-amber-700 dark:text-amber-300',
+  emerald: 'bg-emerald-500/12 text-emerald-700 dark:text-emerald-300',
+  teal: 'bg-teal-500/12 text-teal-700 dark:text-teal-300',
+  sky: 'bg-sky-500/12 text-sky-700 dark:text-sky-300',
+  blue: 'bg-blue-500/12 text-blue-700 dark:text-blue-300',
+  indigo: 'bg-indigo-500/12 text-indigo-700 dark:text-indigo-300',
+  violet: 'bg-violet-500/12 text-violet-700 dark:text-violet-300',
+  purple: 'bg-purple-500/12 text-purple-700 dark:text-purple-300',
+  fuchsia: 'bg-fuchsia-500/12 text-fuchsia-700 dark:text-fuchsia-300',
+  rose: 'bg-rose-500/12 text-rose-700 dark:text-rose-300',
+  red: 'bg-red-500/12 text-red-700 dark:text-red-300',
+  orange: 'bg-orange-500/12 text-orange-700 dark:text-orange-300',
+  yellow: 'bg-yellow-500/14 text-yellow-800 dark:text-yellow-300',
+  neutral: 'bg-neutral-500/12 text-neutral-600 dark:text-neutral-300',
 }
 
-const AUTHOR_ROLE_META: Partial<Record<AuthorAssociation, BadgeMeta>> = {
-  OWNER: {
-    label: 'Owner',
-    className: 'bg-purple-500/12 text-purple-700 dark:text-purple-300',
-  },
-  MEMBER: {
-    label: 'Member',
-    className: 'bg-sky-500/12 text-sky-700 dark:text-sky-300',
-  },
-  COLLABORATOR: {
-    label: 'Collaborator',
-    className: 'bg-indigo-500/12 text-indigo-700 dark:text-indigo-300',
-  },
-  CONTRIBUTOR: {
-    label: 'Contributor',
-    className: 'bg-emerald-500/12 text-emerald-700 dark:text-emerald-300',
-  },
-  FIRST_TIME_CONTRIBUTOR: {
-    label: 'First-time',
-    className: 'bg-teal-500/12 text-teal-700 dark:text-teal-300',
-  },
-  FIRST_TIMER: {
-    label: 'First-time',
-    className: 'bg-teal-500/12 text-teal-700 dark:text-teal-300',
-  },
+const REVIEW_ICON_CLASSES: Record<'check' | 'file-diff', string> = {
+  'check': 'i-octicon-check-16',
+  'file-diff': 'i-octicon-file-diff-16',
 }
 
 const CI_STATUS_META: Record<CiRollupState, CiStatusMeta> = {
@@ -125,24 +101,6 @@ const CI_STATUS_META: Record<CiRollupState, CiStatusMeta> = {
     icon: 'i-octicon-dot-fill-16',
     color: 'text-amber-600 dark:text-amber-400',
     title: 'CI checks expected',
-  },
-}
-
-const REVIEW_STATUS_META: Record<ReviewDecision, BadgeMeta> = {
-  APPROVED: {
-    label: 'Approved',
-    icon: 'i-octicon-check-16',
-    className: 'bg-emerald-500/12 text-emerald-700 dark:text-emerald-300',
-  },
-  CHANGES_REQUESTED: {
-    label: 'Changes requested',
-    icon: 'i-octicon-file-diff-16',
-    className: 'bg-red-500/12 text-red-700 dark:text-red-300',
-  },
-  REVIEW_REQUIRED: {
-    label: 'Review required',
-    icon: 'i-octicon-eye-16',
-    className: 'bg-amber-500/12 text-amber-700 dark:text-amber-300',
   },
 }
 
@@ -194,7 +152,7 @@ const stateIcon = computed(() => {
 
 const rowDisplay = computed(() => props.settings.rowDisplay)
 const reasonMeta = computed(() => REASON_META[props.item.reason] ?? REASON_META.unknown)
-const reasonBadgeClass = computed(() => REASON_BADGE_CLASSES[props.item.reason] ?? REASON_BADGE_CLASSES.unknown)
+const reasonBadgeClass = computed(() => BADGE_TONE_CLASSES[getReasonBadgeTone(props.item.reason)])
 
 const authorInfo = computed(() => {
   if (!rowDisplay.value.author)
@@ -203,13 +161,10 @@ const authorInfo = computed(() => {
   return author?.login ? author : null
 })
 
-const authorRoleMeta = computed<BadgeMeta | null>(() => {
+const authorRoleLabel = computed<string | null>(() => {
   if (!rowDisplay.value.authorAssociation)
     return null
-  const association = props.item.enrichment?.authorAssociation
-  return association
-    ? (AUTHOR_ROLE_META[association] ?? null)
-    : null
+  return getVisibleAuthorRoleLabel(props.item.enrichment?.authorAssociation) ?? null
 })
 
 const ciStatusMeta = computed<CiStatusMeta | null>(() => {
@@ -224,10 +179,14 @@ const ciStatusMeta = computed<CiStatusMeta | null>(() => {
 const reviewStatusMeta = computed<BadgeMeta | null>(() => {
   if (!rowDisplay.value.reviewStatus)
     return null
-  const decision = props.item.enrichment?.reviewDecision
-  return decision
-    ? (REVIEW_STATUS_META[decision] ?? null)
-    : null
+  const decision = getVisibleReviewDecision(props.item.enrichment?.reviewDecision)
+  if (!decision)
+    return null
+  return {
+    label: decision.label,
+    icon: REVIEW_ICON_CLASSES[decision.iconKey],
+    className: BADGE_TONE_CLASSES[decision.tone],
+  }
 })
 
 const diffStats = computed<{ additions: number, deletions: number } | null>(() => {
@@ -293,7 +252,7 @@ const relativeTime = computed(() => formatRelativeTime(props.item.updatedAt))
 const hasLeftMetadata = computed(() => {
   return !props.hideRepo
     || Boolean(authorInfo.value)
-    || Boolean(authorRoleMeta.value)
+    || Boolean(authorRoleLabel.value)
     || Boolean(ciStatusMeta.value)
     || Boolean(reviewStatusMeta.value)
     || Boolean(diffStats.value)
@@ -432,8 +391,8 @@ function onContextMenu(event: MouseEvent): void {
 
           <span
             v-if="authorInfo"
-            class="inline-flex gap-1 min-w-0 items-center"
-            :title="`Author: @${authorInfo.login}`"
+            class="inline-flex gap-1.25 min-w-0 items-center"
+            :title="`Author: ${authorInfo.login}`"
           >
             <img
               v-if="authorInfo.avatarUrl && !authorAvatarFailed"
@@ -442,19 +401,18 @@ function onContextMenu(event: MouseEvent): void {
               aria-hidden="true"
               loading="lazy"
               decoding="async"
-              class="rounded-full bg-neutral-100 shrink-0 h-3.5 w-3.5 ring-1 ring-black/8 object-cover dark:bg-neutral-800 dark:ring-white/10"
+              class="rounded-full bg-neutral-100 shrink-0 h-4 w-4 ring-1 ring-black/10 object-cover dark:bg-neutral-800 dark:ring-white/12"
               @error="authorAvatarFailed = true"
             >
-            <span class="max-w-28 truncate">@{{ authorInfo.login }}</span>
+            <span class="max-w-28 truncate">{{ authorInfo.login }}</span>
           </span>
 
           <span
-            v-if="authorRoleMeta"
-            class="text-[10px] leading-tight font-medium px-1.25 py-px rounded shrink-0"
-            :class="authorRoleMeta.className"
-            :title="`Author role: ${authorRoleMeta.label}`"
+            v-if="authorRoleLabel"
+            class="text-[10px] text-neutral-600 leading-tight font-medium px-1.25 py-px border border-neutral-300/80 rounded shrink-0 dark:text-neutral-400 dark:border-neutral-700"
+            :title="`Author role: ${authorRoleLabel}`"
           >
-            {{ authorRoleMeta.label }}
+            {{ authorRoleLabel }}
           </span>
 
           <span
@@ -472,13 +430,13 @@ function onContextMenu(event: MouseEvent): void {
 
           <span
             v-if="reviewStatusMeta"
-            class="text-[10px] leading-tight font-medium px-1.25 py-px rounded inline-flex shrink-0 gap-0.5 items-center"
+            class="text-[10.5px] leading-tight font-medium px-1.5 py-px rounded inline-flex shrink-0 gap-1 items-center"
             :class="reviewStatusMeta.className"
             :title="`Review status: ${reviewStatusMeta.label}`"
           >
             <span
               v-if="reviewStatusMeta.icon"
-              class="text-[10px]"
+              class="text-[10.5px]"
               :class="reviewStatusMeta.icon"
               aria-hidden="true"
             />
@@ -518,7 +476,7 @@ function onContextMenu(event: MouseEvent): void {
         >
           <span
             v-if="item.pinned"
-            class="text-[11px] text-amber-700 leading-tight font-medium px-1.5 py-px rounded bg-amber-500/12 inline-flex gap-0.5 items-center dark:text-amber-300"
+            class="text-[10.5px] text-amber-700 leading-tight font-medium px-1.5 py-px rounded bg-amber-500/12 inline-flex gap-0.5 items-center dark:text-amber-300"
           >
             <span class="i-lucide-pin text-[10px]" aria-hidden="true" />
             pinned
@@ -526,7 +484,7 @@ function onContextMenu(event: MouseEvent): void {
 
           <span
             v-if="!reasonMeta.hidden"
-            class="text-[11px] leading-tight font-medium px-1.5 py-px rounded"
+            class="text-[10.5px] leading-tight font-medium px-1.5 py-px rounded"
             :class="reasonBadgeClass"
           >
             {{ reasonMeta.label }}
@@ -534,7 +492,7 @@ function onContextMenu(event: MouseEvent): void {
 
           <span
             v-if="item.dryRunMatch"
-            class="text-[11px] text-orange-700 leading-tight font-medium px-1.5 py-px rounded bg-orange-500/15 dark:text-orange-300"
+            class="text-[10.5px] text-orange-700 leading-tight font-medium px-1.5 py-px rounded bg-orange-500/15 dark:text-orange-300"
             :title="`Dry-run match: ${item.dryRunMatch.ruleName} (${item.dryRunMatch.action})`"
           >
             noise: {{ item.dryRunMatch.ruleName }}

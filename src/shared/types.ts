@@ -378,6 +378,7 @@ export interface ThreadLatestComment {
 export interface ThreadSummary {
   state: EnrichedState
   author?: ActorInfo
+  authorAssociation?: AuthorAssociation
   createdAt?: string
   updatedAt: string
   bodyExcerpt?: string

@@ -1,6 +1,7 @@
 // @env node
 import type {
   ActorInfo,
+  AuthorAssociation,
   EnrichedState,
   NotificationItem,
   ReviewDecision,
@@ -37,6 +38,16 @@ const VALID_REVIEW_DECISIONS: ReadonlySet<string> = new Set([
   'CHANGES_REQUESTED',
   'REVIEW_REQUIRED',
 ])
+const VALID_AUTHOR_ASSOCIATIONS: ReadonlySet<string> = new Set([
+  'OWNER',
+  'MEMBER',
+  'COLLABORATOR',
+  'CONTRIBUTOR',
+  'FIRST_TIME_CONTRIBUTOR',
+  'FIRST_TIMER',
+  'MANNEQUIN',
+  'NONE',
+])
 
 const PR_SUMMARY_QUERY = `query ($owner: String!, $name: String!, $number: Int!) {
   rateLimit { limit remaining resetAt cost }
@@ -48,6 +59,7 @@ const PR_SUMMARY_QUERY = `query ($owner: String!, $name: String!, $number: Int!)
       updatedAt
       bodyText
       author { __typename login avatarUrl(size: 64) }
+      authorAssociation
       labels(first: 5) { nodes { name color } }
       comments(last: 1) {
         totalCount
@@ -76,6 +88,7 @@ const ISSUE_SUMMARY_QUERY = `query ($owner: String!, $name: String!, $number: In
       updatedAt
       bodyText
       author { __typename login avatarUrl(size: 64) }
+      authorAssociation
       labels(first: 5) { nodes { name color } }
       comments(last: 1) {
         totalCount
@@ -98,6 +111,7 @@ const DISCUSSION_SUMMARY_QUERY = `query ($owner: String!, $name: String!, $numbe
       updatedAt
       bodyText
       author { __typename login avatarUrl(size: 64) }
+      authorAssociation
       labels(first: 5) { nodes { name color } }
       comments(last: 1) {
         totalCount
@@ -143,6 +157,7 @@ interface GraphQLSummaryThreadNode {
   updatedAt?: string
   bodyText?: string | null
   author?: GraphQLActorNode | null
+  authorAssociation?: string | null
   labels?: { nodes?: Array<GraphQLLabelNode | null> } | null
   comments?: {
     totalCount?: number
@@ -258,6 +273,12 @@ function parseReviewDecision(raw: string | null | undefined): ReviewDecision | u
   return raw as ReviewDecision
 }
 
+function parseAuthorAssociation(raw: string | null | undefined): AuthorAssociation | undefined {
+  if (!raw || !VALID_AUTHOR_ASSOCIATIONS.has(raw))
+    return undefined
+  return raw as AuthorAssociation
+}
+
 export function buildSummaryGraphQLRequest(
   item: Pick<NotificationItem, 'repoOwner' | 'repoName' | 'subjectKind' | 'subjectNumber' | 'subjectUrl' | 'apiSubjectUrl'>,
 ): SummaryGraphQLRequest | null {
@@ -304,6 +325,10 @@ export function parseSummaryGraphQLResponse(
     latestComment: parseLatestComment(node.comments?.nodes),
     fetchedAt: now,
   }
+
+  const authorAssociation = parseAuthorAssociation(node.authorAssociation)
+  if (authorAssociation)
+    summary.authorAssociation = authorAssociation
 
   if (subjectKind === 'pull_request') {
     if (typeof node.additions === 'number')

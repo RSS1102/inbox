@@ -1,11 +1,93 @@
 import type {
+  AuthorAssociation,
   EnrichmentOptionalField,
   EnrichThreadsOptions,
+  NotificationReason,
+  ReviewDecision,
   RowDisplayField,
   RowDisplaySettings,
   SubjectKind,
   ThreadEnrichment,
 } from './types'
+
+export type SemanticBadgeTone
+  = | 'amber'
+    | 'emerald'
+    | 'teal'
+    | 'sky'
+    | 'blue'
+    | 'indigo'
+    | 'violet'
+    | 'purple'
+    | 'fuchsia'
+    | 'rose'
+    | 'red'
+    | 'orange'
+    | 'yellow'
+    | 'neutral'
+
+type ReviewBadgeTone = 'emerald' | 'red'
+
+export interface VisibleReviewDecision {
+  label: string
+  tone: ReviewBadgeTone
+  iconKey: 'check' | 'file-diff'
+}
+
+const VISIBLE_AUTHOR_ROLE_LABELS: Partial<Record<AuthorAssociation, string>> = {
+  OWNER: 'Owner',
+  MEMBER: 'Member',
+  COLLABORATOR: 'Collaborator',
+  FIRST_TIME_CONTRIBUTOR: 'First-time',
+  FIRST_TIMER: 'First-time',
+}
+
+const VISIBLE_REVIEW_DECISIONS: Partial<Record<ReviewDecision, VisibleReviewDecision>> = {
+  APPROVED: {
+    label: 'Approved',
+    tone: 'emerald',
+    iconKey: 'check',
+  },
+  CHANGES_REQUESTED: {
+    label: 'Changes requested',
+    tone: 'red',
+    iconKey: 'file-diff',
+  },
+}
+
+const REASON_BADGE_TONES: Record<NotificationReason, SemanticBadgeTone> = {
+  review_requested: 'amber',
+  approval_requested: 'amber',
+  access_requested: 'amber',
+  mention: 'emerald',
+  team_mention: 'teal',
+  assigned: 'sky',
+  author: 'violet',
+  comment: 'indigo',
+  review_submitted: 'purple',
+  security_alert: 'red',
+  merge_blocked: 'rose',
+  ci_activity: 'orange',
+  state_change: 'fuchsia',
+  invitation: 'blue',
+  starred: 'yellow',
+  manual: 'neutral',
+  followed: 'neutral',
+  subscribed: 'neutral',
+  unknown: 'neutral',
+}
+
+export function getVisibleAuthorRoleLabel(association: AuthorAssociation | undefined): string | undefined {
+  return association ? VISIBLE_AUTHOR_ROLE_LABELS[association] : undefined
+}
+
+export function getVisibleReviewDecision(decision: ReviewDecision | undefined): VisibleReviewDecision | undefined {
+  return decision ? VISIBLE_REVIEW_DECISIONS[decision] : undefined
+}
+
+export function getReasonBadgeTone(reason: NotificationReason): SemanticBadgeTone {
+  return REASON_BADGE_TONES[reason] ?? 'neutral'
+}
 
 interface RowDisplayOptionDescriptor {
   key: RowDisplayField
@@ -29,13 +111,13 @@ export const ROW_DISPLAY_OPTIONS: readonly RowDisplayOptionDescriptor[] = [
   {
     key: 'author',
     label: 'Author',
-    description: 'Avatar & @name',
+    description: 'Avatar & username',
     icon: 'i-lucide-user',
   },
   {
     key: 'authorAssociation',
     label: 'Author role',
-    description: 'Owner, Member, Contributor…',
+    description: 'Owner, Member, Collaborator, First-time',
     icon: 'i-lucide-badge-check',
   },
   {
@@ -59,7 +141,7 @@ export const ROW_DISPLAY_OPTIONS: readonly RowDisplayOptionDescriptor[] = [
   {
     key: 'reviewStatus',
     label: 'Approval status',
-    description: 'Approved, Changes requested…',
+    description: 'Approved or Changes requested',
     icon: 'i-lucide-git-pull-request',
   },
   {

@@ -1,14 +1,19 @@
 // @env node
+import type { SemanticBadgeTone, VisibleReviewDecision } from '../shared/row-display'
 import type {
   EnrichedState,
   NotificationItem,
-  ReviewDecision,
   SubjectKind,
   ThreadSummary,
 } from '../shared/types'
 import { REASON_META } from '../shared/constants'
 import { formatRelativeTime } from '../shared/filter'
 import { formatLabelColors, formatPreviewCardShadow } from '../shared/hover-preview'
+import {
+  getReasonBadgeTone,
+  getVisibleAuthorRoleLabel,
+  getVisibleReviewDecision,
+} from '../shared/row-display'
 import { resolveSubjectNumber } from '../shared/url'
 
 type PreviewIconKey
@@ -25,6 +30,10 @@ type PreviewIconKey
     | 'check-suite'
     | 'security'
     | 'bell'
+    | 'comment'
+    | 'check'
+    | 'file-diff'
+    | 'pin'
 
 type PreviewTone = 'emerald' | 'purple' | 'red' | 'neutral' | 'sky' | 'amber'
 
@@ -33,11 +42,6 @@ interface PreviewLabelModel {
   background: string
   border: string
   color: string
-}
-
-interface PreviewReviewModel {
-  label: string
-  tone: 'emerald' | 'red' | 'amber'
 }
 
 interface PreviewLatestCommentModel {
@@ -57,11 +61,13 @@ interface PreviewCardModel {
   stateLabel?: string
   stateTone?: PreviewTone
   reasonLabel?: string
+  reasonTone?: SemanticBadgeTone
   relativeTime: string
   unread: boolean
   pinned: boolean
   authorLogin?: string
   authorAvatarUrl?: string
+  authorRole?: string
   createdRelativeTime?: string
   commentCount?: number
   labels: PreviewLabelModel[]
@@ -69,7 +75,7 @@ interface PreviewCardModel {
   additions?: number
   deletions?: number
   changedFiles?: number
-  review?: PreviewReviewModel
+  review?: VisibleReviewDecision
   headRefName?: string
   baseRefName?: string
   latestComment?: PreviewLatestCommentModel
@@ -199,16 +205,6 @@ function resolveStateVisual(kind: SubjectKind, state: EnrichedState): StateVisua
   return STATIC_KIND_VISUALS[kind] ?? { iconKey: 'bell', iconTone: 'neutral' }
 }
 
-function mapReviewDecision(decision: ReviewDecision | undefined): PreviewReviewModel | undefined {
-  if (decision === 'APPROVED')
-    return { label: 'Approved', tone: 'emerald' }
-  if (decision === 'CHANGES_REQUESTED')
-    return { label: 'Changes requested', tone: 'red' }
-  if (decision === 'REVIEW_REQUIRED')
-    return { label: 'Review required', tone: 'amber' }
-  return undefined
-}
-
 function sanitizeImageUrl(url: string | undefined): string | undefined {
   if (!url)
     return undefined
@@ -228,6 +224,7 @@ export function buildPreviewCardModel(
   const visual = resolveStateVisual(item.subjectKind, effectiveState)
   const reasonMeta = REASON_META[item.reason] ?? REASON_META.unknown
   const author = summary?.author ?? item.enrichment?.author
+  const authorRole = getVisibleAuthorRoleLabel(summary?.authorAssociation ?? item.enrichment?.authorAssociation)
   const commentCount = summary?.commentCount ?? item.enrichment?.commentCount
 
   const labels: PreviewLabelModel[] = (summary?.labels ?? []).slice(0, 5).map((label) => {
@@ -259,21 +256,25 @@ export function buildPreviewCardModel(
     stateLabel: visual.stateLabel,
     stateTone: visual.stateTone,
     reasonLabel: reasonMeta.hidden ? undefined : reasonMeta.label,
+    reasonTone: reasonMeta.hidden
+      ? undefined
+      : getReasonBadgeTone(item.reason),
     relativeTime: formatRelativeTime(item.updatedAt, now),
     unread: item.unread,
     pinned: item.pinned,
     authorLogin: author?.login,
     authorAvatarUrl: sanitizeImageUrl(author?.avatarUrl),
+    authorRole,
     createdRelativeTime: summary?.createdAt
       ? formatRelativeTime(summary.createdAt, now)
       : undefined,
     commentCount,
     labels,
     bodyExcerpt: summary?.bodyExcerpt,
-    additions: summary?.additions,
-    deletions: summary?.deletions,
+    additions: summary?.additions ?? item.enrichment?.additions,
+    deletions: summary?.deletions ?? item.enrichment?.deletions,
     changedFiles: summary?.changedFiles,
-    review: mapReviewDecision(summary?.reviewDecision),
+    review: getVisibleReviewDecision(summary?.reviewDecision ?? item.enrichment?.reviewDecision),
     headRefName: summary?.headRefName,
     baseRefName: summary?.baseRefName,
     latestComment,
@@ -295,6 +296,10 @@ const OCTICON_PATHS: Record<PreviewIconKey, string> = {
   'check-suite': '<path d="M0 1.75C0 .784.784 0 1.75 0h3.5C6.216 0 7 .784 7 1.75v3.5A1.75 1.75 0 0 1 5.25 7H4v4a1 1 0 0 0 1 1h4v-1.25C9 9.784 9.784 9 10.75 9h3.5c.966 0 1.75.784 1.75 1.75v3.5A1.75 1.75 0 0 1 14.25 16h-3.5A1.75 1.75 0 0 1 9 14.25v-.75H5A2.5 2.5 0 0 1 2.5 11V7h-.75A1.75 1.75 0 0 1 0 5.25Zm1.75-.25a.25.25 0 0 0-.25.25v3.5c0 .138.112.25.25.25h3.5a.25.25 0 0 0 .25-.25v-3.5a.25.25 0 0 0-.25-.25Zm9 9a.25.25 0 0 0-.25.25v3.5c0 .138.112.25.25.25h3.5a.25.25 0 0 0 .25-.25v-3.5a.25.25 0 0 0-.25-.25Z"/>',
   'security': '<path d="M7.467.133a1.748 1.748 0 0 1 1.066 0l5.25 1.68A1.75 1.75 0 0 1 15 3.48V7c0 1.566-.32 3.182-1.303 4.682-.983 1.498-2.585 2.813-5.032 3.855a1.697 1.697 0 0 1-1.33 0c-2.447-1.042-4.049-2.357-5.032-3.855C1.32 10.182 1 8.566 1 7V3.48a1.75 1.75 0 0 1 1.217-1.667Zm.61 1.429a.25.25 0 0 0-.153 0l-5.25 1.68a.25.25 0 0 0-.174.238V7c0 1.358.275 2.666 1.057 3.86.784 1.194 2.121 2.34 4.366 3.297a.196.196 0 0 0 .154 0c2.245-.956 3.582-2.104 4.366-3.298C13.225 9.666 13.5 8.36 13.5 7V3.48a.251.251 0 0 0-.174-.237l-5.25-1.68Z"/>',
   'bell': '<path d="M8 16a2 2 0 0 0 1.985-1.75c.017-.137-.097-.25-.235-.25h-3.5c-.138 0-.252.113-.235.25A2 2 0 0 0 8 16ZM3 5a5 5 0 0 1 10 0v2.947c0 .05.015.098.042.139l1.703 2.555A1.519 1.519 0 0 1 13.482 13H2.518a1.516 1.516 0 0 1-1.263-2.36l1.703-2.554A.255.255 0 0 0 3 7.947Zm5-3.5A3.5 3.5 0 0 0 4.5 5v2.947c0 .346-.102.683-.294.97l-1.703 2.556a.017.017 0 0 0-.003.01l.001.006c0 .002.002.004.004.006l.006.004.007.001h10.964l.007-.001.006-.004.004-.006.001-.007a.017.017 0 0 0-.003-.01l-1.703-2.554a1.745 1.745 0 0 1-.294-.97V5A3.5 3.5 0 0 0 8 1.5Z"/>',
+  'comment': '<path d="M1 2.75C1 1.784 1.784 1 2.75 1h10.5c.966 0 1.75.784 1.75 1.75v7.5A1.75 1.75 0 0 1 13.25 12H9.06l-2.573 2.573A1.458 1.458 0 0 1 4 13.543V12H2.75A1.75 1.75 0 0 1 1 10.25Zm1.75-.25a.25.25 0 0 0-.25.25v7.5c0 .138.112.25.25.25h2a.75.75 0 0 1 .75.75v2.19l2.72-2.72a.749.749 0 0 1 .53-.22h4.5a.25.25 0 0 0 .25-.25v-7.5a.25.25 0 0 0-.25-.25Z"/>',
+  'check': '<path d="M13.78 4.22a.75.75 0 0 1 0 1.06l-7.25 7.25a.75.75 0 0 1-1.06 0L2.22 9.28a.75.75 0 0 1 .018-1.042a.75.75 0 0 1 1.042-.018L6 10.94l6.72-6.72a.75.75 0 0 1 1.06 0"/>',
+  'file-diff': '<path d="M1 1.75C1 .784 1.784 0 2.75 0h7.586c.464 0 .909.184 1.237.513l2.914 2.914c.329.328.513.773.513 1.237v9.586A1.75 1.75 0 0 1 13.25 16H2.75A1.75 1.75 0 0 1 1 14.25Zm1.75-.25a.25.25 0 0 0-.25.25v12.5c0 .138.112.25.25.25h10.5a.25.25 0 0 0 .25-.25V4.664a.25.25 0 0 0-.073-.177l-2.914-2.914a.25.25 0 0 0-.177-.073ZM8 3.25a.75.75 0 0 1 .75.75v1.5h1.5a.75.75 0 0 1 0 1.5h-1.5v1.5a.75.75 0 0 1-1.5 0V7h-1.5a.75.75 0 0 1 0-1.5h1.5V4A.75.75 0 0 1 8 3.25m-3 8a.75.75 0 0 1 .75-.75h4.5a.75.75 0 0 1 0 1.5h-4.5a.75.75 0 0 1-.75-.75"/>',
+  'pin': '<path d="m11.294.984l3.722 3.722a1.75 1.75 0 0 1-.504 2.826l-1.327.613a3.09 3.09 0 0 0-1.707 2.084l-.584 2.454c-.317 1.332-1.972 1.8-2.94.832L5.75 11.311L1.78 15.28a.749.749 0 1 1-1.06-1.06l3.969-3.97l-2.204-2.204c-.968-.968-.5-2.623.832-2.94l2.454-.584a3.08 3.08 0 0 0 2.084-1.707l.613-1.327a1.75 1.75 0 0 1 2.826-.504M6.283 9.723l2.732 2.731a.25.25 0 0 0 .42-.119l.584-2.454a4.59 4.59 0 0 1 2.537-3.098l1.328-.613a.25.25 0 0 0 .072-.404l-3.722-3.722a.25.25 0 0 0-.404.072l-.613 1.328a4.58 4.58 0 0 1-3.098 2.537l-2.454.584a.25.25 0 0 0-.119.42l2.731 2.732Z"/>',
 }
 
 export function buildPreviewOverlayHtml(): string {
@@ -315,20 +320,41 @@ export function buildPreviewOverlayHtml(): string {
     --text-muted: #636363;
     --divider: rgba(24, 24, 27, 0.08);
     --pill-bg: rgba(115, 115, 115, 0.1);
+    --avatar-ring: rgba(0, 0, 0, 0.1);
+    --role-border: rgba(24, 24, 27, 0.18);
+    --role-text: #525252;
+    --diff-add: #047857;
+    --diff-del: #b91c1c;
     --comment-bg: rgba(24, 24, 27, 0.03);
     --comment-border: rgba(24, 24, 27, 0.14);
     --skeleton-base: rgba(115, 115, 115, 0.12);
     --skeleton-shine: rgba(115, 115, 115, 0.22);
     --tone-emerald: #047857;
     --tone-emerald-bg: rgba(16, 185, 129, 0.12);
-    --tone-purple: #6d28d9;
-    --tone-purple-bg: rgba(139, 92, 246, 0.13);
-    --tone-red: #b91c1c;
-    --tone-red-bg: rgba(239, 68, 68, 0.12);
+    --tone-teal: #0f766e;
+    --tone-teal-bg: rgba(20, 184, 166, 0.12);
     --tone-sky: #0369a1;
     --tone-sky-bg: rgba(14, 165, 233, 0.12);
+    --tone-blue: #1d4ed8;
+    --tone-blue-bg: rgba(59, 130, 246, 0.12);
+    --tone-indigo: #4338ca;
+    --tone-indigo-bg: rgba(99, 102, 241, 0.12);
+    --tone-violet: #6d28d9;
+    --tone-violet-bg: rgba(139, 92, 246, 0.12);
+    --tone-purple: #7e22ce;
+    --tone-purple-bg: rgba(168, 85, 247, 0.12);
+    --tone-fuchsia: #a21caf;
+    --tone-fuchsia-bg: rgba(217, 70, 239, 0.12);
+    --tone-rose: #be123c;
+    --tone-rose-bg: rgba(244, 63, 94, 0.12);
+    --tone-red: #b91c1c;
+    --tone-red-bg: rgba(239, 68, 68, 0.12);
+    --tone-orange: #c2410c;
+    --tone-orange-bg: rgba(249, 115, 22, 0.12);
     --tone-amber: #b45309;
-    --tone-amber-bg: rgba(245, 158, 11, 0.14);
+    --tone-amber-bg: rgba(245, 158, 11, 0.12);
+    --tone-yellow: #854d0e;
+    --tone-yellow-bg: rgba(234, 179, 8, 0.14);
     --tone-neutral: #525252;
     --tone-neutral-bg: rgba(115, 115, 115, 0.12);
   }
@@ -341,22 +367,43 @@ export function buildPreviewOverlayHtml(): string {
     --text-muted: #9ca3af;
     --divider: rgba(240, 246, 252, 0.08);
     --pill-bg: rgba(139, 148, 158, 0.15);
+    --avatar-ring: rgba(255, 255, 255, 0.12);
+    --role-border: rgba(240, 246, 252, 0.18);
+    --role-text: #a3a3a3;
+    --diff-add: #34d399;
+    --diff-del: #f87171;
     --comment-bg: rgba(240, 246, 252, 0.04);
     --comment-border: rgba(240, 246, 252, 0.16);
     --skeleton-base: rgba(139, 148, 158, 0.14);
     --skeleton-shine: rgba(139, 148, 158, 0.28);
-    --tone-emerald: #3fb950;
-    --tone-emerald-bg: rgba(63, 185, 80, 0.15);
-    --tone-purple: #bc8cff;
-    --tone-purple-bg: rgba(163, 113, 247, 0.17);
-    --tone-red: #ff7b72;
-    --tone-red-bg: rgba(248, 81, 73, 0.15);
-    --tone-sky: #58a6ff;
-    --tone-sky-bg: rgba(88, 166, 255, 0.15);
-    --tone-amber: #d29922;
-    --tone-amber-bg: rgba(210, 153, 34, 0.16);
-    --tone-neutral: #9ca3af;
-    --tone-neutral-bg: rgba(139, 148, 158, 0.16);
+    --tone-emerald: #6ee7b7;
+    --tone-emerald-bg: rgba(16, 185, 129, 0.14);
+    --tone-teal: #5eead4;
+    --tone-teal-bg: rgba(20, 184, 166, 0.14);
+    --tone-sky: #7dd3fc;
+    --tone-sky-bg: rgba(14, 165, 233, 0.14);
+    --tone-blue: #93c5fd;
+    --tone-blue-bg: rgba(59, 130, 246, 0.14);
+    --tone-indigo: #a5b4fc;
+    --tone-indigo-bg: rgba(99, 102, 241, 0.14);
+    --tone-violet: #c4b5fd;
+    --tone-violet-bg: rgba(139, 92, 246, 0.14);
+    --tone-purple: #d8b4fe;
+    --tone-purple-bg: rgba(168, 85, 247, 0.14);
+    --tone-fuchsia: #f0abfc;
+    --tone-fuchsia-bg: rgba(217, 70, 239, 0.14);
+    --tone-rose: #fda4af;
+    --tone-rose-bg: rgba(244, 63, 94, 0.14);
+    --tone-red: #fca5a5;
+    --tone-red-bg: rgba(239, 68, 68, 0.14);
+    --tone-orange: #fdba74;
+    --tone-orange-bg: rgba(249, 115, 22, 0.14);
+    --tone-amber: #fcd34d;
+    --tone-amber-bg: rgba(245, 158, 11, 0.14);
+    --tone-yellow: #fde047;
+    --tone-yellow-bg: rgba(234, 179, 8, 0.14);
+    --tone-neutral: #d4d4d4;
+    --tone-neutral-bg: rgba(115, 115, 115, 0.16);
   }
   * { box-sizing: border-box; }
   html, body {
@@ -446,29 +493,57 @@ export function buildPreviewOverlayHtml(): string {
     color: var(--text-muted);
     font-variant-numeric: tabular-nums;
   }
-  .badge {
+  .chip {
     display: inline-flex;
     align-items: center;
     gap: 4px;
     padding: 1px 6px;
-    border-radius: 999px;
-    font-size: 10.5px;
-    font-weight: 600;
-    line-height: 1.45;
-    white-space: nowrap;
-  }
-  .pill {
-    display: inline-flex;
-    align-items: center;
-    gap: 4px;
-    padding: 1px 6px;
-    border-radius: 5px;
+    border-radius: 4px;
     font-size: 10.5px;
     font-weight: 500;
-    line-height: 1.45;
-    background: var(--pill-bg);
-    color: var(--text-secondary);
+    line-height: 1.35;
     white-space: nowrap;
+  }
+  .chip-icon {
+    width: 11px;
+    height: 11px;
+    flex-shrink: 0;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+  }
+  .chip-icon svg {
+    width: 11px;
+    height: 11px;
+    fill: currentColor;
+  }
+  .role-chip {
+    display: inline-flex;
+    align-items: center;
+    padding: 1px 5px;
+    border-radius: 4px;
+    border: 1px solid var(--role-border);
+    background: transparent;
+    color: var(--role-text);
+    font-size: 10px;
+    font-weight: 500;
+    line-height: 1.3;
+    white-space: nowrap;
+  }
+  .comment-count {
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+    font-size: 10.5px;
+    color: var(--text-muted);
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+  }
+  .comment-count svg {
+    width: 11.5px;
+    height: 11.5px;
+    fill: currentColor;
+    flex-shrink: 0;
   }
   .title {
     margin: 0;
@@ -505,6 +580,7 @@ export function buildPreviewOverlayHtml(): string {
     object-fit: cover;
     flex-shrink: 0;
     background: var(--pill-bg);
+    box-shadow: 0 0 0 1px var(--avatar-ring);
   }
   .avatar-fallback {
     width: 16px;
@@ -519,6 +595,7 @@ export function buildPreviewOverlayHtml(): string {
     background: var(--pill-bg);
     color: var(--text-secondary);
     flex-shrink: 0;
+    box-shadow: 0 0 0 1px var(--avatar-ring);
   }
   .pr-bar {
     display: flex;
@@ -532,15 +609,14 @@ export function buildPreviewOverlayHtml(): string {
   .diff-stats {
     display: inline-flex;
     align-items: center;
-    gap: 5px;
-    font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-    font-size: 11px;
-    font-weight: 600;
+    gap: 4px;
+    font-size: 10.5px;
+    font-weight: 500;
     font-variant-numeric: tabular-nums;
   }
-  .diff-add { color: var(--tone-emerald); }
-  .diff-del { color: var(--tone-red); }
-  .diff-files { color: var(--text-muted); font-family: inherit; font-weight: 500; }
+  .diff-add { color: var(--diff-add); }
+  .diff-del { color: var(--diff-del); }
+  .diff-files { color: var(--text-muted); font-weight: 500; }
   .branch-row {
     display: flex;
     align-items: center;
@@ -659,12 +735,20 @@ export function buildPreviewOverlayHtml(): string {
   .tone-sky { color: var(--tone-sky); }
   .tone-amber { color: var(--tone-amber); }
   .tone-neutral { color: var(--tone-neutral); }
-  .badge-emerald { color: var(--tone-emerald); background: var(--tone-emerald-bg); }
-  .badge-purple { color: var(--tone-purple); background: var(--tone-purple-bg); }
-  .badge-red { color: var(--tone-red); background: var(--tone-red-bg); }
-  .badge-sky { color: var(--tone-sky); background: var(--tone-sky-bg); }
-  .badge-amber { color: var(--tone-amber); background: var(--tone-amber-bg); }
-  .badge-neutral { color: var(--tone-neutral); background: var(--tone-neutral-bg); }
+  .chip-emerald { color: var(--tone-emerald); background: var(--tone-emerald-bg); }
+  .chip-teal { color: var(--tone-teal); background: var(--tone-teal-bg); }
+  .chip-sky { color: var(--tone-sky); background: var(--tone-sky-bg); }
+  .chip-blue { color: var(--tone-blue); background: var(--tone-blue-bg); }
+  .chip-indigo { color: var(--tone-indigo); background: var(--tone-indigo-bg); }
+  .chip-violet { color: var(--tone-violet); background: var(--tone-violet-bg); }
+  .chip-purple { color: var(--tone-purple); background: var(--tone-purple-bg); }
+  .chip-fuchsia { color: var(--tone-fuchsia); background: var(--tone-fuchsia-bg); }
+  .chip-rose { color: var(--tone-rose); background: var(--tone-rose-bg); }
+  .chip-red { color: var(--tone-red); background: var(--tone-red-bg); }
+  .chip-orange { color: var(--tone-orange); background: var(--tone-orange-bg); }
+  .chip-amber { color: var(--tone-amber); background: var(--tone-amber-bg); }
+  .chip-yellow { color: var(--tone-yellow); background: var(--tone-yellow-bg); }
+  .chip-neutral { color: var(--tone-neutral); background: var(--tone-neutral-bg); }
 </style>
 </head>
 <body>
@@ -682,6 +766,20 @@ export function buildPreviewOverlayHtml(): string {
     return node;
   }
 
+  function makeIcon(iconKey, className) {
+    const wrap = el('span', className);
+    const svgPath = ICONS[iconKey] || ICONS.bell;
+    wrap.innerHTML = '<svg viewBox="0 0 16 16" aria-hidden="true">' + svgPath + '</svg>';
+    return wrap;
+  }
+
+  function makeChip(label, tone, iconKey) {
+    const chip = el('span', 'chip chip-' + (tone || 'neutral'));
+    if (iconKey) chip.appendChild(makeIcon(iconKey, 'chip-icon'));
+    chip.appendChild(document.createTextNode(label));
+    return chip;
+  }
+
   function makeAvatar(login, url) {
     const fallback = el('span', 'avatar-fallback', (login || '?').slice(0, 1));
     if (!url) return fallback;
@@ -697,10 +795,7 @@ export function buildPreviewOverlayHtml(): string {
   function renderHeader(model) {
     const header = el('div', 'header');
     const left = el('div', 'header-left');
-    const iconWrap = el('span', 'state-icon tone-' + model.iconTone);
-    const svgPath = ICONS[model.iconKey] || ICONS.bell;
-    iconWrap.innerHTML = '<svg viewBox="0 0 16 16" aria-hidden="true">' + svgPath + '</svg>';
-    left.appendChild(iconWrap);
+    left.appendChild(makeIcon(model.iconKey, 'state-icon tone-' + model.iconTone));
     left.appendChild(el('span', 'repo', model.repoFullName));
     if (model.subjectNumber) left.appendChild(el('span', 'number', '#' + model.subjectNumber));
     header.appendChild(left);
@@ -708,7 +803,7 @@ export function buildPreviewOverlayHtml(): string {
     const right = el('div', 'header-right');
     if (model.unread) right.appendChild(el('span', 'unread-dot'));
     if (model.stateLabel && model.stateTone) {
-      right.appendChild(el('span', 'badge badge-' + model.stateTone, model.stateLabel));
+      right.appendChild(makeChip(model.stateLabel, model.stateTone));
     }
     if (model.relativeTime) right.appendChild(el('span', 'time', model.relativeTime));
     header.appendChild(right);
@@ -723,13 +818,24 @@ export function buildPreviewOverlayHtml(): string {
       author.appendChild(el('span', '', model.authorLogin));
       meta.appendChild(author);
     }
+    if (model.authorRole) {
+      meta.appendChild(el('span', 'role-chip', model.authorRole));
+    }
     if (model.createdRelativeTime) {
       meta.appendChild(el('span', 'time', 'opened ' + model.createdRelativeTime));
     }
-    if (model.reasonLabel) meta.appendChild(el('span', 'pill', model.reasonLabel));
-    if (model.pinned) meta.appendChild(el('span', 'badge badge-amber', 'pinned'));
+    if (model.reasonLabel) {
+      meta.appendChild(makeChip(model.reasonLabel, model.reasonTone));
+    }
+    if (model.pinned) {
+      meta.appendChild(makeChip('pinned', 'amber', 'pin'));
+    }
     if (typeof model.commentCount === 'number' && model.commentCount > 0) {
-      meta.appendChild(el('span', 'pill', model.commentCount + (model.commentCount === 1 ? ' comment' : ' comments')));
+      const count = el('span', 'comment-count');
+      count.title = model.commentCount + (model.commentCount === 1 ? ' comment' : ' comments');
+      count.innerHTML = '<svg viewBox="0 0 16 16" aria-hidden="true">' + ICONS.comment + '</svg>';
+      count.appendChild(document.createTextNode(String(model.commentCount)));
+      meta.appendChild(count);
     }
     return meta.childNodes.length > 0 ? meta : null;
   }
@@ -750,7 +856,7 @@ export function buildPreviewOverlayHtml(): string {
       bar.appendChild(diff);
     }
     if (model.review) {
-      bar.appendChild(el('span', 'badge badge-' + model.review.tone, model.review.label));
+      bar.appendChild(makeChip(model.review.label, model.review.tone, model.review.iconKey));
     }
     if (hasBranch) {
       const branch = el('div', 'branch-row');
@@ -778,7 +884,7 @@ export function buildPreviewOverlayHtml(): string {
   function renderLatestComment(comment) {
     const box = el('div', 'comment-box');
     const head = el('div', 'comment-header');
-    head.appendChild(el('span', 'comment-author', comment.authorLogin ? 'Latest · @' + comment.authorLogin : 'Latest comment'));
+    head.appendChild(el('span', 'comment-author', comment.authorLogin ? 'Latest · ' + comment.authorLogin : 'Latest comment'));
     if (comment.relativeTime) head.appendChild(el('span', 'time', comment.relativeTime));
     box.appendChild(head);
     box.appendChild(el('p', 'comment-body', comment.bodyExcerpt));
