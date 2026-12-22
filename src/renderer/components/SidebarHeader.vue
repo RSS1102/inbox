@@ -28,7 +28,7 @@ interface FilterTabOption {
   label: string
   title: string
   icon: string
-  iconClass: string
+  activeIconClass: string
 }
 
 interface Props {
@@ -69,7 +69,7 @@ const SUBJECT_TYPE_OPTIONS: readonly SubjectTypeOption[] = [
     label: 'All',
     title: 'All notification types',
     icon: 'i-lucide-layers',
-    iconClass: 'text-neutral-600 dark:text-neutral-300',
+    iconClass: 'text-neutral-800 dark:text-neutral-100',
   },
   ...NOTIFICATION_CATEGORIES.map(category => ({
     id: category.id,
@@ -86,49 +86,49 @@ const FILTER_TABS: readonly FilterTabOption[] = [
     label: 'Repos',
     title: 'Repositories',
     icon: 'i-lucide-folder-tree',
-    iconClass: 'text-emerald-600 dark:text-emerald-400',
+    activeIconClass: 'text-emerald-400 dark:text-emerald-600',
   },
   {
     id: 'inbox',
     label: 'Inbox',
     title: 'Inbox',
     icon: 'i-lucide-inbox',
-    iconClass: 'text-neutral-500 dark:text-neutral-400',
+    activeIconClass: '',
   },
   {
     id: 'unread',
     label: 'Unread',
     title: 'Unread',
     icon: 'i-lucide-bell-dot',
-    iconClass: 'text-sky-500 dark:text-sky-400',
+    activeIconClass: 'text-sky-400 dark:text-sky-600',
   },
   {
     id: 'mentions',
     label: 'Mentions',
     title: 'Mentions & review requests',
     icon: 'i-lucide-at-sign',
-    iconClass: 'text-purple-500 dark:text-purple-400',
+    activeIconClass: 'text-purple-400 dark:text-purple-600',
   },
   {
     id: 'participating',
     label: 'Active',
     title: 'Participating & active threads',
     icon: 'i-lucide-flame',
-    iconClass: 'text-orange-500 dark:text-orange-400',
+    activeIconClass: 'text-orange-400 dark:text-orange-600',
   },
   {
     id: 'pinned',
     label: 'Pinned',
     title: 'Pinned',
     icon: 'i-lucide-pin',
-    iconClass: 'text-amber-500 dark:text-amber-400',
+    activeIconClass: 'text-amber-400 dark:text-amber-700',
   },
   {
     id: 'dismissed',
     label: 'Dismissed',
     title: 'Auto-dismissed log',
     icon: 'i-lucide-archive',
-    iconClass: 'text-neutral-500 dark:text-neutral-400',
+    activeIconClass: '',
   },
 ]
 
@@ -414,10 +414,10 @@ defineExpose({ focusSearch })
           v-for="tab in FILTER_TABS"
           :key="tab.id"
           type="button"
-          class="text-[11px] font-medium px-1.75 py-1 border rounded-md flex flex-auto gap-1 min-w-0 cursor-pointer transition-colors items-center justify-center"
+          class="text-[11px] font-medium px-1 py-1 border rounded-md flex flex-auto gap-0.5 min-w-0 cursor-pointer transition-colors items-center justify-center @[480px]:px-1.75 @[480px]:gap-1"
           :class="activeTab === tab.id
             ? 'border-neutral-900 bg-neutral-900 text-white dark:border-neutral-100 dark:bg-neutral-100 dark:text-neutral-900'
-            : 'border-transparent bg-neutral-200/55 text-neutral-600 hover:bg-neutral-200/90 hover:text-neutral-900 dark:bg-neutral-800/65 dark:text-neutral-300 dark:hover:bg-neutral-800 dark:hover:text-neutral-100'"
+            : 'border-transparent bg-neutral-200/55 text-neutral-500 hover:bg-neutral-200/90 hover:text-neutral-800 dark:bg-neutral-800/65 dark:text-neutral-400 dark:hover:bg-neutral-800 dark:hover:text-neutral-200'"
           :title="getTabTooltip(tab)"
           :aria-label="getTabTooltip(tab)"
           :aria-pressed="activeTab === tab.id"
@@ -425,19 +425,16 @@ defineExpose({ focusSearch })
         >
           <span
             class="text-[11.5px] shrink-0"
-            :class="[tab.icon, activeTab === tab.id ? '' : tab.iconClass]"
+            :class="[tab.icon, activeTab === tab.id ? tab.activeIconClass : '']"
             aria-hidden="true"
           />
-          <span
-            class="hidden truncate"
-            :class="activeTab === tab.id ? '@[320px]:inline' : '@[460px]:inline'"
-          >
+          <span class="hidden truncate @[480px]:inline">
             {{ tab.label }}
           </span>
           <span
             v-if="counts[tab.id] > 0"
             class="text-[10px] shrink-0 tabular-nums"
-            :class="activeTab === tab.id ? 'opacity-80' : 'opacity-65'"
+            :class="activeTab === tab.id ? 'opacity-80' : 'opacity-70'"
           >
             {{ counts[tab.id] }}
           </span>
@@ -453,30 +450,27 @@ defineExpose({ focusSearch })
           v-for="option in visibleSubjectOptions"
           :key="option.id"
           type="button"
-          class="text-[11px] font-medium px-1.5 py-1 border-0 rounded-md flex flex-auto gap-1 min-w-0 cursor-pointer transition-all items-center justify-center"
+          class="text-[11px] font-medium px-0.75 py-1 border-0 rounded-md flex flex-auto gap-0.5 min-w-0 cursor-pointer transition-colors items-center justify-center @[520px]:px-1.5 @[520px]:gap-1"
           :class="subjectType === option.id
             ? 'bg-white text-neutral-900 shadow-xs dark:bg-neutral-800 dark:text-neutral-50'
-            : 'bg-transparent text-neutral-600 hover:text-neutral-900 dark:text-neutral-400 dark:hover:text-neutral-200'"
+            : 'bg-transparent text-neutral-500 hover:text-neutral-800 dark:text-neutral-400 dark:hover:text-neutral-200'"
           :title="`${option.title} (${subjectTypeCounts[option.id]})`"
           :aria-label="`${option.title} (${subjectTypeCounts[option.id]})`"
           :aria-pressed="subjectType === option.id"
           @click="emit('update:subjectType', option.id)"
         >
           <span
-            class="text-[11.5px] shrink-0"
-            :class="[option.icon, option.iconClass, subjectType === option.id ? '' : 'opacity-80']"
+            class="text-[11px] shrink-0"
+            :class="[option.icon, subjectType === option.id ? option.iconClass : '']"
             aria-hidden="true"
           />
-          <span
-            class="hidden truncate"
-            :class="subjectType === option.id ? '@[300px]:inline' : '@[420px]:inline'"
-          >
+          <span class="hidden truncate @[520px]:inline">
             {{ option.label }}
           </span>
           <span
             v-if="subjectTypeCounts[option.id] > 0"
             class="text-[10px] shrink-0 tabular-nums"
-            :class="subjectType === option.id ? 'text-neutral-500 dark:text-neutral-400' : 'opacity-65'"
+            :class="subjectType === option.id ? 'text-neutral-500 dark:text-neutral-400' : 'opacity-70'"
           >
             {{ subjectTypeCounts[option.id] }}
           </span>
