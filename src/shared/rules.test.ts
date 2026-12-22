@@ -23,7 +23,11 @@ function createItem(overrides: Partial<NotificationItem> = {}): NotificationItem
   }
 }
 
-function createSettings(overrides: Partial<AppSettings> = {}): AppSettings {
+type SettingsOverrides = Omit<Partial<AppSettings>, 'presets'> & {
+  presets?: Partial<AppSettings['presets']>
+}
+
+function createSettings(overrides: SettingsOverrides = {}): AppSettings {
   return {
     ...DEFAULT_SETTINGS,
     ...overrides,
@@ -148,6 +152,115 @@ describe('evaluateNotificationRules', () => {
       title: 'CI workflow run cancelled for main branch',
     })
     expect(evaluateNotificationRules(cancelled, createSettings(), [], NOW)?.ruleId).toBe('preset:cancelled-ci')
+  })
+
+  it('auto-dismisses CI activity and CheckSuite notifications regardless of read state or outcome', () => {
+    const failedRead = createItem({
+      subjectKind: 'check_suite',
+      reason: 'ci_activity',
+      title: 'ecosystem-playground workflow run failed for main branch',
+      unread: false,
+      updatedAt: new Date(NOW - 1000 * 60 * 60 * 19).toISOString(),
+    })
+    expect(evaluateNotificationRules(failedRead, createSettings(), [], NOW)).toEqual({
+      ruleId: 'preset:ci-activity',
+      ruleName: 'CI activity',
+      action: 'markDone',
+    })
+
+    const failedUnread = createItem({
+      subjectKind: 'check_suite',
+      reason: 'ci_activity',
+      title: 'CI workflow run failed for main branch',
+      unread: true,
+    })
+    expect(evaluateNotificationRules(failedUnread, createSettings(), [], NOW)?.ruleId).toBe('preset:ci-activity')
+
+    const succeeded = createItem({
+      subjectKind: 'check_suite',
+      reason: 'ci_activity',
+      title: 'CI workflow run succeeded for main branch',
+      unread: true,
+    })
+    expect(evaluateNotificationRules(succeeded, createSettings(), [], NOW)?.ruleId).toBe('preset:ci-activity')
+
+    const checkSuiteOnly = createItem({
+      subjectKind: 'check_suite',
+      reason: 'subscribed',
+      title: 'Workflow run failed for main branch',
+      unread: true,
+    })
+    expect(evaluateNotificationRules(checkSuiteOnly, createSettings(), [], NOW)?.ruleId).toBe('preset:ci-activity')
+
+    const ciReasonOnly = createItem({
+      subjectKind: 'other',
+      reason: 'ci_activity',
+      title: 'Build failed on main',
+      unread: false,
+    })
+    expect(evaluateNotificationRules(ciReasonOnly, createSettings(), [], NOW)?.ruleId).toBe('preset:ci-activity')
+
+    const cancelledWithCancelledPresetOff = createItem({
+      subjectKind: 'check_suite',
+      reason: 'ci_activity',
+      title: 'CI workflow run cancelled for main branch',
+    })
+    expect(
+      evaluateNotificationRules(
+        cancelledWithCancelledPresetOff,
+        createSettings({
+          presets: { cancelledCi: false },
+        }),
+        [],
+        NOW,
+      )?.ruleId,
+    ).toBe('preset:ci-activity')
+
+    const pinnedCi = createItem({
+      subjectKind: 'check_suite',
+      reason: 'ci_activity',
+      title: 'ecosystem-playground workflow run failed for main branch',
+      pinned: true,
+    })
+    expect(evaluateNotificationRules(pinnedCi, createSettings(), [], NOW)).toBeNull()
+
+    expect(
+      evaluateNotificationRules(failedRead, createSettings({ autoDismissEnabled: false }), [], NOW),
+    ).toBeNull()
+
+    expect(
+      evaluateNotificationRules(failedRead, createSettings({ dryRun: true }), [], NOW)?.ruleId,
+    ).toBe('preset:ci-activity')
+  })
+
+  it('falls back to cancelledCi and staleReviewOrCi when ciActivity preset is disabled', () => {
+    const ciDisabled = createSettings({
+      presets: { ciActivity: false },
+    })
+
+    const cancelled = createItem({
+      subjectKind: 'check_suite',
+      reason: 'ci_activity',
+      title: 'CI workflow run cancelled for main branch',
+    })
+    expect(evaluateNotificationRules(cancelled, ciDisabled, [], NOW)?.ruleId).toBe('preset:cancelled-ci')
+
+    const freshFailed = createItem({
+      subjectKind: 'check_suite',
+      reason: 'ci_activity',
+      title: 'ecosystem-playground workflow run failed for main branch',
+      unread: false,
+      updatedAt: new Date(NOW - 1000 * 60 * 60 * 19).toISOString(),
+    })
+    expect(evaluateNotificationRules(freshFailed, ciDisabled, [], NOW)).toBeNull()
+
+    const staleFailed = createItem({
+      subjectKind: 'check_suite',
+      reason: 'ci_activity',
+      title: 'ecosystem-playground workflow run failed for main branch',
+      updatedAt: new Date(NOW - 3 * MS_PER_DAY).toISOString(),
+    })
+    expect(evaluateNotificationRules(staleFailed, ciDisabled, [], NOW)?.ruleId).toBe('preset:stale-review-or-ci')
   })
 
   it('auto-dismisses stale review requests and CI activity older than configured days', () => {

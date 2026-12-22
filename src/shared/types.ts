@@ -100,6 +100,7 @@ interface PresetRulesConfig {
   dependencyBots: boolean
   dependencyBotLogins: string[]
   prCommitPushed: boolean
+  ciActivity: boolean
   cancelledCi: boolean
   staleReviewOrCi: boolean
   staleDays: number

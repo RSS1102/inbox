@@ -22,6 +22,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
     dependencyBots: true,
     dependencyBotLogins: [...DEFAULT_DEPENDENCY_BOT_LOGINS],
     prCommitPushed: true,
+    ciActivity: true,
     cancelledCi: true,
     staleReviewOrCi: true,
     staleDays: 2,

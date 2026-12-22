@@ -449,6 +449,18 @@ function formatRuleSummary(rule: CustomRule): string {
 
           <label class="p-3.5 border panel-border rounded-lg flex cursor-pointer items-center justify-between">
             <div>
+              <div class="text-xs font-medium">CI activity & workflow runs</div>
+              <div class="text-[11px] text-neutral-500">Dismiss <code>ci_activity</code> and GitHub Actions workflow run notifications</div>
+            </div>
+            <input
+              type="checkbox"
+              :checked="settings.presets.ciActivity"
+              @change="updatePreset('ciActivity', ($event.target as HTMLInputElement).checked)"
+            >
+          </label>
+
+          <label class="p-3.5 border panel-border rounded-lg flex cursor-pointer items-center justify-between">
+            <div>
               <div class="text-xs font-medium">Cancelled CI workflow runs</div>
               <div class="text-[11px] text-neutral-500">Dismiss <code>ci_activity</code> notifications matching "workflow run cancelled"</div>
             </div>

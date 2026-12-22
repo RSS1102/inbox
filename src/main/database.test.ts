@@ -98,4 +98,24 @@ describe('appDatabase', () => {
     expect(stored).toHaveLength(1)
     expect(stored[0]?.title).toBe('Updated title')
   })
+
+  it('merges missing preset defaults into existing persisted settings', () => {
+    const db = createDb()
+    db.setKv('settings', JSON.stringify({
+      autoDismissEnabled: true,
+      presets: {
+        closedOrMerged: true,
+        dependencyBots: true,
+        prCommitPushed: true,
+        cancelledCi: false,
+        staleReviewOrCi: true,
+        staleDays: 5,
+      },
+    }))
+
+    const loaded = db.getSettings()
+    expect(loaded.presets.ciActivity).toBe(true)
+    expect(loaded.presets.cancelledCi).toBe(false)
+    expect(loaded.presets.staleDays).toBe(5)
+  })
 })

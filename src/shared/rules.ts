@@ -84,6 +84,17 @@ function matchPrCommitPushed(item: NotificationItem, enabled: boolean): RuleMatc
   return null
 }
 
+function matchCiActivity(item: NotificationItem, enabled: boolean): RuleMatch | null {
+  if (enabled && (item.reason === 'ci_activity' || item.subjectKind === 'check_suite')) {
+    return {
+      ruleId: 'preset:ci-activity',
+      ruleName: 'CI activity',
+      action: 'markDone',
+    }
+  }
+  return null
+}
+
 function matchCancelledCi(item: NotificationItem, enabled: boolean): RuleMatch | null {
   if (enabled && item.reason === 'ci_activity' && CANCELLED_CI_TITLE_RE.test(item.title)) {
     return {
@@ -122,6 +133,7 @@ function evaluatePresets(item: NotificationItem, settings: AppSettings, now: num
     ?? matchDependencyBot(item, settings)
     ?? matchPrCommitPushed(item, settings.presets.prCommitPushed)
     ?? matchCancelledCi(item, settings.presets.cancelledCi)
+    ?? matchCiActivity(item, settings.presets.ciActivity)
     ?? matchStaleReviewOrCi(item, settings, now)
 }
 
