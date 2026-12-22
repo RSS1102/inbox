@@ -73,7 +73,7 @@ function matchClosedOrMerged(item: NotificationItem, enabled: boolean): RuleMatc
     return null
   const state = item.enrichment?.state ?? 'unknown'
   const isClosedOrMerged = state === 'closed' || state === 'merged'
-  if (isClosedOrMerged && (!item.unread || item.reason === 'subscribed')) {
+  if (isClosedOrMerged && (!item.unread || item.reason !== 'mention')) {
     return {
       ruleId: 'preset:closed-or-merged',
       ruleName: 'Closed / merged',

@@ -71,42 +71,90 @@ describe('evaluateNotificationRules', () => {
     expect(evaluateNotificationRules(item, createSettings({ autoDismissEnabled: false }), [], NOW)).toBeNull()
   })
 
-  it('auto-dismisses closed/merged notifications when already read or subscribed', () => {
-    const mergedSubscribed = createItem({
-      reason: 'subscribed',
-      unread: true,
+  it('auto-dismisses closed/merged PRs and issues across reasons except unread direct mentions', () => {
+    const createEnriched = (
+      state: 'closed' | 'merged' | 'open' | 'draft',
+      overrides: Partial<NotificationItem> = {},
+    ): NotificationItem => createItem({
+      ...overrides,
       enrichment: {
-        state: 'merged',
+        state,
         participants: [],
         fetchedAt: NOW,
         updatedAt: new Date(NOW).toISOString(),
       },
     })
-    expect(evaluateNotificationRules(mergedSubscribed, createSettings(), [], NOW)?.ruleId).toBe('preset:closed-or-merged')
 
-    const closedReadMention = createItem({
-      reason: 'mention',
-      unread: false,
-      enrichment: {
-        state: 'closed',
-        participants: [],
-        fetchedAt: NOW,
-        updatedAt: new Date(NOW).toISOString(),
-      },
-    })
-    expect(evaluateNotificationRules(closedReadMention, createSettings(), [], NOW)?.ruleId).toBe('preset:closed-or-merged')
+    const expectedMatch = {
+      ruleId: 'preset:closed-or-merged',
+      ruleName: 'Closed / merged',
+      action: 'markDone',
+    }
 
-    const closedUnreadMention = createItem({
-      reason: 'mention',
-      unread: true,
-      enrichment: {
-        state: 'closed',
-        participants: [],
-        fetchedAt: NOW,
-        updatedAt: new Date(NOW).toISOString(),
-      },
+    const autoDismissReasons = [
+      'subscribed',
+      'comment',
+      'author',
+      'team_mention',
+      'review_requested',
+    ] as const
+
+    // Merged & closed PRs and closed issues across subscribed, comment, author, team_mention, review_requested (read & unread)
+    for (const reason of autoDismissReasons) {
+      for (const unread of [true, false]) {
+        expect(
+          evaluateNotificationRules(createEnriched('merged', { subjectKind: 'pull_request', reason, unread }), createSettings(), [], NOW),
+        ).toEqual(expectedMatch)
+        expect(
+          evaluateNotificationRules(createEnriched('closed', { subjectKind: 'pull_request', reason, unread }), createSettings(), [], NOW),
+        ).toEqual(expectedMatch)
+        expect(
+          evaluateNotificationRules(createEnriched('closed', { subjectKind: 'issue', reason, unread }), createSettings(), [], NOW),
+        ).toEqual(expectedMatch)
+      }
+    }
+
+    // Already-read direct mention on closed/merged is auto-dismissed
+    expect(
+      evaluateNotificationRules(createEnriched('closed', { reason: 'mention', unread: false }), createSettings(), [], NOW),
+    ).toEqual(expectedMatch)
+    expect(
+      evaluateNotificationRules(createEnriched('merged', { reason: 'mention', unread: false }), createSettings(), [], NOW),
+    ).toEqual(expectedMatch)
+
+    // Unread direct mention on closed/merged is preserved
+    expect(
+      evaluateNotificationRules(createEnriched('closed', { reason: 'mention', unread: true }), createSettings(), [], NOW),
+    ).toBeNull()
+    expect(
+      evaluateNotificationRules(createEnriched('merged', { reason: 'mention', unread: true }), createSettings(), [], NOW),
+    ).toBeNull()
+
+    // Open / draft items are not dismissed by closedOrMerged
+    expect(
+      evaluateNotificationRules(createEnriched('open', { reason: 'author', unread: true }), createSettings(), [], NOW),
+    ).toBeNull()
+    expect(
+      evaluateNotificationRules(createEnriched('draft', { reason: 'comment', unread: false }), createSettings(), [], NOW),
+    ).toBeNull()
+
+    // Respects pinned bypass, preset toggle, autoDismissEnabled, and dryRun
+    const unreadMergedAuthor = createEnriched('merged', { reason: 'author', unread: true })
+    expect(
+      evaluateNotificationRules({ ...unreadMergedAuthor, pinned: true }, createSettings(), [], NOW),
+    ).toBeNull()
+    const presetDisabled = createSettings({
+      presets: { closedOrMerged: false },
     })
-    expect(evaluateNotificationRules(closedUnreadMention, createSettings(), [], NOW)).toBeNull()
+    expect(
+      evaluateNotificationRules(unreadMergedAuthor, presetDisabled, [], NOW),
+    ).toBeNull()
+    expect(
+      evaluateNotificationRules(unreadMergedAuthor, createSettings({ autoDismissEnabled: false }), [], NOW),
+    ).toBeNull()
+    expect(
+      evaluateNotificationRules(unreadMergedAuthor, createSettings({ dryRun: true }), [], NOW),
+    ).toEqual(expectedMatch)
   })
 
   it('auto-dismisses Renovate and Dependabot PRs when not participating', () => {

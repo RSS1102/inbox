@@ -395,7 +395,7 @@ function formatRuleSummary(rule: CustomRule): string {
           <label class="p-3.5 border panel-border rounded-lg flex cursor-pointer items-center justify-between">
             <div>
               <div class="text-xs font-medium">Closed or merged issues & PRs</div>
-              <div class="text-[11px] text-neutral-500">Dismiss when already read or when you only received it via <code>subscribed</code></div>
+              <div class="text-[11px] text-neutral-500">Dismiss closed or merged notifications unless unread with a direct <code>mention</code></div>
             </div>
             <input
               type="checkbox"
