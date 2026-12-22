@@ -1,13 +1,19 @@
+interface FilterButtonDescriptor {
+  label: string
+  count: number
+}
+
 const COMPACT_BASE_WIDTH = 22
 const COMPACT_GAP = 2
 const LABELED_BASE_WIDTH = 30
 const LABELED_GAP = 4
 const LABEL_CHAR_WIDTH = 6
 const COUNT_DIGIT_WIDTH = 6.2
+const LABEL_FIT_MARGIN = 12
+const FILTER_LABEL_BREAKPOINT = 480
 
 export const TRAY_HORIZONTAL_INSET = 38
 export const TRAY_ITEM_GAP = 2
-export const FILTER_LABEL_BREAKPOINT = 480
 
 function distributeEvenly(itemCount: number, rowCount: number): number[] {
   const base = Math.floor(itemCount / rowCount)
@@ -57,6 +63,25 @@ export function estimateFilterButtonWidth(label: string, count: number, showLabe
     ? LABELED_GAP + digits * COUNT_DIGIT_WIDTH
     : 0
   return Math.ceil(LABELED_BASE_WIDTH + labelWidth + countWidth)
+}
+
+export function shouldShowFilterLabels(
+  items: readonly FilterButtonDescriptor[],
+  containerWidth: number,
+  gap = TRAY_ITEM_GAP,
+): boolean {
+  if (items.length === 0 || containerWidth <= 0)
+    return false
+  if (containerWidth >= FILTER_LABEL_BREAKPOINT - TRAY_HORIZONTAL_INSET)
+    return true
+
+  let totalWidth = items.length > 1
+    ? (items.length - 1) * gap
+    : 0
+  for (const item of items)
+    totalWidth += estimateFilterButtonWidth(item.label, item.count, true)
+
+  return totalWidth + LABEL_FIT_MARGIN <= containerWidth
 }
 
 export function computeBalancedRowCounts(

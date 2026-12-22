@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import type { NotificationItem, RepoGroup, ThemeMode } from '../shared/types'
+import type { NotificationItem, RepoGroup } from '../shared/types'
 import type { UnsubscribeConfirmTarget } from './components/UnsubscribeConfirmModal.vue'
 import { computed, nextTick, onBeforeUnmount, onMounted, shallowRef, useTemplateRef, watch } from 'vue'
 import { doesBrowserRouteMatchItem } from '../shared/leave-refetch'
@@ -62,6 +62,7 @@ const {
   syncNow,
   enrichVisibleItems,
   updateSettings,
+  toggleTheme,
   saveCustomRules,
   setManualToken,
   refreshAuth,
@@ -154,12 +155,6 @@ function onDividerPointerUp(event: PointerEvent): void {
 function onCloseBrowserPage(): void {
   hideHoverPreview()
   void closeBrowserPage()
-}
-
-function cycleTheme(): void {
-  const order: ThemeMode[] = ['system', 'light', 'dark']
-  const next = order[(order.indexOf(settings.value.theme) + 1) % order.length]
-  void updateSettings({ theme: next })
 }
 
 function onBrowserNavigate(action: 'back' | 'forward' | 'reload'): void {
@@ -320,6 +315,7 @@ onBeforeUnmount(() => {
         v-model:search-query="searchQuery"
         :active-tab="activeTab"
         :settings="settings"
+        :resolved-theme="resolvedTheme"
         :auth-status="authStatus"
         :sync-status="syncStatus"
         :update-state="updateState"
@@ -330,7 +326,7 @@ onBeforeUnmount(() => {
         @update-row-display="updateSettings({ rowDisplay: $event })"
         @display-menu-open-change="displayMenuOpen = $event"
         @sync="syncNow($event)"
-        @cycle-theme="cycleTheme"
+        @toggle-theme="toggleTheme"
         @open-settings="settingsOpen = true"
         @install-update="installUpdate"
       />

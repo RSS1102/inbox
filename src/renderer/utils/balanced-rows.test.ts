@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import {
   computeBalancedRowCounts,
   estimateFilterButtonWidth,
-  FILTER_LABEL_BREAKPOINT,
+  shouldShowFilterLabels,
   splitIntoBalancedRows,
   TRAY_HORIZONTAL_INSET,
   TRAY_ITEM_GAP,
@@ -71,6 +71,76 @@ describe('splitIntoBalancedRows', () => {
   })
 })
 
+describe('shouldShowFilterLabels', () => {
+  const twoCategories = [
+    { label: 'All', count: 8 },
+    { label: 'PRs', count: 8 },
+  ]
+
+  const threeRepoCategories = [
+    { label: 'All', count: 8 },
+    { label: 'PRs', count: 7 },
+    { label: 'Issues', count: 1 },
+  ]
+
+  const threeLargeCategories = [
+    { label: 'All', count: 443 },
+    { label: 'PRs', count: 234 },
+    { label: 'Issues', count: 125 },
+  ]
+
+  const fiveCategories = [
+    { label: 'All', count: 443 },
+    { label: 'PRs', count: 234 },
+    { label: 'Issues', count: 125 },
+    { label: 'Security', count: 28 },
+    { label: 'Others', count: 5 },
+  ]
+
+  const modeTabs = [
+    { label: 'Repos', count: 109 },
+    { label: 'Inbox', count: 443 },
+    { label: 'Unread', count: 306 },
+    { label: 'Mentions', count: 108 },
+    { label: 'Active', count: 148 },
+    { label: 'Pinned', count: 0 },
+    { label: 'Dismissed', count: 500 },
+  ]
+
+  it('returns false for empty or unmeasured containers', () => {
+    expect(shouldShowFilterLabels([], 400)).toBe(false)
+    expect(shouldShowFilterLabels(threeRepoCategories, 0)).toBe(false)
+    expect(shouldShowFilterLabels(threeRepoCategories, -10)).toBe(false)
+  })
+
+  it('shows labels for 2–3 category items at 360px sidebar width', () => {
+    const width360 = 360 - TRAY_HORIZONTAL_INSET
+    expect(shouldShowFilterLabels(twoCategories, width360)).toBe(true)
+    expect(shouldShowFilterLabels(threeRepoCategories, width360)).toBe(true)
+    expect(shouldShowFilterLabels(threeLargeCategories, width360)).toBe(true)
+  })
+
+  it('shows labels for 3 small-count categories even at 260px, while hiding when counts overflow', () => {
+    const width260 = 260 - TRAY_HORIZONTAL_INSET
+    expect(shouldShowFilterLabels(threeRepoCategories, width260)).toBe(true)
+    expect(shouldShowFilterLabels(threeLargeCategories, width260)).toBe(false)
+  })
+
+  it('falls back to compact for 5 categories and 7 mode tabs at 360px, and enables labels when wide enough', () => {
+    const width360 = 360 - TRAY_HORIZONTAL_INSET
+    const width465 = 465 - TRAY_HORIZONTAL_INSET
+    const width480 = 480 - TRAY_HORIZONTAL_INSET
+
+    expect(shouldShowFilterLabels(fiveCategories, width360)).toBe(false)
+    expect(shouldShowFilterLabels(fiveCategories, width465)).toBe(true)
+    expect(shouldShowFilterLabels(fiveCategories, width480)).toBe(true)
+
+    expect(shouldShowFilterLabels(modeTabs, width360)).toBe(false)
+    expect(shouldShowFilterLabels(modeTabs, width465)).toBe(false)
+    expect(shouldShowFilterLabels(modeTabs, width480)).toBe(true)
+  })
+})
+
 describe('sidebar filter trays across full 260px–800px resize range', () => {
   const modeTabs = [
     { label: 'Repos', count: 109 },
@@ -100,13 +170,25 @@ describe('sidebar filter trays across full 260px–800px resize range', () => {
     { label: 'Others', count: 5 },
   ]
 
+  const threeCategories = [
+    { label: 'All', count: 8 },
+    { label: 'PRs', count: 7 },
+    { label: 'Issues', count: 1 },
+  ]
+
+  const twoCategories = [
+    { label: 'All', count: 8 },
+    { label: 'PRs', count: 8 },
+  ]
+
   function computeRowsAtSidebarWidth(
     items: readonly { label: string, count: number }[],
     sidebarWidth: number,
   ): number[] {
-    const showLabel = sidebarWidth >= FILTER_LABEL_BREAKPOINT
+    const innerWidth = sidebarWidth - TRAY_HORIZONTAL_INSET
+    const showLabel = shouldShowFilterLabels(items, innerWidth, TRAY_ITEM_GAP)
     const widths = items.map(item => estimateFilterButtonWidth(item.label, item.count, showLabel))
-    return computeBalancedRowCounts(widths, sidebarWidth - TRAY_HORIZONTAL_INSET, TRAY_ITEM_GAP)
+    return computeBalancedRowCounts(widths, innerWidth, TRAY_ITEM_GAP)
   }
 
   it('never produces an orphan row of 1 for mode tabs or category trays from 260px to 800px', () => {
@@ -115,6 +197,8 @@ describe('sidebar filter trays across full 260px–800px resize range', () => {
       sevenCategories,
       fiveCategories,
       fiveCategories.map(item => ({ ...item, count: 4500 })),
+      threeCategories,
+      twoCategories,
     ]
 
     for (const items of scenarios) {
@@ -143,10 +227,14 @@ describe('sidebar filter trays across full 260px–800px resize range', () => {
     expect(computeRowsAtSidebarWidth(modeTabs, 680)).toEqual([7])
   })
 
-  it('handles both 7-item and T41 5-item category trays cleanly', () => {
+  it('handles 2-item, 3-item, 5-item, and 7-item category trays cleanly', () => {
+    expect(computeRowsAtSidebarWidth(twoCategories, 260)).toEqual([2])
+    expect(computeRowsAtSidebarWidth(threeCategories, 260)).toEqual([3])
+    expect(computeRowsAtSidebarWidth(threeCategories, 360)).toEqual([3])
     expect(computeRowsAtSidebarWidth(sevenCategories, 543)).toEqual([4, 3])
     expect(computeRowsAtSidebarWidth(sevenCategories, 680)).toEqual([7])
     expect(computeRowsAtSidebarWidth(fiveCategories, 260)).toEqual([5])
+    expect(computeRowsAtSidebarWidth(fiveCategories, 360)).toEqual([5])
     expect(computeRowsAtSidebarWidth(fiveCategories, 480)).toEqual([5])
     expect(computeRowsAtSidebarWidth(fiveCategories, 543)).toEqual([5])
   })

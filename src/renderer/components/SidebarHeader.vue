@@ -14,7 +14,7 @@ import { APP_TITLE } from '../../shared/constants'
 import { formatRateLimitResetLabel, formatResetCountdown, isRateLimitError } from '../../shared/rate-limit'
 import {
   estimateFilterButtonWidth,
-  FILTER_LABEL_BREAKPOINT,
+  shouldShowFilterLabels,
   splitIntoBalancedRows,
   TRAY_HORIZONTAL_INSET,
   TRAY_ITEM_GAP,
@@ -53,6 +53,7 @@ interface Props {
   subjectType: SubjectTypeFilter
   searchQuery: string
   settings: AppSettings
+  resolvedTheme: 'light' | 'dark'
   authStatus: AuthStatus
   syncStatus: SyncStatus
   updateState: UpdateState
@@ -68,7 +69,7 @@ interface Emits {
   (e: 'updateRowDisplay', rowDisplay: RowDisplaySettings): void
   (e: 'displayMenuOpenChange', open: boolean): void
   (e: 'sync', force?: boolean): void
-  (e: 'cycleTheme'): void
+  (e: 'toggleTheme'): void
   (e: 'openSettings'): void
   (e: 'installUpdate'): void
 }
@@ -184,12 +185,27 @@ const visibleSubjectOptions = computed<SubjectTypeOption[]>(() => {
   )
 })
 
-const showFilterLabels = computed(() => headerWidth.value >= FILTER_LABEL_BREAKPOINT)
 const trayInnerWidth = computed(() => Math.max(0, headerWidth.value - TRAY_HORIZONTAL_INSET))
+
+const showFilterTabLabels = computed(() => {
+  const items = FILTER_TABS.map(tab => ({
+    label: tab.label,
+    count: props.counts[tab.id],
+  }))
+  return shouldShowFilterLabels(items, trayInnerWidth.value, TRAY_ITEM_GAP)
+})
+
+const showSubjectLabels = computed(() => {
+  const items = visibleSubjectOptions.value.map(option => ({
+    label: option.label,
+    count: props.subjectTypeCounts[option.id],
+  }))
+  return shouldShowFilterLabels(items, trayInnerWidth.value, TRAY_ITEM_GAP)
+})
 
 const filterTabRows = computed<FilterTabOption[][]>(() => {
   const widths = FILTER_TABS.map(tab =>
-    estimateFilterButtonWidth(tab.label, props.counts[tab.id], showFilterLabels.value),
+    estimateFilterButtonWidth(tab.label, props.counts[tab.id], showFilterTabLabels.value),
   )
   return splitIntoBalancedRows(FILTER_TABS, widths, trayInnerWidth.value, TRAY_ITEM_GAP)
 })
@@ -197,17 +213,24 @@ const filterTabRows = computed<FilterTabOption[][]>(() => {
 const subjectOptionRows = computed<SubjectTypeOption[][]>(() => {
   const options = visibleSubjectOptions.value
   const widths = options.map(option =>
-    estimateFilterButtonWidth(option.label, props.subjectTypeCounts[option.id], showFilterLabels.value),
+    estimateFilterButtonWidth(option.label, props.subjectTypeCounts[option.id], showSubjectLabels.value),
   )
   return splitIntoBalancedRows(options, widths, trayInnerWidth.value, TRAY_ITEM_GAP)
 })
 
 const themeIcon = computed(() => {
-  if (props.settings.theme === 'dark')
-    return 'i-lucide-moon'
-  if (props.settings.theme === 'light')
-    return 'i-lucide-sun'
-  return 'i-lucide-monitor'
+  return props.resolvedTheme === 'dark'
+    ? 'i-lucide-moon'
+    : 'i-lucide-sun'
+})
+
+const themeTooltip = computed(() => {
+  const action = props.resolvedTheme === 'dark'
+    ? 'Switch to light mode'
+    : 'Switch to dark mode'
+  return props.settings.theme === 'system'
+    ? `${action} (follows system)`
+    : action
 })
 
 const isSyncActive = computed(() => props.syncStatus.syncing || props.syncStatus.enriching)
@@ -400,30 +423,6 @@ defineExpose({ focusSearch })
       </div>
 
       <div class="app-no-drag flex shrink-0 gap-0.5 items-center">
-        <span
-          v-if="syncStatusText"
-          role="status"
-          aria-live="polite"
-          class="text-[11px] text-sky-700 leading-tight font-medium mr-1 px-1.5 py-0.5 rounded-full bg-sky-500/12 max-w-[110px] hidden truncate tabular-nums dark:text-sky-300 dark:bg-sky-400/15 @[360px]:max-w-[130px] @[420px]:max-w-[180px] @[320px]:inline"
-          :title="syncStatusTooltip"
-        >
-          {{ syncStatusText }}
-        </span>
-
-        <span
-          v-else-if="hasSyncError"
-          role="alert"
-          class="text-[11px] text-red-700 leading-tight font-medium mr-1 px-1.5 py-0.5 rounded-full bg-red-500/12 gap-1 max-w-[84px] hidden items-center tabular-nums dark:text-red-300 dark:bg-red-400/15 @[300px]:inline-flex @[360px]:max-w-[130px] @[420px]:max-w-[180px]"
-          :title="errorTooltip"
-        >
-          <span class="i-lucide-alert-circle text-xs shrink-0" aria-hidden="true" />
-          <template v-if="resetCountdownLabel">
-            <span class="truncate @[360px]:hidden">{{ compactResetCountdown }}</span>
-            <span class="hidden truncate @[360px]:inline">{{ resetCountdownLabel }}</span>
-          </template>
-          <span v-else class="truncate">{{ inlineErrorLabel }}</span>
-        </span>
-
         <button
           v-if="hasUpdateIndicator && !syncStatusText && !hasSyncError"
           type="button"
@@ -441,30 +440,83 @@ defineExpose({ focusSearch })
         </button>
 
         <button
+          v-if="syncStatusText"
           type="button"
-          class="icon-btn"
-          :class="hasSyncError ? 'bg-red-500/10 text-red-600! hover:bg-red-500/15! hover:text-red-700! dark:text-red-400! dark:hover:bg-red-500/20! dark:hover:text-red-300!' : ''"
+          class="text-[11px] text-sky-700 leading-tight font-medium px-1.5 border-0 rounded-full bg-sky-500/8 inline-flex h-6 transition-colors items-center tabular-nums dark:text-sky-300 @[320px]:pl-2 @[320px]:pr-1.5 focus-visible:outline-none dark:bg-sky-400/10 @[320px]:gap-1.25 disabled:cursor-default focus-visible:ring-2 focus-visible:ring-sky-500/70"
+          :class="!syncStatus.syncing && authStatus.configured
+            ? 'cursor-pointer hover:bg-sky-500/14 dark:hover:bg-sky-400/16'
+            : ''"
           :title="syncButtonTooltip"
           :aria-label="syncButtonTooltip"
           :disabled="syncStatus.syncing || !authStatus.configured"
           @click="emit('sync', $event.shiftKey)"
         >
           <span
-            class="i-lucide-refresh-cw text-xs"
-            :class="isSyncActive ? 'animate-spin text-sky-600 dark:text-sky-400' : ''"
+            role="status"
+            aria-live="polite"
+            class="max-w-[100px] hidden truncate @[360px]:max-w-[130px] @[420px]:max-w-[180px] @[320px]:inline"
+          >
+            {{ syncStatusText }}
+          </span>
+          <span
+            class="i-lucide-refresh-cw text-xs shrink-0 animate-spin"
             aria-hidden="true"
           />
         </button>
 
         <button
+          v-else-if="hasSyncError"
+          type="button"
+          class="text-[11px] text-red-700 leading-tight font-medium px-1.5 border-0 rounded-full bg-red-500/8 inline-flex h-6 cursor-pointer transition-colors items-center tabular-nums dark:text-red-300 @[300px]:pl-2 @[300px]:pr-1.5 focus-visible:outline-none dark:bg-red-400/10 hover:bg-red-500/14 disabled:opacity-40 @[300px]:gap-1.25 disabled:pointer-events-none focus-visible:ring-2 focus-visible:ring-sky-500/70 dark:hover:bg-red-400/16"
+          :title="syncButtonTooltip"
+          :aria-label="syncButtonTooltip"
+          :disabled="syncStatus.syncing || !authStatus.configured"
+          @click="emit('sync', $event.shiftKey)"
+        >
+          <span
+            role="alert"
+            class="gap-1 max-w-[84px] hidden items-center @[300px]:inline-flex @[360px]:max-w-[130px] @[420px]:max-w-[180px]"
+          >
+            <span class="i-lucide-alert-circle text-xs shrink-0" aria-hidden="true" />
+            <template v-if="resetCountdownLabel">
+              <span class="truncate @[360px]:hidden">{{ compactResetCountdown }}</span>
+              <span class="hidden truncate @[360px]:inline">{{ resetCountdownLabel }}</span>
+            </template>
+            <span v-else class="truncate">{{ inlineErrorLabel }}</span>
+          </span>
+          <span
+            class="i-lucide-refresh-cw text-xs shrink-0"
+            aria-hidden="true"
+          />
+        </button>
+
+        <button
+          v-else
           type="button"
           class="icon-btn"
-          :title="`Theme: ${settings.theme}`"
-          :aria-label="`Theme: ${settings.theme}`"
-          @click="emit('cycleTheme')"
+          :title="syncButtonTooltip"
+          :aria-label="syncButtonTooltip"
+          :disabled="syncStatus.syncing || !authStatus.configured"
+          @click="emit('sync', $event.shiftKey)"
+        >
+          <span class="i-lucide-refresh-cw text-xs" aria-hidden="true" />
+        </button>
+
+        <button
+          type="button"
+          class="icon-btn"
+          :title="themeTooltip"
+          :aria-label="themeTooltip"
+          @click="emit('toggleTheme')"
         >
           <span class="text-xs" :class="themeIcon" aria-hidden="true" />
         </button>
+
+        <RowDisplayMenu
+          :row-display="settings.rowDisplay"
+          @update="emit('updateRowDisplay', $event)"
+          @open-change="emit('displayMenuOpenChange', $event)"
+        />
 
         <button
           type="button"
@@ -485,36 +537,28 @@ defineExpose({ focusSearch })
     </div>
 
     <div class="px-4 pb-2">
-      <div class="flex gap-1.5 items-center">
-        <div class="flex flex-1 min-w-0 items-center relative">
-          <span class="i-lucide-search text-xs text-neutral-500 pointer-events-none left-2.5 absolute dark:text-neutral-400" aria-hidden="true" />
-          <input
-            ref="searchInput"
-            :value="searchQuery"
-            type="text"
-            aria-label="Filter notifications"
-            placeholder="Filter by repo, title, #number… (/)"
-            class="text-xs text-neutral-800 py-1 pl-7.5 pr-6 outline-none border panel-border rounded-md bg-white w-full dark:text-neutral-100 placeholder:text-neutral-500 focus:border-sky-500 dark:bg-neutral-900 focus-visible:ring-2 focus-visible:ring-sky-500/70 dark:placeholder:text-neutral-400"
-            @input="emit('update:searchQuery', ($event.target as HTMLInputElement).value)"
-            @keydown.escape="onSearchEscape"
-          >
-          <button
-            v-if="searchQuery"
-            type="button"
-            class="icon-btn right-1 absolute p-0.5!"
-            aria-label="Clear search"
-            title="Clear search (Esc)"
-            @click="emit('update:searchQuery', '')"
-          >
-            <span class="i-lucide-x text-xs" aria-hidden="true" />
-          </button>
-        </div>
-
-        <RowDisplayMenu
-          :row-display="settings.rowDisplay"
-          @update="emit('updateRowDisplay', $event)"
-          @open-change="emit('displayMenuOpenChange', $event)"
-        />
+      <div class="flex items-center relative">
+        <span class="i-lucide-search text-xs text-neutral-500 pointer-events-none left-2.5 absolute dark:text-neutral-400" aria-hidden="true" />
+        <input
+          ref="searchInput"
+          :value="searchQuery"
+          type="text"
+          aria-label="Filter notifications"
+          placeholder="Filter by repo, title, #number… (/)"
+          class="text-xs text-neutral-800 py-1 pl-7.5 pr-6 outline-none border panel-border rounded-md bg-white w-full dark:text-neutral-100 placeholder:text-neutral-500 focus:border-sky-500 dark:bg-neutral-900 focus-visible:ring-2 focus-visible:ring-sky-500/70 dark:placeholder:text-neutral-400"
+          @input="emit('update:searchQuery', ($event.target as HTMLInputElement).value)"
+          @keydown.escape="onSearchEscape"
+        >
+        <button
+          v-if="searchQuery"
+          type="button"
+          class="icon-btn right-1 absolute p-0.5!"
+          aria-label="Clear search"
+          title="Clear search (Esc)"
+          @click="emit('update:searchQuery', '')"
+        >
+          <span class="i-lucide-x text-xs" aria-hidden="true" />
+        </button>
       </div>
 
       <div
@@ -531,10 +575,13 @@ defineExpose({ focusSearch })
             v-for="tab in row"
             :key="tab.id"
             type="button"
-            class="text-[11px] font-medium px-0.75 py-1 border-0 rounded-md flex flex-auto gap-0.5 min-w-0 cursor-pointer transition-colors items-center justify-center @[480px]:px-1.5 focus-visible:outline-none @[480px]:gap-1 focus-visible:ring-2 focus-visible:ring-sky-500/70"
-            :class="activeTab === tab.id
-              ? 'bg-white text-neutral-900 shadow-xs dark:bg-neutral-800 dark:text-neutral-50'
-              : 'bg-transparent text-neutral-600 hover:text-neutral-900 dark:text-neutral-400 dark:hover:text-neutral-100'"
+            class="text-[11px] font-medium py-1 border-0 rounded-md flex flex-auto min-w-0 cursor-pointer transition-colors items-center justify-center focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500/70"
+            :class="[
+              showFilterTabLabels ? 'px-1.5 gap-1' : 'px-0.75 gap-0.5',
+              activeTab === tab.id
+                ? 'bg-white text-neutral-900 shadow-xs dark:bg-neutral-800 dark:text-neutral-50'
+                : 'bg-transparent text-neutral-600 hover:text-neutral-900 dark:text-neutral-400 dark:hover:text-neutral-100',
+            ]"
             :title="getTabTooltip(tab)"
             :aria-label="getTabTooltip(tab)"
             :aria-pressed="activeTab === tab.id"
@@ -545,7 +592,7 @@ defineExpose({ focusSearch })
               :class="[tab.icon, activeTab === tab.id ? tab.activeIconClass : '']"
               aria-hidden="true"
             />
-            <span class="hidden truncate @[480px]:inline">
+            <span v-if="showFilterTabLabels" class="truncate">
               {{ tab.label }}
             </span>
             <span
@@ -573,10 +620,13 @@ defineExpose({ focusSearch })
             v-for="option in row"
             :key="option.id"
             type="button"
-            class="text-[11px] font-medium px-0.75 py-1 border-0 rounded-md flex flex-auto gap-0.5 min-w-0 cursor-pointer transition-colors items-center justify-center @[480px]:px-1.5 focus-visible:outline-none @[480px]:gap-1 focus-visible:ring-2 focus-visible:ring-sky-500/70"
-            :class="subjectType === option.id
-              ? 'bg-white text-neutral-900 shadow-xs dark:bg-neutral-800 dark:text-neutral-50'
-              : 'bg-transparent text-neutral-600 hover:text-neutral-900 dark:text-neutral-400 dark:hover:text-neutral-100'"
+            class="text-[11px] font-medium py-1 border-0 rounded-md flex flex-auto min-w-0 cursor-pointer transition-colors items-center justify-center focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500/70"
+            :class="[
+              showSubjectLabels ? 'px-1.5 gap-1' : 'px-0.75 gap-0.5',
+              subjectType === option.id
+                ? 'bg-white text-neutral-900 shadow-xs dark:bg-neutral-800 dark:text-neutral-50'
+                : 'bg-transparent text-neutral-600 hover:text-neutral-900 dark:text-neutral-400 dark:hover:text-neutral-100',
+            ]"
             :title="`${option.title} (${subjectTypeCounts[option.id]})`"
             :aria-label="`${option.title} (${subjectTypeCounts[option.id]})`"
             :aria-pressed="subjectType === option.id"
@@ -587,7 +637,7 @@ defineExpose({ focusSearch })
               :class="[option.icon, subjectType === option.id ? option.iconClass : '']"
               aria-hidden="true"
             />
-            <span class="hidden truncate @[480px]:inline">
+            <span v-if="showSubjectLabels" class="truncate">
               {{ option.label }}
             </span>
             <span

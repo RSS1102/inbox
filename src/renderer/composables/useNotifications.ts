@@ -11,6 +11,7 @@ import type {
   RepoGroup,
   SubjectTypeFilter,
   SyncStatus,
+  ThemeMode,
   UpdateState,
 } from '../../shared/types'
 import { computed, onBeforeUnmount, onMounted, shallowRef, watch } from 'vue'
@@ -69,6 +70,7 @@ export function useNotifications() {
     canGoForward: false,
   })
   const resolvedTheme = shallowRef<'light' | 'dark'>('light')
+  const lastKnownSystemTheme = shallowRef<'light' | 'dark' | null>(null)
   const defaultHasTrafficLights = detectMacPlatform()
   const hasTrafficLights = shallowRef(defaultHasTrafficLights)
 
@@ -333,6 +335,39 @@ export function useNotifications() {
   function applyDocumentTheme(theme: 'light' | 'dark'): void {
     resolvedTheme.value = theme
     document.documentElement.classList.toggle('dark', theme === 'dark')
+  }
+
+  watch(
+    [
+      ready,
+      () => settings.value.theme,
+      resolvedTheme,
+    ],
+    ([isReady, theme, resolved]) => {
+      if (isReady && theme === 'system')
+        lastKnownSystemTheme.value = resolved
+    },
+  )
+
+  function getSystemTheme(): 'light' | 'dark' {
+    if (lastKnownSystemTheme.value !== null)
+      return lastKnownSystemTheme.value
+    if (typeof window !== 'undefined' && typeof window.matchMedia === 'function') {
+      return window.matchMedia('(prefers-color-scheme: dark)').matches
+        ? 'dark'
+        : 'light'
+    }
+    return 'light'
+  }
+
+  function toggleTheme(): void {
+    const nextTheme: 'light' | 'dark' = resolvedTheme.value === 'dark'
+      ? 'light'
+      : 'dark'
+    const target: ThemeMode = nextTheme === getSystemTheme()
+      ? 'system'
+      : nextTheme
+    void updateSettings({ theme: target })
   }
 
   function selectTab(tab: FilterTab): void {
@@ -713,6 +748,7 @@ export function useNotifications() {
     syncNow,
     enrichVisibleItems,
     updateSettings,
+    toggleTheme,
     saveCustomRules,
     setManualToken,
     refreshAuth,

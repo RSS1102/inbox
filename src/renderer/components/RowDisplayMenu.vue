@@ -6,6 +6,7 @@ import {
   DEFAULT_ROW_DISPLAY_SETTINGS,
   ROW_DISPLAY_OPTIONS,
 } from '../../shared/row-display'
+import ToggleSwitch from './ToggleSwitch.vue'
 
 interface Props {
   rowDisplay: RowDisplaySettings
@@ -21,6 +22,43 @@ const emit = defineEmits<Emits>()
 
 const MENU_ID = 'row-display-menu'
 const MENU_ITEM_SELECTOR = '[role="menuitemcheckbox"], [role="menuitem"]'
+
+// Keep icon classes literally inside src/renderer so UnoCSS emits every icon.
+const ROW_DISPLAY_ITEM_OVERRIDES: Record<RowDisplayField, { icon: string, description?: string }> = {
+  author: {
+    icon: 'i-lucide-user',
+  },
+  authorAssociation: {
+    icon: 'i-lucide-badge-check',
+    description: 'Owner, Member, Collaborator, First-time',
+  },
+  labels: {
+    icon: 'i-lucide-tag',
+  },
+  reactions: {
+    icon: 'i-lucide-smile',
+  },
+  ciStatus: {
+    icon: 'i-lucide-circle-check-big',
+  },
+  reviewStatus: {
+    icon: 'i-lucide-git-pull-request',
+    description: 'Approved, Changes requested',
+  },
+  diffStats: {
+    icon: 'i-lucide-file-diff',
+  },
+  comments: {
+    icon: 'i-lucide-message-square',
+  },
+}
+
+const displayOptions = ROW_DISPLAY_OPTIONS.map(option => ({
+  key: option.key,
+  label: option.label,
+  description: ROW_DISPLAY_ITEM_OVERRIDES[option.key].description ?? option.description,
+  icon: ROW_DISPLAY_ITEM_OVERRIDES[option.key].icon,
+}))
 
 const rootRef = useTemplateRef<HTMLDivElement>('rootRef')
 const triggerRef = useTemplateRef<HTMLButtonElement>('triggerRef')
@@ -192,20 +230,12 @@ onBeforeUnmount(() => {
       :aria-controls="MENU_ID"
       :aria-label="triggerLabel"
       :title="triggerLabel"
-      class="px-1.5 border rounded-md inline-flex gap-1 h-[26px] cursor-pointer transition-colors items-center justify-center focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500/70"
-      :class="open || enabledCount > 0
-        ? 'border-sky-500/45 bg-sky-500/10 text-sky-700 hover:bg-sky-500/15 dark:border-sky-400/40 dark:bg-sky-400/12 dark:text-sky-300 dark:hover:bg-sky-400/20'
-        : 'panel-border bg-white text-neutral-600 hover:bg-neutral-100 hover:text-neutral-900 dark:bg-neutral-900 dark:text-neutral-400 dark:hover:bg-neutral-800 dark:hover:text-neutral-100'"
+      class="icon-btn"
+      :class="open ? 'bg-neutral-200/70 text-neutral-900 dark:bg-neutral-800 dark:text-neutral-100' : ''"
       @click="toggleMenu"
       @keydown="onTriggerKeyDown"
     >
-      <span class="i-lucide-eye text-xs shrink-0" aria-hidden="true" />
-      <span
-        v-if="enabledCount > 0"
-        class="text-[10px] leading-none font-semibold tabular-nums"
-      >
-        {{ enabledCount }}
-      </span>
+      <span class="i-lucide-eye text-xs" aria-hidden="true" />
     </button>
 
     <div
@@ -214,18 +244,18 @@ onBeforeUnmount(() => {
       ref="menuRef"
       role="menu"
       aria-label="Row display options"
-      class="mt-1.5 border panel-border rounded-lg bg-white max-w-[calc(100cqi-2rem)] w-[236px] shadow-lg right-0 top-full absolute z-30 overflow-hidden dark:bg-[#161b22]"
+      class="mt-1.5 border border-neutral-200/90 rounded-xl bg-white max-w-[calc(100cqi-3rem)] w-[276px] ring-1 ring-black/5 shadow-black/10 shadow-xl right-0 top-full absolute z-30 overflow-hidden dark:border-neutral-700/70 dark:bg-[#161b22] dark:ring-white/6 dark:shadow-black/45"
       @keydown="onMenuKeyDown"
     >
-      <div class="px-2.5 py-1.5 border-b panel-border bg-neutral-50/80 flex gap-2 items-center justify-between dark:bg-[#0d1117]/80">
-        <span class="text-[11px] text-neutral-700 font-semibold dark:text-neutral-200">
+      <div class="px-3 py-2 border-b border-neutral-200/80 bg-neutral-50/70 flex gap-2 items-center justify-between dark:border-neutral-800 dark:bg-[#0d1117]/60">
+        <span class="text-[11px] text-neutral-700 tracking-tight font-semibold dark:text-neutral-200">
           Row display
         </span>
         <button
           v-if="enabledCount > 0"
           type="button"
           role="menuitem"
-          class="text-[10.5px] text-neutral-600 font-medium px-1.5 py-0.5 border-0 rounded bg-transparent inline-flex gap-1 cursor-pointer transition-colors items-center dark:text-neutral-400 hover:text-neutral-900 focus-visible:outline-none hover:bg-neutral-200/70 focus-visible:ring-2 focus-visible:ring-sky-500/70 dark:hover:text-neutral-100 dark:hover:bg-neutral-800"
+          class="text-[10.5px] text-neutral-500 font-medium px-1.5 py-0.5 border-0 rounded-md bg-transparent inline-flex gap-1 cursor-pointer transition-colors items-center dark:text-neutral-400 hover:text-neutral-900 focus-visible:outline-none focus-visible:bg-neutral-200/70 hover:bg-neutral-200/70 focus-visible:ring-1 focus-visible:ring-neutral-400/50 dark:hover:text-neutral-100 dark:focus-visible:bg-neutral-800 dark:hover:bg-neutral-800"
           @click="resetAll"
         >
           <span class="i-lucide-rotate-ccw text-[10px]" aria-hidden="true" />
@@ -233,48 +263,41 @@ onBeforeUnmount(() => {
         </button>
       </div>
 
-      <div class="p-1 max-h-[min(360px,calc(100vh-110px))] overflow-y-auto space-y-0.5">
+      <div class="p-1.5 max-h-[min(390px,calc(100vh-110px))] overflow-y-auto space-y-0.5">
         <button
-          v-for="option in ROW_DISPLAY_OPTIONS"
+          v-for="option in displayOptions"
           :key="option.key"
           type="button"
           role="menuitemcheckbox"
           :aria-checked="rowDisplay[option.key]"
-          class="px-2 py-1.25 text-left border-0 rounded-md bg-transparent flex gap-2 w-full cursor-pointer transition-colors items-center focus-visible:outline-none focus-visible:bg-neutral-100 hover:bg-neutral-100 focus-visible:ring-2 focus-visible:ring-sky-500/70 dark:focus-visible:bg-neutral-800/80 dark:hover:bg-neutral-800/80"
+          class="px-2 py-1.5 text-left border-0 rounded-lg bg-transparent flex gap-2.5 w-full cursor-pointer transition-colors items-center focus-visible:outline-none focus-visible:bg-neutral-100 hover:bg-neutral-100/90 focus-visible:ring-1 focus-visible:ring-neutral-300/80 focus-visible:ring-inset dark:focus-visible:bg-neutral-800/75 dark:hover:bg-neutral-800/70 dark:focus-visible:ring-neutral-600/70"
           @click="toggleField(option.key)"
         >
           <span
-            class="text-xs shrink-0"
+            class="text-[13px] shrink-0 transition-colors"
             :class="[
               option.icon,
               rowDisplay[option.key]
                 ? 'text-sky-600 dark:text-sky-400'
-                : 'text-neutral-500 dark:text-neutral-400',
+                : 'text-neutral-400 dark:text-neutral-500',
             ]"
             aria-hidden="true"
           />
 
           <span class="flex-1 min-w-0">
-            <span class="text-[11.5px] text-neutral-800 leading-tight font-medium block truncate dark:text-neutral-100">
+            <span class="text-[12px] text-neutral-800 leading-snug font-medium block truncate dark:text-neutral-100">
               {{ option.label }}
             </span>
-            <span class="text-[10px] text-neutral-500 leading-tight block truncate dark:text-neutral-400">
+            <span class="text-[10.5px] text-neutral-500 leading-snug block truncate dark:text-neutral-400">
               {{ option.description }}
             </span>
           </span>
 
-          <span
-            aria-hidden="true"
-            class="border rounded flex shrink-0 h-3.5 w-3.5 transition-colors items-center justify-center"
-            :class="rowDisplay[option.key]
-              ? 'border-sky-600 bg-sky-600 text-white dark:border-sky-500 dark:bg-sky-500'
-              : 'border-neutral-300 bg-white dark:border-neutral-600 dark:bg-neutral-900'"
-          >
-            <span
-              v-if="rowDisplay[option.key]"
-              class="i-lucide-check text-[10px]"
-            />
-          </span>
+          <ToggleSwitch
+            :model-value="rowDisplay[option.key]"
+            size="sm"
+            decorative
+          />
         </button>
       </div>
     </div>
