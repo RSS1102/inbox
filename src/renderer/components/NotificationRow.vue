@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import type { ActorInfo, AppSettings, NotificationItem, ReactionCounts } from '../../shared/types'
+import type { ActorInfo, AppSettings, NotificationItem, NotificationReason, ReactionCounts } from '../../shared/types'
 import { computed } from 'vue'
 import { REACTION_EMOJI, REASON_META } from '../../shared/constants'
 import { formatRelativeTime } from '../../shared/filter'
@@ -22,44 +22,67 @@ interface Emits {
 const props = defineProps<Props>()
 const emit = defineEmits<Emits>()
 
+const REASON_BADGE_CLASSES: Record<NotificationReason, string> = {
+  review_requested: 'bg-amber-500/12 text-amber-700 dark:text-amber-300',
+  approval_requested: 'bg-amber-500/12 text-amber-700 dark:text-amber-300',
+  access_requested: 'bg-amber-500/12 text-amber-700 dark:text-amber-300',
+  mention: 'bg-emerald-500/12 text-emerald-700 dark:text-emerald-300',
+  team_mention: 'bg-teal-500/12 text-teal-700 dark:text-teal-300',
+  assigned: 'bg-sky-500/12 text-sky-700 dark:text-sky-300',
+  author: 'bg-violet-500/12 text-violet-700 dark:text-violet-300',
+  comment: 'bg-indigo-500/10 text-indigo-600 dark:text-indigo-300',
+  review_submitted: 'bg-purple-500/12 text-purple-700 dark:text-purple-300',
+  security_alert: 'bg-red-500/12 text-red-700 dark:text-red-300',
+  merge_blocked: 'bg-rose-500/12 text-rose-700 dark:text-rose-300',
+  ci_activity: 'bg-orange-500/12 text-orange-700 dark:text-orange-300',
+  state_change: 'bg-fuchsia-500/12 text-fuchsia-700 dark:text-fuchsia-300',
+  invitation: 'bg-blue-500/12 text-blue-700 dark:text-blue-300',
+  starred: 'bg-yellow-500/12 text-yellow-700 dark:text-yellow-300',
+  manual: 'bg-neutral-500/12 text-neutral-600 dark:text-neutral-300',
+  followed: 'bg-neutral-500/12 text-neutral-600 dark:text-neutral-300',
+  subscribed: '',
+  unknown: 'bg-neutral-500/12 text-neutral-600 dark:text-neutral-300',
+}
+
 const stateIcon = computed(() => {
   const kind = props.item.subjectKind
   const state = props.item.enrichment?.state ?? 'unknown'
 
   if (kind === 'pull_request') {
     if (state === 'merged')
-      return { icon: 'i-octicon-git-merge-16', color: 'text-purple-500' }
+      return { icon: 'i-octicon-git-merge-16', color: 'text-purple-600 dark:text-purple-400' }
     if (state === 'closed')
-      return { icon: 'i-octicon-git-pull-request-closed-16', color: 'text-red-500' }
+      return { icon: 'i-octicon-git-pull-request-closed-16', color: 'text-red-600 dark:text-red-400' }
     if (state === 'draft')
-      return { icon: 'i-octicon-git-pull-request-draft-16', color: 'text-neutral-400' }
-    return { icon: 'i-octicon-git-pull-request-16', color: 'text-emerald-500' }
+      return { icon: 'i-octicon-git-pull-request-draft-16', color: 'text-neutral-500 dark:text-neutral-400' }
+    return { icon: 'i-octicon-git-pull-request-16', color: 'text-emerald-600 dark:text-emerald-400' }
   }
   if (kind === 'issue') {
     if (state === 'closed')
-      return { icon: 'i-octicon-issue-closed-16', color: 'text-purple-500' }
-    return { icon: 'i-octicon-issue-opened-16', color: 'text-emerald-500' }
+      return { icon: 'i-octicon-issue-closed-16', color: 'text-purple-600 dark:text-purple-400' }
+    return { icon: 'i-octicon-issue-opened-16', color: 'text-emerald-600 dark:text-emerald-400' }
   }
   if (kind === 'discussion') {
     return {
       icon: 'i-octicon-comment-discussion-16',
       color: state === 'closed'
-        ? 'text-neutral-400'
-        : 'text-emerald-500',
+        ? 'text-neutral-500 dark:text-neutral-400'
+        : 'text-emerald-600 dark:text-emerald-400',
     }
   }
   if (kind === 'release')
-    return { icon: 'i-octicon-tag-16', color: 'text-sky-500' }
+    return { icon: 'i-octicon-tag-16', color: 'text-sky-600 dark:text-sky-400' }
   if (kind === 'commit')
-    return { icon: 'i-octicon-git-commit-16', color: 'text-neutral-500' }
+    return { icon: 'i-octicon-git-commit-16', color: 'text-neutral-500 dark:text-neutral-400' }
   if (kind === 'check_suite')
-    return { icon: 'i-octicon-workflow-16', color: 'text-neutral-500' }
+    return { icon: 'i-octicon-workflow-16', color: 'text-neutral-500 dark:text-neutral-400' }
   if (kind === 'security_alert')
-    return { icon: 'i-octicon-shield-16', color: 'text-red-500' }
-  return { icon: 'i-octicon-bell-16', color: 'text-neutral-400' }
+    return { icon: 'i-octicon-shield-16', color: 'text-red-600 dark:text-red-400' }
+  return { icon: 'i-octicon-bell-16', color: 'text-neutral-500 dark:text-neutral-400' }
 })
 
 const reasonMeta = computed(() => REASON_META[props.item.reason] ?? REASON_META.unknown)
+const reasonBadgeClass = computed(() => REASON_BADGE_CLASSES[props.item.reason] ?? REASON_BADGE_CLASSES.unknown)
 
 const REACTION_KEYS = Object.keys(REACTION_EMOJI) as Array<keyof ReactionCounts>
 
@@ -92,11 +115,11 @@ const notableReactions = computed(() => {
 })
 
 const subjectNumber = computed(() => resolveSubjectNumber(props.item))
+const showInlineSubjectNumber = computed(() => Boolean(subjectNumber.value) && (props.hideRepo || !props.settings.hideIssueNumber))
 const relativeTime = computed(() => formatRelativeTime(props.item.updatedAt))
 
 const hasMetadataRow = computed(() => {
   return !props.hideRepo
-    || Boolean(subjectNumber.value)
     || !reasonMeta.value.hidden
     || props.item.pinned
     || Boolean(props.item.dryRunMatch)
@@ -132,11 +155,9 @@ const hasMetadataRow = computed(() => {
         >
           <span>{{ item.title }}</span>
           <span
-            v-if="!hideRepo && !settings.hideIssueNumber && subjectNumber"
-            class="text-neutral-400 font-normal ml-1 tabular-nums"
-          >
-            #{{ subjectNumber }}
-          </span>
+            v-if="showInlineSubjectNumber"
+            class="text-neutral-400 font-normal ml-1 whitespace-nowrap tabular-nums dark:text-neutral-500"
+          >#{{ subjectNumber }}</span>
         </p>
 
         <span class="text-[11px] text-neutral-400 mt-0.5 shrink-0 tabular-nums group-focus-within:opacity-0 group-hover:opacity-0">
@@ -182,19 +203,18 @@ const hasMetadataRow = computed(() => {
         class="text-[11px] text-neutral-500 mt-1 flex flex-wrap gap-1.5 items-center dark:text-neutral-400"
       >
         <span v-if="!hideRepo" class="max-w-44 truncate">{{ item.repoFullName }}</span>
-        <span v-else-if="subjectNumber" class="tabular-nums">#{{ subjectNumber }}</span>
 
         <span
           v-if="!reasonMeta.hidden"
-          class="text-[10px] leading-none font-medium px-1.25 py-0.25 rounded"
-          :class="reasonMeta.colorClass"
+          class="text-[11px] leading-tight font-medium px-1.5 py-px rounded"
+          :class="reasonBadgeClass"
         >
           {{ reasonMeta.label }}
         </span>
 
         <span
           v-if="item.pinned"
-          class="text-[10px] text-amber-600 px-1 py-0.25 rounded bg-amber-500/12 inline-flex gap-0.5 items-center dark:text-amber-400"
+          class="text-[11px] text-amber-700 leading-tight font-medium px-1.5 py-px rounded bg-amber-500/12 inline-flex gap-0.5 items-center dark:text-amber-300"
         >
           <span class="i-lucide-pin text-[10px]" />
           pinned
@@ -202,7 +222,7 @@ const hasMetadataRow = computed(() => {
 
         <span
           v-if="item.dryRunMatch"
-          class="text-[10px] text-orange-600 px-1.25 py-0.25 rounded bg-orange-500/15 dark:text-orange-400"
+          class="text-[11px] text-orange-700 leading-tight font-medium px-1.5 py-px rounded bg-orange-500/15 dark:text-orange-300"
           :title="`Dry-run match: ${item.dryRunMatch.ruleName} (${item.dryRunMatch.action})`"
         >
           noise: {{ item.dryRunMatch.ruleName }}
