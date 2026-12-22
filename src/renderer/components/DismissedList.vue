@@ -16,10 +16,10 @@ const emit = defineEmits<Emits>()
 </script>
 
 <template>
-  <div class="flex flex-1 flex-col overflow-hidden">
+  <div class="flex flex-1 flex-col min-h-0 overflow-hidden">
     <div
       v-if="entries.length > 0"
-      class="text-[11px] text-neutral-500 px-3 py-1.5 border-b border-neutral-200/70 flex items-center justify-between dark:border-neutral-800/70"
+      class="text-[11px] text-neutral-500 px-3 py-1.5 border-b border-neutral-200/70 flex shrink-0 items-center justify-between dark:border-neutral-800/70"
     >
       <span>{{ entries.length }} auto-dismissed</span>
       <button
@@ -31,7 +31,7 @@ const emit = defineEmits<Emits>()
       </button>
     </div>
 
-    <div class="flex-1 overflow-y-auto">
+    <div class="flex-1 min-h-0 [scrollbar-gutter:stable] overflow-y-auto">
       <div
         v-if="entries.length === 0"
         class="text-neutral-400 px-6 py-16 text-center flex flex-col items-center justify-center"

@@ -41,6 +41,7 @@ const {
   counts,
   focusRepo,
   openRepo,
+  openRepoHomepage,
   closeRepo,
   selectNotification,
   openDismissedEntry,
@@ -257,6 +258,7 @@ onBeforeUnmount(() => {
         :enriching="syncStatus.enriching"
         @select="selectNotification"
         @open-repo="openRepo"
+        @open-repo-homepage="openRepoHomepage"
         @close-repo="closeRepo"
         @mark-done="markDone($event, true)"
         @mark-repo-done="markRepoDone"

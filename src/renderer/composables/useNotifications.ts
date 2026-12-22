@@ -60,6 +60,7 @@ export function useNotifications() {
   const searchQuery = shallowRef('')
   const selectedId = shallowRef<string | null>(null)
   const selectedDismissedEntry = shallowRef<DismissedEntry | null>(null)
+  const selectedBrowserRepo = shallowRef<string | null>(null)
   const selectedRepo = shallowRef<string | null>(null)
   const focusedRepo = shallowRef<string | null>(null)
   const sidebarWidth = shallowRef(360)
@@ -162,6 +163,15 @@ export function useNotifications() {
         url: entry.subjectUrl,
       }
     }
+    const repo = selectedBrowserRepo.value
+    if (repo) {
+      return {
+        title: repo,
+        repoFullName: repo,
+        subjectKind: 'repo' as const,
+        url: `https://github.com/${repo}`,
+      }
+    }
     return null
   })
 
@@ -246,17 +256,22 @@ export function useNotifications() {
     }
   }
 
-  async function selectNotification(item: NotificationItem): Promise<void> {
-    triggerRefreshItem(leaveTracker.selectItem(item, browserState.value))
-    selectedId.value = item.id
-    selectedDismissedEntry.value = null
-    focusedRepo.value = item.repoFullName
+  async function openInBrowserPane(url: string): Promise<void> {
     if (browserCollapsed.value) {
       browserCollapsed.value = false
       void window.api.saveSidebarLayout(sidebarWidth.value, false)
     }
-    beginOptimisticTransition(item.subjectUrl)
-    await window.api.openUrlInPane(item.subjectUrl)
+    beginOptimisticTransition(url)
+    await window.api.openUrlInPane(url)
+  }
+
+  async function selectNotification(item: NotificationItem): Promise<void> {
+    triggerRefreshItem(leaveTracker.selectItem(item, browserState.value))
+    selectedId.value = item.id
+    selectedDismissedEntry.value = null
+    selectedBrowserRepo.value = null
+    focusedRepo.value = item.repoFullName
+    await openInBrowserPane(item.subjectUrl)
     if (item.unread) {
       notifications.value = notifications.value.map(n => (n.id === item.id
         ? { ...n, unread: false }
@@ -269,12 +284,16 @@ export function useNotifications() {
     triggerRefreshItem(leaveTracker.leaveCurrent())
     selectedId.value = null
     selectedDismissedEntry.value = entry
-    if (browserCollapsed.value) {
-      browserCollapsed.value = false
-      void window.api.saveSidebarLayout(sidebarWidth.value, false)
-    }
-    beginOptimisticTransition(entry.subjectUrl)
-    await window.api.openUrlInPane(entry.subjectUrl)
+    selectedBrowserRepo.value = null
+    await openInBrowserPane(entry.subjectUrl)
+  }
+
+  async function openRepoHomepage(repoFullName: string): Promise<void> {
+    triggerRefreshItem(leaveTracker.leaveCurrent())
+    selectedId.value = null
+    selectedDismissedEntry.value = null
+    selectedBrowserRepo.value = repoFullName
+    await openInBrowserPane(`https://github.com/${repoFullName}`)
   }
 
   function findNextAfter(id: string): NotificationItem | null {
@@ -495,6 +514,7 @@ export function useNotifications() {
     counts,
     focusRepo,
     openRepo,
+    openRepoHomepage,
     closeRepo,
     selectNotification,
     openDismissedEntry,
