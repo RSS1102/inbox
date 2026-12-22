@@ -97,12 +97,9 @@ const hasMetadataRow = computed(() => {
 <template>
   <div
     class="group px-3 py-2 border-b border-neutral-200/70 bg-[var(--row-bg)] flex gap-2.5 cursor-pointer transition-colors items-start relative dark:border-neutral-800/70"
-    :class="[
-      selected
-        ? '[--row-bg:#e0f4fe] dark:[--row-bg:#0b2738]'
-        : '[--row-bg:#fff] dark:[--row-bg:#0d1117] hover:[--row-bg:#f7f7f7] focus-within:[--row-bg:#f7f7f7] dark:hover:[--row-bg:#1a1c1f] dark:focus-within:[--row-bg:#1a1c1f]',
-      !item.unread && !selected ? 'opacity-72' : '',
-    ]"
+    :class="selected
+      ? '[--row-bg:#e0f4fe] dark:[--row-bg:#0b2738]'
+      : '[--row-bg:#fff] dark:[--row-bg:#0d1117] hover:[--row-bg:#f7f7f7] focus-within:[--row-bg:#f7f7f7] dark:hover:[--row-bg:#1a1c1f] dark:focus-within:[--row-bg:#1a1c1f]'"
     @click="emit('select', item)"
   >
     <span
@@ -119,7 +116,7 @@ const hasMetadataRow = computed(() => {
       <div class="flex gap-1.5 items-start justify-between relative">
         <p
           class="text-[12.5px] leading-snug m-0 break-words line-clamp-2"
-          :class="item.unread ? 'font-medium text-neutral-900 dark:text-neutral-50' : 'text-neutral-700 dark:text-neutral-300'"
+          :class="item.unread ? 'font-semibold text-neutral-900 dark:text-neutral-50' : 'text-neutral-800 dark:text-neutral-200'"
         >
           <span>{{ item.title }}</span>
           <span
