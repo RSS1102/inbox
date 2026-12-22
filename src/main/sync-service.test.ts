@@ -18,6 +18,33 @@ afterEach(() => {
     openDbs.pop()!.close()
 })
 
+function makeItem(overrides: Partial<NotificationItem> & { id: string, subjectNumber: number }): NotificationItem {
+  const { id, subjectNumber, ...rest } = overrides
+  return {
+    id,
+    repoOwner: 'made-in-common',
+    repoName: 'icones',
+    repoFullName: 'made-in-common/icones',
+    title: `Notification ${id}`,
+    reason: 'subscribed',
+    unread: false,
+    subjectKind: 'pull_request',
+    subjectNumber,
+    subjectUrl: `https://github.com/made-in-common/icones/pull/${subjectNumber}`,
+    updatedAt: '2026-12-22T10:00:00.000Z',
+    pinned: false,
+    ...rest,
+  }
+}
+
+async function waitForCondition(check: () => boolean, maxTicks = 50): Promise<void> {
+  for (let i = 0; i < maxTicks; i++) {
+    if (check())
+      return
+    await new Promise(resolve => setTimeout(resolve, 1))
+  }
+}
+
 describe('syncService', () => {
   it('enriches threads, auto-dismisses matching noise, respects pins, and logs dismissed entries', async () => {
     const db = makeDb()
@@ -366,6 +393,359 @@ describe('syncService', () => {
     service.stopPolling()
 
     expect(db.getNotifications().map(i => i.id)).toEqual(['a', 'b'])
+  })
+
+  it('enriches and auto-dismisses page-1 items in parallel before page-2 finishes fetching', async () => {
+    const db = makeDb()
+    const p1Merged = makeItem({
+      id: 'p1-merged',
+      subjectNumber: 101,
+      title: 'style: avoid home card actions overlapping',
+      updatedAt: '2026-12-22T12:00:00.000Z',
+    })
+    const p1Bot = makeItem({
+      id: 'p1-bot',
+      subjectNumber: 102,
+      title: 'chore(deps): update dependency @iconify/json to ^2.2.572',
+      updatedAt: '2026-12-22T11:50:00.000Z',
+    })
+    const p1Keep = makeItem({
+      id: 'p1-keep',
+      subjectNumber: 103,
+      reason: 'mention',
+      unread: true,
+      title: 'perf(search): prefilter multi-word queries',
+      updatedAt: '2026-12-22T11:40:00.000Z',
+    })
+    const p2Closed = makeItem({
+      id: 'p2-closed',
+      subjectNumber: 104,
+      subjectKind: 'issue',
+      title: 'UI design on touch/mobile/tablet',
+      updatedAt: '2026-12-22T11:00:00.000Z',
+    })
+    const p2Keep = makeItem({
+      id: 'p2-keep',
+      subjectNumber: 105,
+      reason: 'mention',
+      unread: true,
+      title: 'Open issue on page 2',
+      updatedAt: '2026-12-22T10:50:00.000Z',
+    })
+
+    // Seed fresh cached enrichment for p2-closed so page 2 dismisses it immediately without GraphQL
+    db.setEnrichment(getEnrichmentCacheKey(p2Closed)!, {
+      state: 'closed',
+      participants: [],
+      fetchedAt: Date.now(),
+      updatedAt: p2Closed.updatedAt,
+    })
+
+    let resolvePage2!: () => void
+    const page2Gate = new Promise<void>((resolve) => {
+      resolvePage2 = resolve
+    })
+
+    const enrichedIds: string[] = []
+    const markDone = vi.fn().mockResolvedValue(undefined)
+    const gateway: GitHubGateway = {
+      getViewer: vi.fn().mockResolvedValue({ login: 'antfu' }),
+      listAllNotifications: vi.fn().mockImplementation(async (options) => {
+        const page1 = [p1Merged, p1Bot, p1Keep]
+        options?.onPage?.(page1, 1)
+        await page2Gate
+        const all = [...page1, p2Closed, p2Keep]
+        options?.onPage?.(all, 2)
+        return { items: all, throttled: false }
+      }),
+      enrichThreads: vi.fn().mockImplementation(async (targets: NotificationItem[]) => {
+        const map = new Map<string, ThreadEnrichment>()
+        for (const t of targets) {
+          enrichedIds.push(t.id)
+          map.set(getEnrichmentCacheKey(t)!, {
+            state: t.id === 'p1-merged'
+              ? 'merged'
+              : 'open',
+            participants: [],
+            fetchedAt: Date.now(),
+            updatedAt: t.updatedAt,
+          })
+        }
+        return map
+      }),
+      markRead: vi.fn().mockResolvedValue(undefined),
+      markDone,
+      unsubscribe: vi.fn().mockResolvedValue(undefined),
+    }
+
+    let latestEmitted: NotificationItem[] = []
+    const onDismissed = vi.fn()
+    const service = new SyncService(db, {
+      onNotifications: (items) => {
+        latestEmitted = items
+      },
+      onDismissed,
+      onSyncStatus: vi.fn(),
+      onUnreadCount: vi.fn(),
+    })
+    service.setGateway(gateway)
+
+    const syncPromise = service.sync(true)
+    await waitForCondition(() => db.getDismissedLog().length === 2)
+
+    // BEFORE page 2 resolves, page-1 bot PR and page-1 merged PR must already be auto-dismissed
+    expect(markDone).toHaveBeenCalledTimes(2)
+    expect(markDone).toHaveBeenCalledWith('p1-bot')
+    expect(markDone).toHaveBeenCalledWith('p1-merged')
+    // Pre-enrichment match p1-bot should skip redundant GraphQL enrichment
+    expect(enrichedIds).toEqual(['p1-merged', 'p1-keep'])
+    expect(latestEmitted.map(i => i.id)).toEqual(['p1-keep'])
+    expect(service.getNotifications().map(i => i.id)).toEqual(['p1-keep'])
+    expect(onDismissed).toHaveBeenCalled()
+
+    // Now release page 2; cumulative onPage must NOT re-dismiss page-1 items
+    resolvePage2()
+    await syncPromise
+    service.stopPolling()
+
+    expect(markDone).toHaveBeenCalledTimes(3)
+    expect(markDone).toHaveBeenCalledWith('p2-closed')
+    expect(enrichedIds).toEqual(['p1-merged', 'p1-keep', 'p2-keep'])
+    expect(db.getNotifications().map(i => i.id)).toEqual(['p1-keep', 'p2-keep'])
+    expect(db.getDismissedLog().map(e => e.notificationId).sort()).toEqual(['p1-bot', 'p1-merged', 'p2-closed'])
+    expect(service.getStatus().dismissedLastSync).toBe(3)
+  })
+
+  it('bounds auto-done concurrency and respects mid-sync pins and manual removals while queued', async () => {
+    const db = makeDb()
+    const items = Array.from({ length: 10 }, (_, idx) => makeItem({
+      id: `m-${idx}`,
+      subjectNumber: 200 + idx,
+      updatedAt: `2026-12-22T10:${String(10 + idx).padStart(2, '0')}:00.000Z`,
+    }))
+    for (const item of items) {
+      db.setEnrichment(getEnrichmentCacheKey(item)!, {
+        state: 'merged',
+        participants: [],
+        fetchedAt: Date.now(),
+        updatedAt: item.updatedAt,
+      })
+    }
+
+    let inFlight = 0
+    let maxConcurrent = 0
+    const pendingResolvers: Array<() => void> = []
+    let firstWaveReady!: () => void
+    const firstWavePromise = new Promise<void>((resolve) => {
+      firstWaveReady = resolve
+    })
+
+    const markDone = vi.fn().mockImplementation((id: string) => {
+      // Allow manual markDone for m-7 to resolve immediately without blocking the auto-dismiss wave
+      if (id === 'm-7')
+        return Promise.resolve()
+      inFlight++
+      maxConcurrent = Math.max(maxConcurrent, inFlight)
+      if (pendingResolvers.length === 4)
+        firstWaveReady()
+      return new Promise<void>((resolve) => {
+        pendingResolvers.push(() => {
+          inFlight--
+          resolve()
+        })
+      })
+    })
+
+    const gateway: GitHubGateway = {
+      getViewer: vi.fn().mockResolvedValue({ login: 'antfu' }),
+      listAllNotifications: vi.fn().mockImplementation(async (options) => {
+        options?.onPage?.(items, 1)
+        return { items, throttled: false }
+      }),
+      enrichThreads: vi.fn().mockResolvedValue(new Map()),
+      markRead: vi.fn().mockResolvedValue(undefined),
+      markDone,
+      unsubscribe: vi.fn().mockResolvedValue(undefined),
+    }
+
+    const service = new SyncService(db, {
+      onNotifications: vi.fn(),
+      onDismissed: vi.fn(),
+      onSyncStatus: vi.fn(),
+      onUnreadCount: vi.fn(),
+    })
+    service.setGateway(gateway)
+
+    const syncPromise = service.sync(true)
+    await firstWavePromise
+
+    // 5 concurrent auto-dismisses active; m-6 and m-7 are still waiting in queue
+    expect(maxConcurrent).toBe(5)
+    expect(service.togglePin('m-6')).toBe(true)
+    await service.markDone('m-7')
+
+    // Release all waves until sync finishes
+    const drainInterval = setInterval(() => {
+      while (pendingResolvers.length > 0)
+        pendingResolvers.shift()!()
+    }, 1)
+
+    await syncPromise
+    clearInterval(drainInterval)
+    service.stopPolling()
+
+    expect(maxConcurrent).toBe(5)
+    // m-6 was pinned while queued so it must stay kept and never be auto-dismissed
+    expect(db.getNotifications().map(i => i.id)).toEqual(['m-6'])
+    expect(db.getNotifications()[0]?.pinned).toBe(true)
+    // m-7 was manually dismissed, so only the other 8 items are in the auto-dismiss log
+    const dismissedIds = db.getDismissedLog().map(e => e.notificationId)
+    expect(dismissedIds).toHaveLength(8)
+    expect(dismissedIds).not.toContain('m-6')
+    expect(dismissedIds).not.toContain('m-7')
+    // markDone called once for m-7 (manual) + 8 auto-dismisses = 9 total, never for m-6
+    expect(markDone).toHaveBeenCalledTimes(9)
+    expect(markDone).not.toHaveBeenCalledWith('m-6')
+  })
+
+  it('does not auto-dismiss reopened threads based on stale cached enrichment before fresh enrichment', async () => {
+    const db = makeDb()
+    const reopened = makeItem({
+      id: 'reopened-1',
+      subjectNumber: 301,
+      updatedAt: '2026-12-22T12:00:00.000Z',
+    })
+    // Stale enrichment from an earlier updatedAt says 'closed'
+    db.setEnrichment(getEnrichmentCacheKey(reopened)!, {
+      state: 'closed',
+      participants: [],
+      fetchedAt: Date.now(),
+      updatedAt: '2026-12-21T10:00:00.000Z',
+    })
+
+    const markDone = vi.fn().mockResolvedValue(undefined)
+    const gateway: GitHubGateway = {
+      getViewer: vi.fn().mockResolvedValue({ login: 'antfu' }),
+      listAllNotifications: vi.fn().mockImplementation(async (options) => {
+        options?.onPage?.([reopened], 1)
+        return {
+          items: [reopened],
+          throttled: false,
+        }
+      }),
+      enrichThreads: vi.fn().mockResolvedValue(new Map([
+        [
+          getEnrichmentCacheKey(reopened)!,
+          {
+            state: 'open',
+            participants: [],
+            fetchedAt: Date.now(),
+            updatedAt: reopened.updatedAt,
+          },
+        ],
+      ])),
+      markRead: vi.fn().mockResolvedValue(undefined),
+      markDone,
+      unsubscribe: vi.fn().mockResolvedValue(undefined),
+    }
+
+    const service = new SyncService(db, {
+      onNotifications: vi.fn(),
+      onDismissed: vi.fn(),
+      onSyncStatus: vi.fn(),
+      onUnreadCount: vi.fn(),
+    })
+    service.setGateway(gateway)
+
+    await service.sync(true)
+    service.stopPolling()
+
+    expect(markDone).not.toHaveBeenCalled()
+    expect(db.getNotifications().map(i => i.id)).toEqual(['reopened-1'])
+    expect(db.getNotifications()[0]?.enrichment?.state).toBe('open')
+  })
+
+  it('preserves completed page-1 dismissals when a later page errors and cleans up on notModified', async () => {
+    const db = makeDb()
+    const p1Merged = makeItem({
+      id: 'err-merged',
+      subjectNumber: 401,
+      updatedAt: '2026-12-22T12:00:00.000Z',
+    })
+    const p1Keep = makeItem({
+      id: 'err-keep',
+      subjectNumber: 402,
+      reason: 'mention',
+      unread: true,
+      updatedAt: '2026-12-22T11:00:00.000Z',
+    })
+    db.setEnrichment(getEnrichmentCacheKey(p1Merged)!, {
+      state: 'merged',
+      participants: [],
+      fetchedAt: Date.now(),
+      updatedAt: p1Merged.updatedAt,
+    })
+    db.setEnrichment(getEnrichmentCacheKey(p1Keep)!, {
+      state: 'open',
+      participants: [],
+      fetchedAt: Date.now(),
+      updatedAt: p1Keep.updatedAt,
+    })
+
+    const markDone = vi.fn().mockResolvedValue(undefined)
+    let mode: 'failPage2' | 'notModified' = 'failPage2'
+    const gateway: GitHubGateway = {
+      getViewer: vi.fn().mockResolvedValue({ login: 'antfu' }),
+      listAllNotifications: vi.fn().mockImplementation(async (options) => {
+        if (mode === 'notModified')
+          return { items: [], throttled: false, notModified: true }
+        options?.onPage?.([p1Merged, p1Keep], 1)
+        await waitForCondition(() => markDone.mock.calls.length === 1)
+        throw new Error('network down')
+      }),
+      enrichThreads: vi.fn().mockResolvedValue(new Map()),
+      markRead: vi.fn().mockResolvedValue(undefined),
+      markDone,
+      unsubscribe: vi.fn().mockResolvedValue(undefined),
+    }
+
+    const service = new SyncService(db, {
+      onNotifications: vi.fn(),
+      onDismissed: vi.fn(),
+      onSyncStatus: vi.fn(),
+      onUnreadCount: vi.fn(),
+    })
+    service.setGateway(gateway)
+
+    await service.sync(true)
+
+    expect(service.getStatus().error).toBe('network down')
+    expect(service.getStatus().syncing).toBe(false)
+    expect(db.getNotifications().map(i => i.id)).toEqual(['err-keep'])
+    expect(db.getDismissedLog().map(e => e.notificationId)).toEqual(['err-merged'])
+
+    // Seed a leftover cached merged item and verify a 304 notModified poll still auto-dismisses it
+    const leftover = makeItem({
+      id: 'cached-merged',
+      subjectNumber: 403,
+      updatedAt: '2026-12-22T10:30:00.000Z',
+    })
+    db.setEnrichment(getEnrichmentCacheKey(leftover)!, {
+      state: 'merged',
+      participants: [],
+      fetchedAt: Date.now(),
+      updatedAt: leftover.updatedAt,
+    })
+    db.replaceNotifications([p1Keep, leftover])
+
+    mode = 'notModified'
+    await service.sync(false)
+    service.stopPolling()
+
+    expect(markDone).toHaveBeenCalledWith('cached-merged')
+    expect(gateway.enrichThreads).not.toHaveBeenCalled()
+    expect(db.getNotifications().map(i => i.id)).toEqual(['err-keep'])
+    expect(db.getDismissedLog().map(e => e.notificationId).sort()).toEqual(['cached-merged', 'err-merged'])
   })
 
   it('refreshes an open PR that became merged, auto-dismisses it, and respects pinned and dryRun settings', async () => {
@@ -826,5 +1206,128 @@ describe('syncService', () => {
 
     expect(db.getNotifications()).toHaveLength(0)
     expect(markDone).toHaveBeenCalledTimes(1)
+  })
+
+  it('coordinates refreshItem with parallel multi-page sync without overwriting fresh enrichment or duplicating auto-dismiss', async () => {
+    const db = makeDb()
+    const draftToOpen = makeItem({
+      id: 'par-1',
+      subjectNumber: 501,
+      reason: 'mention',
+      unread: true,
+      updatedAt: '2026-12-22T12:00:00.000Z',
+    })
+    const refreshDismissed = makeItem({
+      id: 'par-2',
+      subjectNumber: 502,
+      updatedAt: '2026-12-22T11:50:00.000Z',
+    })
+    const pipelineDismissed = makeItem({
+      id: 'par-3',
+      subjectNumber: 503,
+      updatedAt: '2026-12-22T11:40:00.000Z',
+    })
+    const page2Keep = makeItem({
+      id: 'par-4',
+      subjectNumber: 504,
+      reason: 'mention',
+      unread: true,
+      updatedAt: '2026-12-22T11:00:00.000Z',
+    })
+
+    const freshNow = Date.now()
+    // Seed cached enrichments: par-1 is 'draft', par-2 is 'open', par-3 is 'merged' (auto-dismissed by pipeline on page 1)
+    db.setEnrichment(getEnrichmentCacheKey(draftToOpen)!, {
+      state: 'draft',
+      participants: [],
+      fetchedAt: freshNow,
+      updatedAt: draftToOpen.updatedAt,
+    })
+    db.setEnrichment(getEnrichmentCacheKey(refreshDismissed)!, {
+      state: 'open',
+      participants: [],
+      fetchedAt: freshNow,
+      updatedAt: refreshDismissed.updatedAt,
+    })
+    db.setEnrichment(getEnrichmentCacheKey(pipelineDismissed)!, {
+      state: 'merged',
+      participants: [],
+      fetchedAt: freshNow,
+      updatedAt: pipelineDismissed.updatedAt,
+    })
+
+    let resolvePage2!: () => void
+    const page2Gate = new Promise<void>((resolve) => {
+      resolvePage2 = resolve
+    })
+
+    const markDone = vi.fn().mockResolvedValue(undefined)
+    const enrichThreads = vi.fn().mockImplementation(async (targets: NotificationItem[]) => {
+      const map = new Map<string, ThreadEnrichment>()
+      for (const t of targets) {
+        map.set(getEnrichmentCacheKey(t)!, {
+          state: t.id === 'par-2'
+            ? 'merged'
+            : 'open',
+          participants: [],
+          fetchedAt: Date.now(),
+          updatedAt: t.updatedAt,
+        })
+      }
+      return map
+    })
+
+    const gateway: GitHubGateway = {
+      getViewer: vi.fn().mockResolvedValue({ login: 'antfu' }),
+      listAllNotifications: vi.fn().mockImplementation(async (options) => {
+        const page1 = [draftToOpen, refreshDismissed, pipelineDismissed]
+        options?.onPage?.(page1, 1)
+        await page2Gate
+        const all = [...page1, page2Keep]
+        options?.onPage?.(all, 2)
+        return { items: all, throttled: false }
+      }),
+      enrichThreads,
+      markRead: vi.fn().mockResolvedValue(undefined),
+      markDone,
+      unsubscribe: vi.fn().mockResolvedValue(undefined),
+    }
+
+    let latestEmitted: NotificationItem[] = []
+    const service = new SyncService(db, {
+      onNotifications: (items) => {
+        latestEmitted = items
+      },
+      onDismissed: vi.fn(),
+      onSyncStatus: vi.fn(),
+      onUnreadCount: vi.fn(),
+    })
+    service.setGateway(gateway)
+
+    const syncPromise = service.sync(true)
+    // Wait until parallel pipeline finishes auto-dismissing par-3 during page 1
+    await waitForCondition(() => db.getDismissedLog().some(e => e.notificationId === 'par-3'))
+
+    // Calling refreshItem on par-3 (already dismissed by pipeline) must be a clean no-op
+    await service.refreshItem('par-3')
+    expect(enrichThreads).not.toHaveBeenCalled()
+
+    // Refresh par-1 (draft -> open) and par-2 (open -> merged -> auto-dismissed) while page 2 is still pending
+    await service.refreshItem('par-1')
+    await service.refreshItem('par-2')
+
+    expect(latestEmitted.map(i => i.id)).toEqual(['par-1'])
+    expect(latestEmitted[0]?.enrichment?.state).toBe('open')
+
+    // Release page 2 (cumulative itemsSoFar still contains par-1, par-2, par-3)
+    resolvePage2()
+    await syncPromise
+    service.stopPolling()
+
+    // par-1 retains refreshed 'open' state; par-2 & par-3 are not resurrected or duplicate-dismissed
+    expect(db.getNotifications().map(i => i.id)).toEqual(['par-1', 'par-4'])
+    expect(db.getNotifications().find(i => i.id === 'par-1')?.enrichment?.state).toBe('open')
+    expect(markDone).toHaveBeenCalledTimes(2)
+    expect(db.getDismissedLog().map(e => e.notificationId).sort()).toEqual(['par-2', 'par-3'])
   })
 })
