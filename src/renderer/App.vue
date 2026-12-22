@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import type { ThemeMode } from '../shared/types'
+import type { NotificationItem, ThemeMode } from '../shared/types'
 import { computed, nextTick, onBeforeUnmount, onMounted, shallowRef, useTemplateRef, watch } from 'vue'
 import AuthBanner from './components/AuthBanner.vue'
 import BrowserLoadingView from './components/BrowserLoadingView.vue'
@@ -8,6 +8,7 @@ import DismissedList from './components/DismissedList.vue'
 import NotificationList from './components/NotificationList.vue'
 import SettingsModal from './components/SettingsModal.vue'
 import SidebarHeader from './components/SidebarHeader.vue'
+import UnsubscribeConfirmModal from './components/UnsubscribeConfirmModal.vue'
 import { useKeyboard } from './composables/useKeyboard'
 import { useNotifications } from './composables/useNotifications'
 
@@ -16,6 +17,7 @@ const MAX_SIDEBAR_RATIO = 0.62
 
 const {
   ready,
+  notifications,
   dismissed,
   settings,
   customRules,
@@ -55,14 +57,19 @@ const {
 } = useNotifications()
 
 const settingsOpen = shallowRef(false)
+const pendingUnsubscribe = shallowRef<NotificationItem | null>(null)
 const dragging = shallowRef(false)
 
 const headerRef = useTemplateRef<InstanceType<typeof SidebarHeader>>('headerRef')
 const viewportRef = useTemplateRef<HTMLDivElement>('viewportRef')
 
+const isModalOpen = computed(() => {
+  return settingsOpen.value || pendingUnsubscribe.value !== null
+})
+
 const shouldShowBrowserView = computed(() => {
   return !browserCollapsed.value
-    && !settingsOpen.value
+    && !isModalOpen.value
     && Boolean(browserState.value.url)
 })
 
@@ -139,12 +146,26 @@ function onOpenExternal(url: string): void {
   void window.api.openExternalUrl(url)
 }
 
+function requestUnsubscribe(id: string): void {
+  const item = notifications.value.find(notification => notification.id === id)
+  if (item)
+    pendingUnsubscribe.value = item
+}
+
+function confirmUnsubscribe(): void {
+  const item = pendingUnsubscribe.value
+  if (!item)
+    return
+  pendingUnsubscribe.value = null
+  void unsubscribe(item.id, true)
+}
+
 const canGoBackToRepos = computed(() => activeRepoGroup.value !== null)
 
 useKeyboard({
   items: visibleItems,
   selectedId,
-  isModalOpen: settingsOpen,
+  isModalOpen,
   isRepoListView,
   canGoBackToRepos,
   repoGroups,
@@ -154,11 +175,15 @@ useKeyboard({
   onOpenRepo: openRepo,
   onBackToRepos: closeRepo,
   onMarkDone: id => void markDone(id, true),
-  onUnsubscribe: id => void unsubscribe(id, true),
+  onUnsubscribe: requestUnsubscribe,
   onTogglePin: id => void togglePin(id),
   onRefresh: () => void syncNow(true),
   onFocusSearch: () => headerRef.value?.focusSearch(),
   onCloseModal: () => {
+    if (pendingUnsubscribe.value) {
+      pendingUnsubscribe.value = null
+      return
+    }
     settingsOpen.value = false
   },
 })
@@ -234,7 +259,7 @@ onBeforeUnmount(() => {
         @close-repo="closeRepo"
         @mark-done="markDone($event, true)"
         @mark-repo-done="markRepoDone"
-        @unsubscribe="unsubscribe($event, true)"
+        @unsubscribe="requestUnsubscribe"
         @toggle-pin="togglePin"
       />
     </aside>
@@ -260,7 +285,7 @@ onBeforeUnmount(() => {
         @navigate="onBrowserNavigate"
         @open-external="onOpenExternal"
         @mark-done="markDone($event, true)"
-        @unsubscribe="unsubscribe($event, true)"
+        @unsubscribe="requestUnsubscribe"
         @toggle-pin="togglePin"
         @collapse="toggleBrowserPane"
       />
@@ -328,6 +353,13 @@ onBeforeUnmount(() => {
       @save-custom-rules="saveCustomRules"
       @set-manual-token="setManualToken"
       @refresh-auth="refreshAuth"
+    />
+
+    <UnsubscribeConfirmModal
+      v-if="pendingUnsubscribe"
+      :item="pendingUnsubscribe"
+      @cancel="pendingUnsubscribe = null"
+      @confirm="confirmUnsubscribe"
     />
   </div>
 </template>

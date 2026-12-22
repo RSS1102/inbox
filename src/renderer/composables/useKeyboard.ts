@@ -1,12 +1,12 @@
 // @env browser
-import type { ComputedRef, ShallowRef } from 'vue'
+import type { ComputedRef, Ref, ShallowRef } from 'vue'
 import type { NotificationItem, RepoGroup } from '../../shared/types'
 import { onBeforeUnmount, onMounted } from 'vue'
 
 export interface KeyboardNavigationOptions {
   items: ComputedRef<NotificationItem[]>
   selectedId: ShallowRef<string | null>
-  isModalOpen: ShallowRef<boolean>
+  isModalOpen: Readonly<Ref<boolean>>
   isRepoListView: ComputedRef<boolean>
   canGoBackToRepos: ComputedRef<boolean>
   repoGroups: ComputedRef<RepoGroup[]>

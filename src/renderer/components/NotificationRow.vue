@@ -139,19 +139,19 @@ const hasMetadataRow = computed(() => {
             <button
               type="button"
               class="icon-btn p-1!"
+              title="Unsubscribe & mute"
+              @click="emit('unsubscribe', item.id)"
+            >
+              <span class="i-lucide-bell-off text-xs" />
+            </button>
+            <button
+              type="button"
+              class="icon-btn p-1!"
               :class="item.pinned ? 'text-amber-500!' : ''"
               :title="item.pinned ? 'Unpin' : 'Pin (bypass auto-dismiss)'"
               @click="emit('togglePin', item.id)"
             >
               <span class="i-lucide-pin text-xs" />
-            </button>
-            <button
-              type="button"
-              class="icon-btn p-1!"
-              title="Unsubscribe & mute"
-              @click="emit('unsubscribe', item.id)"
-            >
-              <span class="i-lucide-bell-off text-xs" />
             </button>
             <button
               type="button"
