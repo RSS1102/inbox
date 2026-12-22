@@ -13,6 +13,7 @@ import type {
 import type { AppDatabase } from './database'
 import type { BranchHeadTarget, GitHubGateway, RateLimitSnapshot } from './github-client'
 import {
+  APPROVAL_WAITING_TTL_MS,
   BRANCH_HEAD_TTL_MS,
   DEFAULT_POLL_INTERVAL_MS,
   ENRICHMENT_CLOSED_TTL_MS,
@@ -21,6 +22,7 @@ import {
   GRAPHQL_BATCH_SIZE,
   ITEM_REFRESH_COOLDOWN_MS,
   LOW_QUOTA_POLL_INTERVAL_MS,
+  MS_PER_DAY,
   RATE_LIMIT_CRITICAL_THRESHOLD,
   RATE_LIMIT_LOW_THRESHOLD,
 } from '../shared/constants'
@@ -57,13 +59,15 @@ export function isEnrichmentCacheFresh(
 ): boolean {
   if (!cached)
     return false
-  if (cached.state === 'merged')
+  if (cached.state === 'merged' || cached.approvalStatus === 'resolved')
     return true
   if (cached.updatedAt !== itemUpdatedAt)
     return false
-  const ttl = cached.state === 'closed'
-    ? ENRICHMENT_CLOSED_TTL_MS
-    : ENRICHMENT_TTL_MS
+  let ttl = ENRICHMENT_TTL_MS
+  if (cached.approvalStatus === 'waiting')
+    ttl = APPROVAL_WAITING_TTL_MS
+  else if (cached.state === 'closed')
+    ttl = ENRICHMENT_CLOSED_TTL_MS
   return now - cached.fetchedAt < ttl
 }
 
@@ -151,18 +155,47 @@ export function computeNextPollDelayMs(options: {
   return delay
 }
 
-function isGraphQLBudgetCritical(rateLimits: RateLimitSnapshot | undefined, now: number): boolean {
+function isRateLimitBudgetCritical(
+  rateLimits: RateLimitSnapshot | undefined,
+  resource: 'graphql' | 'core',
+  now: number,
+): boolean {
   if (!rateLimits)
     return false
   if (rateLimits.rateLimitedUntil && rateLimits.rateLimitedUntil > now)
     return true
-  const gql = rateLimits.graphql
+  const budget = rateLimits[resource]
   return Boolean(
-    gql
-    && gql.remaining !== undefined
-    && gql.remaining <= RATE_LIMIT_CRITICAL_THRESHOLD
-    && (!gql.resetAt || gql.resetAt > now),
+    budget
+    && budget.remaining !== undefined
+    && budget.remaining <= RATE_LIMIT_CRITICAL_THRESHOLD
+    && (!budget.resetAt || budget.resetAt > now),
   )
+}
+
+function isApprovalEnrichmentItem(
+  item: Pick<NotificationItem, 'reason' | 'subjectKind' | 'subjectNumber'>,
+): boolean {
+  if (item.reason !== 'approval_requested')
+    return false
+  const isThreadSubject = Boolean(
+    item.subjectNumber
+    && (item.subjectKind === 'issue' || item.subjectKind === 'pull_request' || item.subjectKind === 'discussion'),
+  )
+  return !isThreadSubject
+}
+
+function shouldSkipApprovalFetch(
+  item: NotificationItem,
+  settings: AppSettings,
+  now: number,
+): boolean {
+  if (!isApprovalEnrichmentItem(item))
+    return false
+  if (!settings.autoDismissEnabled || !settings.presets.staleOrResolvedApprovals || item.pinned)
+    return true
+  const updatedMs = getUpdatedAtMs(item)
+  return !Number.isNaN(updatedMs) && now - updatedMs >= MS_PER_DAY
 }
 
 async function runWithConcurrency<T>(
@@ -683,7 +716,7 @@ class SyncPipeline {
     if (!this.host.gateway.fetchBranchHeads)
       return
     const now = Date.now()
-    if (isGraphQLBudgetCritical(this.host.gateway.getRateLimitSnapshot?.(), now))
+    if (isRateLimitBudgetCritical(this.host.gateway.getRateLimitSnapshot?.(), 'graphql', now))
       return
 
     const staleTargets = this.collectStaleBranchTargets(now)
@@ -696,7 +729,7 @@ class SyncPipeline {
 
   private async runBranchHeadChunk(chunk: BranchHeadTarget[]): Promise<void> {
     const fetchBranchHeads = this.host.gateway.fetchBranchHeads
-    if (!fetchBranchHeads || isGraphQLBudgetCritical(this.host.gateway.getRateLimitSnapshot?.(), Date.now()))
+    if (!fetchBranchHeads || isRateLimitBudgetCritical(this.host.gateway.getRateLimitSnapshot?.(), 'graphql', Date.now()))
       return
 
     let fetched: Map<string, BranchHeadInfo>
@@ -729,6 +762,7 @@ class SyncPipeline {
   ingest(rawItems: NotificationItem[], emitImmediately: boolean): void {
     const now = Date.now()
     const pinnedIds = this.host.db.getPinnedIds()
+    const settings = this.host.db.getSettings()
     const { freshItems, cacheKeys } = this.collectNewItems(rawItems)
     const cachedEnrichments = cacheKeys.length > 0
       ? this.host.db.getEnrichments(cacheKeys)
@@ -749,7 +783,7 @@ class SyncPipeline {
       if (isCiActivityNotification(item))
         hasNewCi = true
 
-      if (!needsFetch)
+      if (!needsFetch || shouldSkipApprovalFetch(item, settings, now))
         readyForRules.push({ item, skippedEnrichment: false })
       else if (this.canSkipEnrichmentForRemoval(item, now))
         readyForRules.push({ item, skippedEnrichment: true })
@@ -838,6 +872,7 @@ class SyncPipeline {
     now: number,
   ): { activeChunk: NotificationItem[], toFetch: NotificationItem[] } {
     const pinnedIds = this.host.db.getPinnedIds()
+    const settings = this.host.db.getSettings()
     const activeChunk: NotificationItem[] = []
     const cacheKeys: string[] = []
 
@@ -859,7 +894,8 @@ class SyncPipeline {
     for (const current of activeChunk) {
       const hydrated = hydrateItemEnrichment(current, cachedEnrichments, pinnedIds, now)
       if (hydrated.needsFetch) {
-        toFetch.push(current)
+        if (!shouldSkipApprovalFetch(hydrated.item, settings, now))
+          toFetch.push(current)
       }
       else if (hydrated.item.enrichment) {
         current.enrichment = hydrated.item.enrichment
@@ -872,12 +908,19 @@ class SyncPipeline {
   }
 
   private async fetchAndStoreEnrichment(toFetch: NotificationItem[]): Promise<void> {
-    if (isGraphQLBudgetCritical(this.host.gateway.getRateLimitSnapshot?.(), Date.now()))
+    const now = Date.now()
+    const rateLimits = this.host.gateway.getRateLimitSnapshot?.()
+    const gqlCritical = isRateLimitBudgetCritical(rateLimits, 'graphql', now)
+    const restCritical = isRateLimitBudgetCritical(rateLimits, 'core', now)
+    const eligible = toFetch.filter(item => (isApprovalEnrichmentItem(item)
+      ? !restCritical
+      : !gqlCritical))
+    if (eligible.length === 0)
       return
 
     let fetched: Map<string, ThreadEnrichment>
     try {
-      fetched = await this.host.gateway.enrichThreads(toFetch)
+      fetched = await this.host.gateway.enrichThreads(eligible)
     }
     catch (error) {
       if (isRateLimitError(error)) {
@@ -1679,12 +1722,28 @@ export class SyncService {
     this.removeRefreshedItem(updatedItem.id)
   }
 
+  private isTargetRefreshBlocked(target: NotificationItem, cacheKey: string, now: number): boolean {
+    const isApproval = isApprovalEnrichmentItem(target)
+    const rateLimits = this.gateway?.getRateLimitSnapshot?.()
+    const resource = isApproval ? 'core' : 'graphql'
+    if (isRateLimitBudgetCritical(rateLimits, resource, now))
+      return true
+
+    const cached = this.db.getEnrichment(cacheKey)
+    if (target.enrichment?.state === 'merged' || cached?.state === 'merged')
+      return true
+
+    if (!isApproval)
+      return false
+    if (target.enrichment?.approvalStatus === 'resolved' || cached?.approvalStatus === 'resolved')
+      return true
+    return shouldSkipApprovalFetch(target, this.db.getSettings(), now)
+  }
+
   private resolveRefreshTarget(id: string, now: number): { target: NotificationItem, cacheKey: string } | null {
     if (!this.gateway || this.refreshingIds.has(id))
       return null
     if (this.syncing && this.syncRemovedIds.has(id))
-      return null
-    if (isGraphQLBudgetCritical(this.gateway.getRateLimitSnapshot?.(), now))
       return null
 
     const lastRefreshed = this.lastRefreshedAt.get(id)
@@ -1696,9 +1755,7 @@ export class SyncService {
       return null
 
     const cacheKey = getEnrichmentCacheKey(target)
-    if (!cacheKey)
-      return null
-    if (target.enrichment?.state === 'merged' || this.db.getEnrichment(cacheKey)?.state === 'merged')
+    if (!cacheKey || this.isTargetRefreshBlocked(target, cacheKey, now))
       return null
 
     return { target, cacheKey }

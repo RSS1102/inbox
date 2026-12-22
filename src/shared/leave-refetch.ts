@@ -1,4 +1,5 @@
 import type { BrowserPaneState, NotificationItem, SubjectKind } from './types'
+import { extractWorkflowRunRef } from './url'
 
 export const ITEM_VIEW_DWELL_MS = 800
 export const ITEM_LOADED_DWELL_MS = 300
@@ -16,7 +17,7 @@ const SUBJECT_KIND_PATH_SEGMENT: Partial<Record<SubjectKind, string>> = {
 export type TrackedNotificationItem = Pick<
   NotificationItem,
   'id' | 'repoOwner' | 'repoName' | 'subjectKind' | 'subjectNumber' | 'subjectUrl'
->
+> & Partial<Pick<NotificationItem, 'reason' | 'apiSubjectUrl'>>
 
 export type BrowserNavigationSnapshot = Pick<
   BrowserPaneState,
@@ -34,8 +35,11 @@ interface ActiveViewSession {
 }
 
 export function isEnrichableSubject(
-  item: Pick<NotificationItem, 'subjectKind' | 'subjectNumber'>,
+  item: Pick<NotificationItem, 'subjectKind' | 'subjectNumber'>
+    & Partial<Pick<NotificationItem, 'reason' | 'subjectUrl' | 'apiSubjectUrl'>>,
 ): boolean {
+  if (item.reason === 'approval_requested' && extractWorkflowRunRef(item) !== null)
+    return true
   if (!item.subjectNumber || item.subjectNumber <= 0)
     return false
   return item.subjectKind === 'issue'

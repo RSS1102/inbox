@@ -3,6 +3,7 @@ import type { BranchHeadTarget, GitHubGateway } from './github-client'
 import { RateLimitedError } from 'forges'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { getBranchHeadCacheKey } from '../shared/ci-runs'
+import { APPROVAL_WAITING_TTL_MS, MS_PER_DAY } from '../shared/constants'
 import { AppDatabase } from './database'
 import { getEnrichmentCacheKey } from './github-client'
 import {
@@ -2129,6 +2130,283 @@ describe('syncService', () => {
     expect(markDone).toHaveBeenCalledWith('rel-old-deep')
     expect(db.getNotifications().map(i => i.id)).toEqual(['rel-new-top', 't1', 't2', 't3'])
     expect(db.getDismissedLog()[0]?.ruleId).toBe('preset:older-releases')
+  })
+
+  it('caches approvalStatus permanently once resolved and with short TTL while waiting', () => {
+    const now = Date.parse('2026-12-22T12:00:00.000Z')
+    const updatedAt = '2026-12-22T11:00:00.000Z'
+
+    const resolved: ThreadEnrichment = {
+      state: 'unknown',
+      participants: [],
+      approvalStatus: 'resolved',
+      fetchedAt: now - 1000 * 60 * 60 * 24 * 30,
+      updatedAt: '2026-11-01T00:00:00.000Z',
+    }
+    expect(isEnrichmentCacheFresh(resolved, updatedAt, now)).toBe(true)
+
+    const waitingFresh: ThreadEnrichment = {
+      state: 'unknown',
+      participants: [],
+      approvalStatus: 'waiting',
+      fetchedAt: now - (APPROVAL_WAITING_TTL_MS - 1000),
+      updatedAt,
+    }
+    expect(isEnrichmentCacheFresh(waitingFresh, updatedAt, now)).toBe(true)
+
+    const waitingExpired: ThreadEnrichment = {
+      ...waitingFresh,
+      fetchedAt: now - APPROVAL_WAITING_TTL_MS,
+    }
+    expect(isEnrichmentCacheFresh(waitingExpired, updatedAt, now)).toBe(false)
+    expect(isEnrichmentCacheFresh(waitingFresh, '2026-12-22T11:30:00.000Z', now)).toBe(false)
+  })
+
+  it('auto-dismisses stale (>24h) approval requests with 0 API calls and enriches <24h approvals with caching and graceful fallback', async () => {
+    const db = makeDb()
+    const now = Date.now()
+    const makeApproval = (
+      id: string,
+      ageMs: number,
+      runId?: string,
+      overrides: Partial<NotificationItem> = {},
+    ): NotificationItem => ({
+      id,
+      repoOwner: 'vite-pwa',
+      repoName: 'astro',
+      repoFullName: 'vite-pwa/astro',
+      title: 'github-actions[bot] requested your review to deploy to an environment',
+      reason: 'approval_requested',
+      unread: true,
+      subjectKind: 'other',
+      subjectUrl: runId
+        ? `https://github.com/vite-pwa/astro/actions/runs/${runId}`
+        : 'https://github.com/vite-pwa/astro/actions',
+      apiSubjectUrl: runId
+        ? `https://api.github.com/repos/vite-pwa/astro/actions/runs/${runId}`
+        : undefined,
+      updatedAt: new Date(now - ageMs).toISOString(),
+      pinned: false,
+      ...overrides,
+    })
+
+    const staleUnread = makeApproval('stale-unread', MS_PER_DAY + 60_000, '1001', { unread: true })
+    const staleRead = makeApproval('stale-read', MS_PER_DAY * 30, '1002', { unread: false })
+    const stalePinned = makeApproval('stale-pinned', MS_PER_DAY * 5, '1003')
+    const freshWaiting = makeApproval('fresh-waiting', 1000 * 60 * 60, '2001')
+    const freshResolved = makeApproval('fresh-resolved', 1000 * 60 * 30, '2002')
+    const freshNoRunId = makeApproval('fresh-no-run', 1000 * 60 * 20)
+    const freshForbidden = makeApproval('fresh-403', 1000 * 60 * 15, '2403')
+
+    db.setPinned('stale-pinned', true)
+
+    const markDone = vi.fn().mockResolvedValue(undefined)
+    const enrichThreads = vi.fn().mockImplementation(async (targets: NotificationItem[]) => {
+      const map = new Map<string, ThreadEnrichment>()
+      for (const item of targets) {
+        const key = getEnrichmentCacheKey(item)!
+        if (item.id === 'fresh-waiting') {
+          map.set(key, {
+            state: 'unknown',
+            participants: [],
+            approvalStatus: 'waiting',
+            fetchedAt: Date.now(),
+            updatedAt: item.updatedAt,
+          })
+        }
+        else if (item.id === 'fresh-resolved') {
+          map.set(key, {
+            state: 'unknown',
+            participants: [],
+            approvalStatus: 'resolved',
+            fetchedAt: Date.now(),
+            updatedAt: item.updatedAt,
+          })
+        }
+        // fresh-403 returns nothing (graceful 403/404 skip)
+      }
+      return map
+    })
+
+    const allItems = [
+      staleUnread,
+      staleRead,
+      stalePinned,
+      freshWaiting,
+      freshResolved,
+      freshNoRunId,
+      freshForbidden,
+    ]
+    const gateway: GitHubGateway = {
+      getViewer: vi.fn().mockResolvedValue({ login: 'antfu' }),
+      listAllNotifications: vi.fn().mockResolvedValue({
+        items: allItems,
+        throttled: false,
+      }),
+      enrichThreads,
+      markRead: vi.fn().mockResolvedValue(undefined),
+      markDone,
+      unsubscribe: vi.fn().mockResolvedValue(undefined),
+    }
+
+    const service = new SyncService(db, {
+      onNotifications: vi.fn(),
+      onDismissed: vi.fn(),
+      onSyncStatus: vi.fn(),
+      onUnreadCount: vi.fn(),
+    })
+    service.setGateway(gateway)
+
+    await service.sync(true)
+
+    // Only <24h unpinned approvals with a workflow run ID should be enriched (0 API calls for >=24h or pinned or noRunId)
+    const enrichedIds = enrichThreads.mock.calls.flatMap(call => (call[0] as NotificationItem[]).map(i => i.id))
+    expect(enrichedIds.sort()).toEqual(['fresh-403', 'fresh-resolved', 'fresh-waiting'])
+
+    // staleUnread, staleRead, and freshResolved were auto-dismissed
+    expect(markDone.mock.calls.map(c => c[0]).sort()).toEqual([
+      'fresh-resolved',
+      'stale-read',
+      'stale-unread',
+    ])
+    expect(db.getNotifications().map(i => i.id).sort()).toEqual([
+      'fresh-403',
+      'fresh-no-run',
+      'fresh-waiting',
+      'stale-pinned',
+    ])
+
+    // Resolved status is permanently cached in SQLite; waiting status is cached within short TTL
+    expect(db.getEnrichment(getEnrichmentCacheKey(freshResolved)!)?.approvalStatus).toBe('resolved')
+    expect(db.getEnrichment(getEnrichmentCacheKey(freshWaiting)!)?.approvalStatus).toBe('waiting')
+
+    // Re-syncing within 5m TTL makes 0 enrichment calls for fresh-waiting
+    enrichThreads.mockClear()
+    vi.mocked(gateway.listAllNotifications).mockResolvedValue({
+      items: [freshWaiting, stalePinned],
+      throttled: false,
+    })
+    await service.sync(true)
+    service.stopPolling()
+    expect(enrichThreads).not.toHaveBeenCalled()
+  })
+
+  it('respects dryRun, preset toggle, and refreshItem for approval_requested notifications', async () => {
+    const db = makeDb()
+    const now = Date.now()
+    const staleApproval: NotificationItem = {
+      id: 'app-stale',
+      repoOwner: 'vite-pwa',
+      repoName: 'astro',
+      repoFullName: 'vite-pwa/astro',
+      title: 'github-actions[bot] requested your review to deploy to an environment',
+      reason: 'approval_requested',
+      unread: true,
+      subjectKind: 'other',
+      subjectUrl: 'https://github.com/vite-pwa/astro/actions/runs/3001',
+      apiSubjectUrl: 'https://api.github.com/repos/vite-pwa/astro/actions/runs/3001',
+      updatedAt: new Date(now - MS_PER_DAY * 2).toISOString(),
+      pinned: false,
+    }
+    const freshApproval: NotificationItem = {
+      ...staleApproval,
+      id: 'app-fresh',
+      subjectUrl: 'https://github.com/vite-pwa/astro/actions/runs/3002',
+      apiSubjectUrl: 'https://api.github.com/repos/vite-pwa/astro/actions/runs/3002',
+      updatedAt: new Date(now - 1000 * 60 * 10).toISOString(),
+    }
+
+    // Dry-run mode: stale >=24h gets badge with 0 API calls; fresh <24h checks API and gets waiting/resolved badge
+    db.saveSettings({
+      ...db.getSettings(),
+      dryRun: true,
+    })
+
+    const markDone = vi.fn().mockResolvedValue(undefined)
+    let freshApprovalStatus: 'waiting' | 'resolved' = 'waiting'
+    const enrichThreads = vi.fn().mockImplementation(async (targets: NotificationItem[]) => {
+      const map = new Map<string, ThreadEnrichment>()
+      for (const item of targets) {
+        map.set(getEnrichmentCacheKey(item)!, {
+          state: 'unknown',
+          participants: [],
+          approvalStatus: freshApprovalStatus,
+          fetchedAt: Date.now(),
+          updatedAt: item.updatedAt,
+        })
+      }
+      return map
+    })
+
+    const gateway: GitHubGateway = {
+      getViewer: vi.fn().mockResolvedValue({ login: 'antfu' }),
+      listAllNotifications: vi.fn().mockResolvedValue({
+        items: [staleApproval, freshApproval],
+        throttled: false,
+      }),
+      enrichThreads,
+      markRead: vi.fn().mockResolvedValue(undefined),
+      markDone,
+      unsubscribe: vi.fn().mockResolvedValue(undefined),
+    }
+
+    const service = new SyncService(db, {
+      onNotifications: vi.fn(),
+      onDismissed: vi.fn(),
+      onSyncStatus: vi.fn(),
+      onUnreadCount: vi.fn(),
+    })
+    service.setGateway(gateway)
+
+    await service.sync(true)
+    expect(markDone).not.toHaveBeenCalled()
+    // Even in dryRun mode, >=24h approval makes 0 API calls
+    expect(enrichThreads).toHaveBeenCalledTimes(1)
+    expect((enrichThreads.mock.calls[0]?.[0] as NotificationItem[]).map(i => i.id)).toEqual(['app-fresh'])
+    expect(db.getNotification('app-stale')?.dryRunMatch?.ruleId).toBe('preset:stale-or-resolved-approval')
+    expect(db.getNotification('app-fresh')?.dryRunMatch).toBeUndefined()
+
+    // Now disable dryRun, simulate user approving in web pane and leaving -> refreshItem auto-dismisses app-fresh
+    db.saveSettings({
+      ...db.getSettings(),
+      dryRun: false,
+    })
+    freshApprovalStatus = 'resolved'
+    enrichThreads.mockClear()
+
+    await service.refreshItem('app-fresh')
+    expect(enrichThreads).toHaveBeenCalledTimes(1)
+    expect(markDone).toHaveBeenCalledWith('app-fresh')
+    expect(db.getNotification('app-fresh')).toBeNull()
+    expect(db.getEnrichment(getEnrichmentCacheKey(freshApproval)!)?.approvalStatus).toBe('resolved')
+
+    // When preset is disabled, 0 API calls are made for <24h approvals
+    db.saveSettings({
+      ...db.getSettings(),
+      presets: {
+        ...db.getSettings().presets,
+        staleOrResolvedApprovals: false,
+      },
+    })
+    const anotherFresh: NotificationItem = {
+      ...freshApproval,
+      id: 'app-fresh-2',
+      subjectUrl: 'https://github.com/vite-pwa/astro/actions/runs/3003',
+      apiSubjectUrl: 'https://api.github.com/repos/vite-pwa/astro/actions/runs/3003',
+    }
+    vi.mocked(gateway.listAllNotifications).mockResolvedValue({
+      items: [anotherFresh],
+      throttled: false,
+    })
+    enrichThreads.mockClear()
+    markDone.mockClear()
+
+    await service.sync(true)
+    service.stopPolling()
+
+    expect(enrichThreads).not.toHaveBeenCalled()
+    expect(markDone).not.toHaveBeenCalled()
+    expect(db.getNotification('app-fresh-2')).not.toBeNull()
   })
 
   it('makes zero branch HEAD API calls when presets.ciActivity is enabled', async () => {

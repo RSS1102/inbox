@@ -118,6 +118,7 @@ describe('appDatabase', () => {
     expect(loaded.presets.ciActivity).toBe(true)
     expect(loaded.presets.outdatedCi).toBe(true)
     expect(loaded.presets.olderReleases).toBe(true)
+    expect(loaded.presets.staleOrResolvedApprovals).toBe(true)
     expect(loaded.presets.cancelledCi).toBe(false)
     expect(loaded.presets.staleDays).toBe(5)
   })

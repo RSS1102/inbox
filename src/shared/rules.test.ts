@@ -334,6 +334,102 @@ describe('evaluateNotificationRules', () => {
     expect(evaluateNotificationRules(freshReview, createSettings(), [], NOW)).toBeNull()
   })
 
+  it('auto-dismisses approval_requested notifications older than 24h (read & unread) or already resolved', () => {
+    const staleUnreadApproval = createItem({
+      repoOwner: 'vite-pwa',
+      repoName: 'astro',
+      repoFullName: 'vite-pwa/astro',
+      title: 'github-actions[bot] requested your review to deploy to an environment',
+      reason: 'approval_requested',
+      unread: true,
+      subjectKind: 'other',
+      subjectNumber: undefined,
+      subjectUrl: 'https://github.com/vite-pwa/astro/actions/runs/100',
+      updatedAt: new Date(NOW - MS_PER_DAY).toISOString(),
+    })
+    expect(evaluateNotificationRules(staleUnreadApproval, createSettings(), [], NOW)).toEqual({
+      ruleId: 'preset:stale-or-resolved-approval',
+      ruleName: 'Stale approval request (>24h)',
+      action: 'markDone',
+    })
+
+    const staleReadApproval = {
+      ...staleUnreadApproval,
+      unread: false,
+      updatedAt: new Date(NOW - 30 * MS_PER_DAY).toISOString(),
+    }
+    expect(evaluateNotificationRules(staleReadApproval, createSettings(), [], NOW)?.ruleId).toBe('preset:stale-or-resolved-approval')
+
+    const freshWaitingApproval = {
+      ...staleUnreadApproval,
+      updatedAt: new Date(NOW - 1000 * 60 * 60 * 12).toISOString(),
+      enrichment: {
+        state: 'unknown' as const,
+        participants: [],
+        approvalStatus: 'waiting' as const,
+        fetchedAt: NOW,
+        updatedAt: new Date(NOW - 1000 * 60 * 60 * 12).toISOString(),
+      },
+    }
+    expect(evaluateNotificationRules(freshWaitingApproval, createSettings(), [], NOW)).toBeNull()
+
+    // Even when subjectKind is check_suite, a fresh waiting approval request must NOT be dismissed by ciActivity
+    const freshCheckSuiteApproval = {
+      ...freshWaitingApproval,
+      subjectKind: 'check_suite' as const,
+    }
+    expect(evaluateNotificationRules(freshCheckSuiteApproval, createSettings(), [], NOW)).toBeNull()
+
+    // Fresh approval without enrichment (e.g. URL lacked run ID or API returned 403/404) stays in inbox
+    const freshUnenrichedApproval = {
+      ...freshWaitingApproval,
+      enrichment: undefined,
+    }
+    expect(evaluateNotificationRules(freshUnenrichedApproval, createSettings(), [], NOW)).toBeNull()
+
+    // Fresh approval already resolved / approved -> auto-dismissed
+    const freshResolvedApproval = {
+      ...freshWaitingApproval,
+      enrichment: {
+        ...freshWaitingApproval.enrichment,
+        approvalStatus: 'resolved' as const,
+      },
+    }
+    expect(evaluateNotificationRules(freshResolvedApproval, createSettings(), [], NOW)).toEqual({
+      ruleId: 'preset:stale-or-resolved-approval',
+      ruleName: 'Resolved approval request',
+      action: 'markDone',
+    })
+
+    // Pinned, autoDismissEnabled: false, and preset disabled all bypass the rule
+    expect(evaluateNotificationRules({ ...staleUnreadApproval, pinned: true }, createSettings(), [], NOW)).toBeNull()
+    expect(evaluateNotificationRules({ ...freshResolvedApproval, pinned: true }, createSettings(), [], NOW)).toBeNull()
+    expect(evaluateNotificationRules(staleUnreadApproval, createSettings({ autoDismissEnabled: false }), [], NOW)).toBeNull()
+    expect(evaluateNotificationRules(freshResolvedApproval, createSettings({ autoDismissEnabled: false }), [], NOW)).toBeNull()
+    expect(evaluateNotificationRules(
+      staleUnreadApproval,
+      createSettings({
+        presets: { staleOrResolvedApprovals: false },
+      }),
+      [],
+      NOW,
+    )).toBeNull()
+    expect(evaluateNotificationRules(
+      freshResolvedApproval,
+      createSettings({
+        presets: { staleOrResolvedApprovals: false },
+      }),
+      [],
+      NOW,
+    )).toBeNull()
+
+    // Dry-run still returns the match for badge rendering
+    expect(evaluateNotificationRules(staleUnreadApproval, createSettings({ dryRun: true }), [], NOW)?.ruleId)
+      .toBe('preset:stale-or-resolved-approval')
+    expect(evaluateNotificationRules(freshResolvedApproval, createSettings({ dryRun: true }), [], NOW)?.ruleId)
+      .toBe('preset:stale-or-resolved-approval')
+  })
+
   it('evaluates custom rules with repo glob, bot flag, regex, and action', () => {
     const rules: CustomRule[] = [
       {

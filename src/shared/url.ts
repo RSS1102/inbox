@@ -14,6 +14,45 @@ const API_REPO_PREFIX = 'https://api.github.com/repos/'
 const GITHUB_ORIGIN = 'https://github.com'
 const API_SUBJECT_NUMBER_RE = /^\/repos\/[^/]+\/[^/]+\/(?:issues|pulls|discussions)\/(\d+)(?:\/|$)/
 const WEB_SUBJECT_NUMBER_RE = /^\/[^/]+\/[^/]+\/(?:issues|pull|discussions)\/(\d+)(?:\/|$)/
+const API_WORKFLOW_RUN_RE = /^\/repos\/([^/]+)\/([^/]+)\/actions\/runs\/(\d+)(?:\/|$)/
+const WEB_WORKFLOW_RUN_RE = /^\/([^/]+)\/([^/]+)\/actions\/runs\/(\d+)(?:\/|$)/
+
+interface WorkflowRunRef {
+  owner: string
+  repo: string
+  runId: string
+}
+
+export function extractWorkflowRunRef(input: {
+  subjectUrl?: string
+  apiSubjectUrl?: string
+}): WorkflowRunRef | null {
+  for (const rawUrl of [input.apiSubjectUrl, input.subjectUrl]) {
+    if (!rawUrl)
+      continue
+    try {
+      const { hostname, pathname } = new URL(rawUrl)
+      const host = hostname.toLowerCase()
+      let match: RegExpExecArray | null = null
+      if (host === 'api.github.com')
+        match = API_WORKFLOW_RUN_RE.exec(pathname)
+      else if (host === 'github.com')
+        match = WEB_WORKFLOW_RUN_RE.exec(pathname)
+      if (match) {
+        return {
+          owner: match[1],
+          repo: match[2],
+          runId: match[3],
+        }
+      }
+    }
+    catch {
+      // ignore invalid URLs
+    }
+  }
+
+  return null
+}
 
 export function resolveSubjectNumber(input: {
   subjectNumber?: number

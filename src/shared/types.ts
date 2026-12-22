@@ -32,6 +32,8 @@ export type SubjectKind
 
 export type EnrichedState = 'open' | 'closed' | 'merged' | 'draft' | 'unknown'
 
+export type ApprovalStatus = 'waiting' | 'resolved'
+
 export type RuleAction = 'markDone' | 'markRead' | 'unsubscribe'
 
 export type ThemeMode = 'system' | 'light' | 'dark'
@@ -66,6 +68,7 @@ export interface ThreadEnrichment {
   reactions?: ReactionCounts
   commentCount?: number
   canonicalUrl?: string
+  approvalStatus?: ApprovalStatus
   fetchedAt: number
   updatedAt: string
 }
@@ -115,6 +118,7 @@ interface PresetRulesConfig {
   staleReviewOrCi: boolean
   staleDays: number
   olderReleases: boolean
+  staleOrResolvedApprovals: boolean
 }
 
 export interface CustomRule {

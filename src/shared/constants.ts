@@ -30,6 +30,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
     staleReviewOrCi: true,
     staleDays: 2,
     olderReleases: true,
+    staleOrResolvedApprovals: true,
   },
 }
 
@@ -135,6 +136,7 @@ export const IPC_CHANNELS = {
 export const DEFAULT_POLL_INTERVAL_MS = 60_000
 export const GRAPHQL_BATCH_SIZE = 80
 export const MS_PER_DAY = 1000 * 60 * 60 * 24
+export const APPROVAL_WAITING_TTL_MS = 1000 * 60 * 5
 export const ENRICHMENT_TTL_MS = 1000 * 60 * 60 * 24
 export const ENRICHMENT_CLOSED_TTL_MS = 1000 * 60 * 60 * 24 * 7
 export const BRANCH_HEAD_TTL_MS = 1000 * 60 * 5

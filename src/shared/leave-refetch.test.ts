@@ -44,6 +44,27 @@ describe('isEnrichableSubject', () => {
     expect(isEnrichableSubject({ subjectKind: 'check_suite', subjectNumber: 1 })).toBe(false)
     expect(isEnrichableSubject({ subjectKind: 'security_alert', subjectNumber: 1 })).toBe(false)
     expect(isEnrichableSubject({ subjectKind: 'repo', subjectNumber: undefined })).toBe(false)
+    expect(isEnrichableSubject({
+      subjectKind: 'other',
+      subjectNumber: undefined,
+      reason: 'approval_requested',
+      subjectUrl: 'https://github.com/vite-pwa/astro/actions',
+    })).toBe(false)
+  })
+
+  it('accepts approval_requested subjects when a workflow run URL is present', () => {
+    expect(isEnrichableSubject({
+      subjectKind: 'other',
+      subjectNumber: undefined,
+      reason: 'approval_requested',
+      subjectUrl: 'https://github.com/vite-pwa/astro/actions/runs/424242',
+    })).toBe(true)
+    expect(isEnrichableSubject({
+      subjectKind: 'check_suite',
+      subjectNumber: undefined,
+      reason: 'approval_requested',
+      apiSubjectUrl: 'https://api.github.com/repos/vite-pwa/astro/actions/runs/424242',
+    })).toBe(true)
   })
 })
 
@@ -220,5 +241,26 @@ describe('leaveRefetchTracker', () => {
     })
     tracker.selectItem(release, makeBrowser(), 1000)
     expect(tracker.leaveCurrent(5000)).toBeNull()
+  })
+
+  it('tracks approval_requested workflow runs and triggers refetch when navigating away', () => {
+    const tracker = new LeaveRefetchTracker()
+    const approval = makeItem({
+      id: 'approval-1',
+      repoOwner: 'vite-pwa',
+      repoName: 'astro',
+      subjectKind: 'other',
+      subjectNumber: undefined,
+      reason: 'approval_requested',
+      subjectUrl: 'https://github.com/vite-pwa/astro/actions/runs/555',
+    })
+
+    tracker.selectItem(approval, makeBrowser(), 1000)
+    expect(tracker.onBrowserState(makeBrowser({ url: approval.subjectUrl, transitioning: false }), 1200)).toBeNull()
+    // Sub-page within the same workflow run does not trigger refetch
+    expect(tracker.onBrowserState(makeBrowser({ url: `${approval.subjectUrl}/job/99` }), 1400)).toBeNull()
+    // Navigating away after approving triggers refetch once
+    expect(tracker.onBrowserState(makeBrowser({ url: 'https://github.com/vite-pwa/astro/actions' }), 1600)).toBe('approval-1')
+    expect(tracker.leaveCurrent(3000)).toBeNull()
   })
 })

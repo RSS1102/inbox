@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   apiUrlToWebUrl,
+  extractWorkflowRunRef,
   isGitHubUrl,
   resolveNotificationWebUrl,
   resolveSubjectNumber,
@@ -85,5 +86,42 @@ describe('url helpers', () => {
       subjectNumber: 0,
       subjectUrl: 'not-a-url',
     })).toBeUndefined()
+  })
+
+  it('extracts GitHub Actions workflow run refs from API and web URLs', () => {
+    expect(extractWorkflowRunRef({
+      apiSubjectUrl: 'https://api.github.com/repos/vite-pwa/astro/actions/runs/987654321',
+    })).toEqual({
+      owner: 'vite-pwa',
+      repo: 'astro',
+      runId: '987654321',
+    })
+
+    expect(extractWorkflowRunRef({
+      subjectUrl: 'https://github.com/vite-pwa/astro/actions/runs/123456/attempts/2?tab=1',
+    })).toEqual({
+      owner: 'vite-pwa',
+      repo: 'astro',
+      runId: '123456',
+    })
+
+    expect(extractWorkflowRunRef({
+      subjectUrl: 'https://github.com/vite-pwa/astro/actions',
+      apiSubjectUrl: 'https://api.github.com/repos/vite-pwa/astro/actions/runs/42/pending_deployments',
+    })).toEqual({
+      owner: 'vite-pwa',
+      repo: 'astro',
+      runId: '42',
+    })
+
+    expect(extractWorkflowRunRef({
+      subjectUrl: 'https://github.com/vite-pwa/astro/actions',
+      apiSubjectUrl: 'https://api.github.com/notifications/threads/999',
+    })).toBeNull()
+
+    expect(extractWorkflowRunRef({
+      subjectUrl: 'https://example.com/vite-pwa/astro/actions/runs/123',
+      apiSubjectUrl: 'not-a-url',
+    })).toBeNull()
   })
 })

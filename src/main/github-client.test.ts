@@ -11,6 +11,7 @@ import {
   getEnrichmentCacheKey,
   parseBranchHeadsGraphQLResponse,
   parseEnrichmentGraphQLResponse,
+  parseWorkflowRunApprovalStatus,
 } from './github-client'
 
 function makeNotification(overrides: Partial<NotificationItem> & { id: string }): NotificationItem {
@@ -382,6 +383,132 @@ describe('github-client GraphQL enrichment', () => {
         graphql: { limit: 5000, remaining: 4500, reset: 1_800_003_600 },
       },
     }, false)).toBeUndefined()
+  })
+
+  it('parses workflow run approval statuses and enriches approval_requested notifications via REST with graceful 403/404 handling', async () => {
+    expect(parseWorkflowRunApprovalStatus({ status: 'waiting' })).toBe('waiting')
+    expect(parseWorkflowRunApprovalStatus({ status: 'action_required' })).toBe('waiting')
+    expect(parseWorkflowRunApprovalStatus({ status: 'in_progress' })).toBe('resolved')
+    expect(parseWorkflowRunApprovalStatus({ status: 'queued' })).toBe('resolved')
+    expect(parseWorkflowRunApprovalStatus({ status: 'completed', conclusion: 'success' })).toBe('resolved')
+    expect(parseWorkflowRunApprovalStatus({ status: null })).toBeNull()
+    expect(parseWorkflowRunApprovalStatus(undefined)).toBeNull()
+
+    const requestedUrls: string[] = []
+    const mockFetch: FetchLike = vi.fn(async (input) => {
+      const url = typeof input === 'string'
+        ? input
+        : input.toString()
+      requestedUrls.push(url)
+
+      if (url.endsWith('/actions/runs/101')) {
+        return new Response(JSON.stringify({
+          id: 101,
+          status: 'waiting',
+          conclusion: null,
+          html_url: 'https://github.com/vite-pwa/astro/actions/runs/101',
+        }), {
+          status: 200,
+          headers: {
+            'content-type': 'application/json',
+            'x-ratelimit-limit': '5000',
+            'x-ratelimit-remaining': '4990',
+            'x-ratelimit-resource': 'core',
+          },
+        })
+      }
+
+      if (url.endsWith('/actions/runs/102')) {
+        return new Response(JSON.stringify({
+          id: 102,
+          status: 'in_progress',
+          conclusion: null,
+          html_url: 'https://github.com/vite-pwa/astro/actions/runs/102',
+        }), {
+          status: 200,
+          headers: {
+            'content-type': 'application/json',
+            'x-ratelimit-limit': '5000',
+            'x-ratelimit-remaining': '4989',
+            'x-ratelimit-resource': 'core',
+          },
+        })
+      }
+
+      if (url.endsWith('/actions/runs/403')) {
+        return new Response(JSON.stringify({ message: 'Resource not accessible by integration' }), {
+          status: 403,
+          headers: { 'content-type': 'application/json' },
+        })
+      }
+
+      return new Response(JSON.stringify({ message: 'Not Found' }), {
+        status: 404,
+        headers: { 'content-type': 'application/json' },
+      })
+    })
+
+    const client = new ForgesGitHubClient('ghp_test_token', { fetch: mockFetch })
+
+    const makeApproval = (id: string, runId?: string): NotificationItem => makeNotification({
+      id,
+      repoOwner: 'vite-pwa',
+      repoName: 'astro',
+      repoFullName: 'vite-pwa/astro',
+      title: 'github-actions[bot] requested your review to deploy to an environment',
+      reason: 'approval_requested',
+      subjectKind: 'other',
+      subjectNumber: undefined,
+      subjectUrl: runId
+        ? `https://github.com/vite-pwa/astro/actions/runs/${runId}`
+        : 'https://github.com/vite-pwa/astro/actions',
+      apiSubjectUrl: runId
+        ? `https://api.github.com/repos/vite-pwa/astro/actions/runs/${runId}`
+        : undefined,
+    })
+
+    const waiting = makeApproval('a-wait', '101')
+    const waitingDup = makeApproval('a-wait-dup', '101')
+    const resolved = makeApproval('a-done', '102')
+    const forbidden = makeApproval('a-403', '403')
+    const missing = makeApproval('a-404', '404')
+    const noRunId = makeApproval('a-none')
+
+    expect(getEnrichmentCacheKey(waiting)).toBe('vite-pwa/astro#workflow_run#101')
+    expect(getEnrichmentCacheKey(noRunId)).toBeNull()
+
+    // Approval runs must never be put into GraphQL queries
+    const { aliasMap } = buildEnrichmentGraphQLQuery([waiting, resolved])
+    expect(aliasMap.size).toBe(0)
+
+    const result = await client.enrichThreads([
+      waiting,
+      waitingDup,
+      resolved,
+      forbidden,
+      missing,
+      noRunId,
+    ])
+
+    // 4 unique REST calls (101 deduplicated, noRunId skipped, 0 GraphQL calls)
+    expect(requestedUrls).toEqual([
+      'https://api.github.com/repos/vite-pwa/astro/actions/runs/101',
+      'https://api.github.com/repos/vite-pwa/astro/actions/runs/102',
+      'https://api.github.com/repos/vite-pwa/astro/actions/runs/403',
+      'https://api.github.com/repos/vite-pwa/astro/actions/runs/404',
+    ])
+    expect(result.get(getEnrichmentCacheKey(waiting)!)?.approvalStatus).toBe('waiting')
+    expect(result.get(getEnrichmentCacheKey(waiting)!)?.state).toBe('unknown')
+    expect(result.get(getEnrichmentCacheKey(resolved)!)?.approvalStatus).toBe('resolved')
+    expect(result.get(getEnrichmentCacheKey(resolved)!)?.canonicalUrl).toBe('https://github.com/vite-pwa/astro/actions/runs/102')
+    expect(result.has(getEnrichmentCacheKey(forbidden)!)).toBe(false)
+    expect(result.has(getEnrichmentCacheKey(missing)!)).toBe(false)
+
+    // Subsequent call for 403/404 runs is skipped via negative cache (0 extra requests)
+    const retryCountBefore = requestedUrls.length
+    const retryResult = await client.enrichThreads([forbidden, missing])
+    expect(retryResult.size).toBe(0)
+    expect(requestedUrls.length).toBe(retryCountBefore)
   })
 
   it('batches branch HEAD GraphQL queries per repo, parses responses, and negatively caches inaccessible refs', async () => {

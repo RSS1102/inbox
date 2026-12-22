@@ -3,6 +3,7 @@ import type { Cursor, FetchLike, Notification as ForgeNotification, RateLimit } 
 import type { GitHubProvider } from 'forges/github'
 import type {
   ActorInfo,
+  ApprovalStatus,
   BranchHeadInfo,
   EnrichedState,
   NotificationItem,
@@ -11,13 +12,20 @@ import type {
   SubjectKind,
   ThreadEnrichment,
 } from '../shared/types'
-import { AuthenticationRequiredError, RateLimitedError, TokenRevokedError } from 'forges'
+import {
+  AuthenticationRequiredError,
+  ForbiddenError,
+  InsufficientScopeError,
+  NotFoundError,
+  RateLimitedError,
+  TokenRevokedError,
+} from 'forges'
 import { github } from 'forges/github'
 import { getBranchHeadCacheKey } from '../shared/ci-runs'
 import { GRAPHQL_BATCH_SIZE, RATE_LIMIT_CRITICAL_THRESHOLD } from '../shared/constants'
 import { resolveRepoAvatarUrl } from '../shared/filter'
 import { extractRateLimitResetAt, isRateLimitError } from '../shared/rate-limit'
-import { resolveNotificationWebUrl } from '../shared/url'
+import { extractWorkflowRunRef, resolveNotificationWebUrl } from '../shared/url'
 
 const INACCESSIBLE_CACHE_TTL_MS = 1000 * 60 * 15
 const SECONDARY_RATE_LIMIT_RE = /secondary rate limit|abuse detection/i
@@ -84,6 +92,12 @@ interface GitHubRateLimitBucket {
 interface GitHubRateLimitResponse {
   resources?: Record<string, GitHubRateLimitBucket | undefined>
   rate?: GitHubRateLimitBucket
+}
+
+interface GitHubWorkflowRunPayload {
+  status?: string | null
+  conclusion?: string | null
+  html_url?: string | null
 }
 
 interface RawGitHubNotification {
@@ -221,12 +235,45 @@ const REACTION_FIELD_MAP: Record<string, keyof ReactionCounts> = {
   EYES: 'eyes',
 }
 
-export function getEnrichmentCacheKey(item: Pick<NotificationItem, 'repoFullName' | 'subjectKind' | 'subjectNumber'>): string | null {
-  if (!item.subjectNumber)
+const WAITING_WORKFLOW_RUN_STATUSES: ReadonlySet<string> = new Set([
+  'waiting',
+  'action_required',
+])
+
+function isGraphQLThreadSubject(
+  item: Pick<NotificationItem, 'subjectKind' | 'subjectNumber'>,
+): boolean {
+  return Boolean(
+    item.subjectNumber
+    && (item.subjectKind === 'issue' || item.subjectKind === 'pull_request' || item.subjectKind === 'discussion'),
+  )
+}
+
+export function parseWorkflowRunApprovalStatus(
+  payload: GitHubWorkflowRunPayload | null | undefined,
+): ApprovalStatus | null {
+  const status = typeof payload?.status === 'string'
+    ? payload.status.trim().toLowerCase()
+    : ''
+  if (!status)
     return null
-  if (item.subjectKind !== 'issue' && item.subjectKind !== 'pull_request' && item.subjectKind !== 'discussion')
-    return null
-  return `${item.repoFullName.toLowerCase()}#${item.subjectKind}#${item.subjectNumber}`
+  return WAITING_WORKFLOW_RUN_STATUSES.has(status)
+    ? 'waiting'
+    : 'resolved'
+}
+
+export function getEnrichmentCacheKey(
+  item: Pick<NotificationItem, 'repoFullName' | 'subjectKind' | 'subjectNumber'>
+    & Partial<Pick<NotificationItem, 'reason' | 'subjectUrl' | 'apiSubjectUrl'>>,
+): string | null {
+  if (isGraphQLThreadSubject(item))
+    return `${item.repoFullName.toLowerCase()}#${item.subjectKind}#${item.subjectNumber}`
+  if (item.reason === 'approval_requested') {
+    const runRef = extractWorkflowRunRef(item)
+    if (runRef)
+      return `${runRef.owner.toLowerCase()}/${runRef.repo.toLowerCase()}#workflow_run#${runRef.runId}`
+  }
+  return null
 }
 
 function normalizeReason(reason: string): NotificationReason {
@@ -459,6 +506,8 @@ export function buildEnrichmentGraphQLQuery(items: NotificationItem[]): {
   const repoGroups = new Map<string, { owner: string, name: string, entries: Array<{ cacheKey: string, item: NotificationItem }> }>()
 
   for (const item of items) {
+    if (!isGraphQLThreadSubject(item))
+      continue
     const cacheKey = getEnrichmentCacheKey(item)
     if (!cacheKey || seenKeys.has(cacheKey) || !item.subjectNumber || !item.repoOwner || !item.repoName)
       continue
@@ -647,6 +696,12 @@ function isFatalAuthOrRateLimitError(error: unknown): boolean {
     || error instanceof TokenRevokedError
 }
 
+function isInaccessibleRestError(error: unknown): boolean {
+  return error instanceof NotFoundError
+    || error instanceof ForbiddenError
+    || error instanceof InsufficientScopeError
+}
+
 function isGraphQLRateLimitError(error: unknown): boolean {
   if (typeof error !== 'object' || error === null)
     return false
@@ -769,15 +824,15 @@ export class ForgesGitHubClient implements GitHubGateway {
     }
   }
 
-  private isGraphQLBudgetExhausted(now = Date.now()): boolean {
+  private isBudgetExhausted(resource: 'graphql' | 'core', now = Date.now()): boolean {
     if (this.rateLimits.rateLimitedUntil && this.rateLimits.rateLimitedUntil > now)
       return true
-    const gql = this.rateLimits.graphql
+    const budget = this.rateLimits[resource]
     return Boolean(
-      gql
-      && gql.remaining !== undefined
-      && gql.remaining <= RATE_LIMIT_CRITICAL_THRESHOLD
-      && (!gql.resetAt || gql.resetAt > now),
+      budget
+      && budget.remaining !== undefined
+      && budget.remaining <= RATE_LIMIT_CRITICAL_THRESHOLD
+      && (!budget.resetAt || budget.resetAt > now),
     )
   }
 
@@ -948,7 +1003,7 @@ export class ForgesGitHubClient implements GitHubGateway {
   }
 
   private async fetchEnrichmentBatch(chunk: NotificationItem[]): Promise<Map<string, ThreadEnrichment>> {
-    if (chunk.length === 0 || this.isGraphQLBudgetExhausted())
+    if (chunk.length === 0 || this.isBudgetExhausted('graphql'))
       return new Map()
 
     const { query, aliasMap } = buildEnrichmentGraphQLQuery(chunk)
@@ -980,7 +1035,7 @@ export class ForgesGitHubClient implements GitHubGateway {
   private async bisectEnrichmentBatch(chunk: NotificationItem[]): Promise<Map<string, ThreadEnrichment>> {
     const mid = Math.floor(chunk.length / 2)
     const left = await this.fetchEnrichmentBatch(chunk.slice(0, mid))
-    if (this.isGraphQLBudgetExhausted())
+    if (this.isBudgetExhausted('graphql'))
       return left
     const right = await this.fetchEnrichmentBatch(chunk.slice(mid))
     for (const [key, value] of right.entries())
@@ -988,41 +1043,113 @@ export class ForgesGitHubClient implements GitHubGateway {
     return left
   }
 
+  private isKeyBlockedInaccessible(key: string, now: number): boolean {
+    const blockedUntil = this.inaccessibleUntil.get(key)
+    if (blockedUntil === undefined)
+      return false
+    if (blockedUntil > now)
+      return true
+    this.inaccessibleUntil.delete(key)
+    return false
+  }
+
   private filterAccessible<T>(items: T[], getKey: (item: T) => string | null, now: number): T[] {
     const deduped = new Map<string, T>()
     for (const item of items) {
       const key = getKey(item)
-      if (!key || deduped.has(key))
+      if (!key || deduped.has(key) || this.isKeyBlockedInaccessible(key, now))
         continue
-      const blockedUntil = this.inaccessibleUntil.get(key)
-      if (blockedUntil !== undefined) {
-        if (blockedUntil > now)
-          continue
-        this.inaccessibleUntil.delete(key)
-      }
       deduped.set(key, item)
     }
     return Array.from(deduped.values())
   }
 
+  private async fetchApprovalRunEnrichment(
+    item: NotificationItem,
+    cacheKey: string,
+  ): Promise<ThreadEnrichment | null> {
+    const runRef = extractWorkflowRunRef(item)
+    if (!runRef)
+      return null
+
+    try {
+      const path = `/repos/${encodeURIComponent(runRef.owner)}/${encodeURIComponent(runRef.repo)}/actions/runs/${encodeURIComponent(runRef.runId)}`
+      const response = await this.provider.request<GitHubWorkflowRunPayload>('GET', path, {
+        mutates: false,
+      })
+      const approvalStatus = parseWorkflowRunApprovalStatus(response.data)
+      if (!approvalStatus)
+        return null
+
+      return {
+        state: 'unknown',
+        participants: [],
+        canonicalUrl: typeof response.data?.html_url === 'string'
+          ? response.data.html_url
+          : undefined,
+        approvalStatus,
+        fetchedAt: Date.now(),
+        updatedAt: item.updatedAt,
+      }
+    }
+    catch (error) {
+      this.recordRateLimitedError(error)
+      if (isRateLimitError(error))
+        throw error
+      if (isInaccessibleRestError(error))
+        this.inaccessibleUntil.set(cacheKey, Date.now() + INACCESSIBLE_CACHE_TTL_MS)
+      return null
+    }
+  }
+
+  private async enrichApprovalTargets(
+    approvalTargets: Map<string, NotificationItem>,
+    merged: Map<string, ThreadEnrichment>,
+  ): Promise<void> {
+    for (const [cacheKey, item] of approvalTargets.entries()) {
+      if (this.isBudgetExhausted('core'))
+        break
+      const enriched = await this.fetchApprovalRunEnrichment(item, cacheKey)
+      if (enriched)
+        merged.set(cacheKey, enriched)
+    }
+  }
+
   async enrichThreads(items: NotificationItem[]): Promise<Map<string, ThreadEnrichment>> {
-    const targets = this.filterAccessible(items, item => getEnrichmentCacheKey(item), Date.now())
+    const now = Date.now()
+    const accessible = this.filterAccessible(items, item => getEnrichmentCacheKey(item), now)
+    const threadTargets: NotificationItem[] = []
+    const approvalTargets = new Map<string, NotificationItem>()
+
+    for (const item of accessible) {
+      if (isGraphQLThreadSubject(item)) {
+        threadTargets.push(item)
+      }
+      else if (item.reason === 'approval_requested') {
+        const key = getEnrichmentCacheKey(item)
+        if (key)
+          approvalTargets.set(key, item)
+      }
+    }
+
     const merged = new Map<string, ThreadEnrichment>()
 
-    for (let i = 0; i < targets.length; i += GRAPHQL_BATCH_SIZE) {
-      if (this.isGraphQLBudgetExhausted())
+    for (let i = 0; i < threadTargets.length; i += GRAPHQL_BATCH_SIZE) {
+      if (this.isBudgetExhausted('graphql'))
         break
-      const chunk = targets.slice(i, i + GRAPHQL_BATCH_SIZE)
+      const chunk = threadTargets.slice(i, i + GRAPHQL_BATCH_SIZE)
       const batchResult = await this.fetchEnrichmentBatch(chunk)
       for (const [key, value] of batchResult.entries())
         merged.set(key, value)
     }
 
+    await this.enrichApprovalTargets(approvalTargets, merged)
+
     return merged
   }
 
   private async fetchBranchHeadsBatch(chunk: BranchHeadTarget[]): Promise<Map<string, BranchHeadInfo>> {
-    if (chunk.length === 0 || this.isGraphQLBudgetExhausted())
+    if (chunk.length === 0 || this.isBudgetExhausted('graphql'))
       return new Map()
 
     const { query, aliasMap } = buildBranchHeadsGraphQLQuery(chunk)
@@ -1056,7 +1183,7 @@ export class ForgesGitHubClient implements GitHubGateway {
     const merged = new Map<string, BranchHeadInfo>()
 
     for (let i = 0; i < filtered.length; i += GRAPHQL_BATCH_SIZE) {
-      if (this.isGraphQLBudgetExhausted())
+      if (this.isBudgetExhausted('graphql'))
         break
       const chunk = filtered.slice(i, i + GRAPHQL_BATCH_SIZE)
       const batchResult = await this.fetchBranchHeadsBatch(chunk)

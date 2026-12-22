@@ -120,13 +120,37 @@ function matchPrCommitPushed(item: NotificationItem, enabled: boolean): RuleMatc
 }
 
 function matchCiActivity(item: NotificationItem, enabled: boolean): RuleMatch | null {
-  if (enabled && (item.reason === 'ci_activity' || item.subjectKind === 'check_suite')) {
+  if (enabled && (item.reason === 'ci_activity' || (item.subjectKind === 'check_suite' && item.reason !== 'approval_requested'))) {
     return {
       ruleId: 'preset:ci-activity',
       ruleName: 'CI activity',
       action: 'markDone',
     }
   }
+  return null
+}
+
+function matchStaleOrResolvedApproval(item: NotificationItem, enabled: boolean, now: number): RuleMatch | null {
+  if (!enabled || item.reason !== 'approval_requested')
+    return null
+
+  const updatedMs = getUpdatedAtMs(item)
+  if (!Number.isNaN(updatedMs) && now - updatedMs >= MS_PER_DAY) {
+    return {
+      ruleId: 'preset:stale-or-resolved-approval',
+      ruleName: 'Stale approval request (>24h)',
+      action: 'markDone',
+    }
+  }
+
+  if (item.enrichment?.approvalStatus === 'resolved') {
+    return {
+      ruleId: 'preset:stale-or-resolved-approval',
+      ruleName: 'Resolved approval request',
+      action: 'markDone',
+    }
+  }
+
   return null
 }
 
@@ -167,6 +191,7 @@ function evaluatePresets(item: NotificationItem, settings: AppSettings, now: num
   return matchClosedOrMerged(item, settings.presets.closedOrMerged)
     ?? matchDependencyBot(item, settings)
     ?? matchPrCommitPushed(item, settings.presets.prCommitPushed)
+    ?? matchStaleOrResolvedApproval(item, settings.presets.staleOrResolvedApprovals, now)
     ?? matchCancelledCi(item, settings.presets.cancelledCi)
     ?? matchCiActivity(item, settings.presets.ciActivity)
     ?? matchStaleReviewOrCi(item, settings, now)

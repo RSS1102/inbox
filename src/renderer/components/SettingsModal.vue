@@ -59,6 +59,7 @@ const reasonOptions: NotificationReason[] = [
   'subscribed',
   'ci_activity',
   'review_requested',
+  'approval_requested',
   'state_change',
   'comment',
   'mention',
@@ -517,6 +518,18 @@ function formatRuleSummary(rule: CustomRule): string {
               type="checkbox"
               :checked="settings.presets.olderReleases"
               @change="updatePreset('olderReleases', ($event.target as HTMLInputElement).checked)"
+            >
+          </label>
+
+          <label class="p-3.5 border panel-border rounded-lg flex cursor-pointer items-center justify-between">
+            <div>
+              <div class="text-xs font-medium">Stale or resolved deployment approvals</div>
+              <div class="text-[11px] text-neutral-500">Dismiss <code>approval_requested</code> notifications older than 24h or already approved/resolved</div>
+            </div>
+            <input
+              type="checkbox"
+              :checked="settings.presets.staleOrResolvedApprovals"
+              @change="updatePreset('staleOrResolvedApprovals', ($event.target as HTMLInputElement).checked)"
             >
           </label>
         </div>
