@@ -27,6 +27,13 @@ Instead of rebuilding the GitHub UI, **Inbox** pairs a focused, keyboard-first n
 
 Download the latest macOS `.dmg` (`arm64` for Apple Silicon or `x64` for Intel) from [GitHub Releases](https://github.com/antfu/inbox/releases) and drag **Inbox** into your Applications folder.
 
+> [!NOTE]
+> If a release is built without an Apple Developer ID certificate (ad-hoc signed, not notarized), macOS Gatekeeper may block opening **Inbox** after downloading from a browser. Remove the quarantine attribute once after copying it to `/Applications`:
+>
+> ```bash
+> xattr -cr /Applications/Inbox.app
+> ```
+
 ## Authentication
 
 GitHub's Notifications API requires a **classic token** (`gho_` or `ghp_` with `notifications` / `repo` scope). Inbox resolves credentials in this order:
@@ -62,6 +69,19 @@ pnpm release
 ```
 
 This runs [`bumpp`](https://github.com/antfu-collective/bumpp) to bump `package.json`, commit the release, create the `v*` git tag, and push to GitHub.
+
+### macOS Signing & Notarization
+
+Without signing secrets, GitHub Actions produces valid **ad-hoc signed** builds (`codesign --verify --deep --strict` passes, but browser downloads still require `xattr -cr /Applications/Inbox.app` due to macOS Gatekeeper).
+
+To enable automatic Apple Developer ID signing and notarization (zero Gatekeeper warnings on Chrome/Safari downloads), configure these repository secrets in GitHub Actions:
+
+- **Signing certificate**:
+  - `CSC_LINK`: base64-encoded `.p12` Developer ID Application certificate
+  - `CSC_KEY_PASSWORD`: password for the `.p12` certificate
+- **Notarization** (App Store Connect API key is recommended, or Apple ID):
+  - App Store Connect API key: `APPLE_API_KEY` (`.p8` private key content, raw PEM or base64), `APPLE_API_KEY_ID`, `APPLE_API_ISSUER`
+  - Or Apple ID: `APPLE_ID`, `APPLE_APP_SPECIFIC_PASSWORD`, `APPLE_TEAM_ID`
 
 ## License
 

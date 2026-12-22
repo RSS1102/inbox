@@ -1,5 +1,6 @@
 appId: me.antfu.inbox
 productName: Inbox
+afterPack: ./build/after-pack.mjs
 electronLanguages:
   - en
 directories:
@@ -30,6 +31,10 @@ mac:
         - arm64
         - x64
   hardenedRuntime: true
+  gatekeeperAssess: false
+  entitlements: build/entitlements.mac.plist
+  entitlementsInherit: build/entitlements.mac.plist
+  notarize: true
 win:
   icon: build/icon.ico
 linux:
