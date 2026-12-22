@@ -73,6 +73,12 @@ export class WindowManager {
         contextIsolation: true,
         nodeIntegration: false,
         sandbox: true,
+        // macOS Electron cannot access system/iCloud passkeys for github.com and lacks
+        // Chromium Views WebAuthn dialogs; hiding PublicKeyCredential prevents GitHub's
+        // "partial passkey support" warning and infinite hang so it falls back to password + 2FA / GitHub Mobile.
+        disableBlinkFeatures: process.platform === 'darwin'
+          ? 'WebAuth'
+          : undefined,
       },
     })
 
