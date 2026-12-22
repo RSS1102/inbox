@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import type { ActorInfo, AppSettings, NotificationItem, NotificationReason, ReactionCounts } from '../../shared/types'
+import type { AppSettings, NotificationItem, NotificationReason, ReactionCounts } from '../../shared/types'
 import { computed } from 'vue'
 import { REACTION_EMOJI, REASON_META } from '../../shared/constants'
 import { formatRelativeTime } from '../../shared/filter'
@@ -86,20 +86,6 @@ const reasonBadgeClass = computed(() => REASON_BADGE_CLASSES[props.item.reason] 
 
 const REACTION_KEYS = Object.keys(REACTION_EMOJI) as Array<keyof ReactionCounts>
 
-const visibleParticipants = computed<ActorInfo[]>(() => {
-  const list = props.item.enrichment?.participants
-  if (!list || list.length === 0)
-    return []
-  const hideBots = props.settings.hideBotAvatars
-  const visible: ActorInfo[] = []
-  for (let i = 0; i < list.length && visible.length < 3; i++) {
-    const actor = list[i]
-    if (!hideBots || !actor.isBot)
-      visible.push(actor)
-  }
-  return visible
-})
-
 const notableReactions = computed(() => {
   if (!props.settings.showReactions || !props.item.enrichment?.reactions)
     return []
@@ -124,7 +110,6 @@ const hasMetadataRow = computed(() => {
     || props.item.pinned
     || Boolean(props.item.dryRunMatch)
     || notableReactions.value.length > 0
-    || visibleParticipants.value.length > 0
 })
 </script>
 
@@ -156,7 +141,7 @@ const hasMetadataRow = computed(() => {
           <span>{{ item.title }}</span>
           <span
             v-if="showInlineSubjectNumber"
-            class="text-neutral-400 font-normal ml-1 whitespace-nowrap tabular-nums dark:text-neutral-500"
+            class="text-[11px] text-neutral-400 font-normal ml-1 whitespace-nowrap tabular-nums dark:text-neutral-500"
           >#{{ subjectNumber }}</span>
         </p>
 
@@ -235,22 +220,6 @@ const hasMetadataRow = computed(() => {
         >
           {{ reaction.emoji }} {{ reaction.count }}
         </span>
-
-        <div
-          v-if="visibleParticipants.length > 0"
-          class="ml-auto flex items-center -space-x-1"
-        >
-          <img
-            v-for="actor in visibleParticipants"
-            :key="actor.login"
-            :src="actor.avatarUrl"
-            :alt="actor.login"
-            :title="actor.login"
-            loading="lazy"
-            decoding="async"
-            class="rounded-full h-4 w-4 ring-1 ring-white dark:ring-[#0d1117]"
-          >
-        </div>
       </div>
     </div>
   </div>
