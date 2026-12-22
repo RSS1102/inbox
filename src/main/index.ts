@@ -3,10 +3,11 @@ import type { AuthStatus } from '../shared/types'
 import { mkdirSync } from 'node:fs'
 import { join } from 'node:path'
 import process from 'node:process'
-import { app, BrowserWindow } from 'electron'
+import { app, BrowserWindow, Menu } from 'electron'
 import { IPC_CHANNELS } from '../shared/constants'
 import { AuthManager, maskToken } from './auth'
 import { AppDatabase } from './database'
+import { createApplicationMenuTemplate } from './devtools'
 import { ForgesGitHubClient } from './github-client'
 import { registerIpcHandlers } from './ipc'
 import { SyncService } from './sync-service'
@@ -134,6 +135,11 @@ async function bootstrap(): Promise<void> {
     })
     ipcRegistered = true
   }
+
+  Menu.setApplicationMenu(Menu.buildFromTemplate(createApplicationMenuTemplate({
+    toggleMainDevTools: () => windowManager?.toggleMainDevTools(),
+    toggleBrowserDevTools: () => windowManager?.toggleBrowserDevTools(),
+  })))
 
   await refreshAuthAndGateway()
   await windowManager.loadRenderer()

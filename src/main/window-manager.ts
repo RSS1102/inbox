@@ -2,9 +2,12 @@
 import type { BrowserBounds, BrowserPaneState, ThemeMode, WindowLayoutState } from '../shared/types'
 import { join } from 'node:path'
 import process from 'node:process'
-import { BrowserWindow, nativeTheme, shell, WebContentsView } from 'electron'
+import { BrowserWindow, clipboard, Menu, nativeTheme, shell, WebContentsView } from 'electron'
 import { MINIMAL_GITHUB_CSS } from '../shared/constants'
 import { isGitHubUrl } from '../shared/url'
+import { createContextMenuTemplate, matchDevToolsShortcut } from './devtools'
+
+const BROWSER_DEVTOOLS_TITLE = 'DevTools - GitHub Pane'
 
 export interface WindowManagerCallbacks {
   onBrowserState: (state: BrowserPaneState) => void
@@ -65,6 +68,7 @@ export class WindowManager {
         contextIsolation: true,
         nodeIntegration: false,
         sandbox: false,
+        devTools: true,
       },
     })
 
@@ -74,6 +78,7 @@ export class WindowManager {
         contextIsolation: true,
         nodeIntegration: false,
         sandbox: true,
+        devTools: true,
         // macOS Electron cannot access system/iCloud passkeys for github.com and lacks
         // Chromium Views WebAuthn dialogs; hiding PublicKeyCredential prevents GitHub's
         // "partial passkey support" warning and infinite hang so it falls back to password + 2FA / GitHub Mobile.
@@ -114,6 +119,8 @@ export class WindowManager {
       this.handleGlobalShortcut(event, input)
     })
 
+    this.attachContextMenu(this.mainWindow.webContents, false)
+
     nativeTheme.on('updated', () => {
       const resolved = this.getResolvedTheme()
       this.mainWindow.setBackgroundColor(resolved === 'dark'
@@ -129,6 +136,8 @@ export class WindowManager {
     wc.on('before-input-event', (event, input) => {
       this.handleGlobalShortcut(event, input)
     })
+
+    this.attachContextMenu(wc, true)
 
     wc.setWindowOpenHandler(({ url }) => {
       if (isGitHubUrl(url)) {
@@ -189,10 +198,45 @@ export class WindowManager {
     })
   }
 
+  private attachContextMenu(wc: Electron.WebContents, detachDevTools: boolean): void {
+    wc.on('context-menu', (_event, params) => {
+      if (wc.isDestroyed() || this.mainWindow.isDestroyed())
+        return
+      const template = createContextMenuTemplate(params, {
+        copyLink: url => clipboard.writeText(url),
+        openExternal: (url) => {
+          void shell.openExternal(url)
+        },
+        inspectElement: (x, y) => {
+          if (wc.isDestroyed())
+            return
+          if (detachDevTools && !wc.isDevToolsOpened())
+            wc.openDevTools({ mode: 'detach', title: BROWSER_DEVTOOLS_TITLE })
+          wc.inspectElement(x, y)
+          if (wc.devToolsWebContents && !wc.devToolsWebContents.isDestroyed())
+            wc.devToolsWebContents.focus()
+        },
+      })
+      Menu.buildFromTemplate(template).popup({ window: this.mainWindow })
+    })
+  }
+
   private handleGlobalShortcut(
     event: Electron.Event,
     input: Electron.Input,
   ): void {
+    const devToolsTarget = matchDevToolsShortcut(input)
+    if (devToolsTarget) {
+      event.preventDefault()
+      if (!input.isAutoRepeat) {
+        if (devToolsTarget === 'main')
+          this.toggleMainDevTools()
+        else
+          this.toggleBrowserDevTools()
+      }
+      return
+    }
+
     // Option+X on macOS produces key '≈' with code 'KeyX'; checking code handles all platforms
     if (
       input.type === 'keyDown'
@@ -205,6 +249,26 @@ export class WindowManager {
       event.preventDefault()
       this.callbacks.onShortcutMarkDone()
     }
+  }
+
+  toggleMainDevTools(): void {
+    const wc = this.mainWindow.webContents
+    if (wc.isDestroyed())
+      return
+    if (wc.isDevToolsOpened())
+      wc.closeDevTools()
+    else
+      wc.openDevTools()
+  }
+
+  toggleBrowserDevTools(): void {
+    const wc = this.browserView.webContents
+    if (wc.isDestroyed())
+      return
+    if (wc.isDevToolsOpened())
+      wc.closeDevTools()
+    else
+      wc.openDevTools({ mode: 'detach', title: BROWSER_DEVTOOLS_TITLE })
   }
 
   private async applyMinimalCssIfEnabled(): Promise<void> {
