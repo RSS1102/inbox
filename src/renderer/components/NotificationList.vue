@@ -274,7 +274,7 @@ onBeforeUnmount(() => {
       >
         <span class="i-lucide-loader-2 text-xl mb-2 opacity-60 animate-spin" />
         <p class="text-xs text-neutral-600 font-medium m-0 dark:text-neutral-300">
-          {{ enriching ? 'Enriching notifications…' : 'Loading notifications…' }}
+          {{ enriching ? 'Auto-dismissing notifications…' : 'Loading notifications…' }}
         </p>
       </div>
 

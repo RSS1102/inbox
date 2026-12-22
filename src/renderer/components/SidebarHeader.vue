@@ -154,7 +154,7 @@ const isSyncActive = computed(() => props.syncStatus.syncing || props.syncStatus
 
 const syncStatusText = computed(() => {
   if (props.syncStatus.enriching)
-    return 'Enriching…'
+    return 'Auto dismissing…'
   if (!props.syncStatus.syncing)
     return ''
   if (props.syncStatus.progressPages > 0)
@@ -164,7 +164,7 @@ const syncStatusText = computed(() => {
 
 const syncStatusTooltip = computed(() => {
   if (props.syncStatus.enriching)
-    return 'Enriching thread states & running rules…'
+    return 'Auto-dismissing matched notifications…'
   if (!props.syncStatus.syncing)
     return ''
   if (props.syncStatus.progressPages > 0)
@@ -316,7 +316,7 @@ defineExpose({ focusSearch })
       <div class="app-no-drag flex shrink-0 gap-0.5 items-center">
         <span
           v-if="syncStatusText"
-          class="text-[11px] text-sky-600/85 mr-1 max-w-[110px] hidden truncate tabular-nums dark:text-sky-400/85 @[420px]:max-w-[180px] @[320px]:inline"
+          class="text-[11px] text-sky-700 leading-tight font-medium mr-1 px-1.5 py-0.5 rounded-full bg-sky-500/12 max-w-[110px] hidden truncate tabular-nums dark:text-sky-300 dark:bg-sky-400/15 @[360px]:max-w-[130px] @[420px]:max-w-[180px] @[320px]:inline"
           :title="syncStatusTooltip"
         >
           {{ syncStatusText }}
@@ -324,7 +324,7 @@ defineExpose({ focusSearch })
 
         <span
           v-else-if="hasSyncError"
-          class="text-[11px] text-red-600 mr-1 gap-1 max-w-[72px] hidden items-center tabular-nums dark:text-red-400 @[300px]:inline-flex @[360px]:max-w-[115px] @[420px]:max-w-[180px]"
+          class="text-[11px] text-red-700 leading-tight font-medium mr-1 px-1.5 py-0.5 rounded-full bg-red-500/12 gap-1 max-w-[84px] hidden items-center tabular-nums dark:text-red-300 dark:bg-red-400/15 @[300px]:inline-flex @[360px]:max-w-[130px] @[420px]:max-w-[180px]"
           :title="errorTooltip"
         >
           <span class="i-lucide-alert-circle text-xs shrink-0" aria-hidden="true" />
