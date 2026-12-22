@@ -178,8 +178,8 @@ function formatRuleSummary(rule: CustomRule): string {
     class="p-6 bg-black/45 flex items-center inset-0 justify-center fixed z-50 backdrop-blur-xs"
     @click.self="emit('close')"
   >
-    <div class="border panel-border rounded-xl bg-white flex flex-col max-h-[85vh] max-w-2xl w-full shadow-2xl overflow-hidden dark:bg-[#161b22]">
-      <div class="px-5 py-3.5 border-b panel-border flex items-center justify-between">
+    <div class="border panel-border rounded-xl bg-white flex flex-col h-[min(640px,85vh)] max-h-full max-w-2xl w-full shadow-2xl overflow-hidden dark:bg-[#161b22]">
+      <div class="px-5 py-3.5 border-b panel-border flex shrink-0 items-center justify-between">
         <div class="flex gap-2 items-center">
           <span class="i-lucide-sliders-horizontal text-sm text-neutral-500" />
           <h2 class="text-sm font-semibold m-0">
@@ -196,7 +196,7 @@ function formatRuleSummary(rule: CustomRule): string {
         </button>
       </div>
 
-      <div class="px-5 py-2 border-b panel-border bg-neutral-50/70 flex gap-1 dark:bg-[#0d1117]">
+      <div class="px-5 py-2 border-b panel-border bg-neutral-50/70 flex shrink-0 gap-1 dark:bg-[#0d1117]">
         <button
           v-for="tab in [
             { id: 'general', label: 'General & Auth' },
@@ -215,7 +215,7 @@ function formatRuleSummary(rule: CustomRule): string {
         </button>
       </div>
 
-      <div class="p-5 flex-1 overflow-y-auto">
+      <div class="p-5 flex-1 min-h-0 [scrollbar-gutter:stable] overflow-y-auto">
         <div v-if="activeSection === 'general'" class="space-y-5">
           <section class="p-4 border panel-border rounded-lg">
             <div class="flex items-center justify-between">
