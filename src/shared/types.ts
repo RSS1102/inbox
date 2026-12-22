@@ -244,6 +244,52 @@ export interface InitialStatePayload {
   hasTrafficLights: boolean
 }
 
+export type ReviewDecision = 'APPROVED' | 'CHANGES_REQUESTED' | 'REVIEW_REQUIRED'
+
+export interface ThreadLabel {
+  name: string
+  color: string
+}
+
+export interface ThreadLatestComment {
+  author?: ActorInfo
+  bodyExcerpt: string
+  createdAt: string
+}
+
+export interface ThreadSummary {
+  state: EnrichedState
+  author?: ActorInfo
+  createdAt?: string
+  updatedAt: string
+  bodyExcerpt?: string
+  labels: ThreadLabel[]
+  commentCount: number
+  additions?: number
+  deletions?: number
+  changedFiles?: number
+  reviewDecision?: ReviewDecision
+  headRefName?: string
+  baseRefName?: string
+  latestComment?: ThreadLatestComment
+  fetchedAt: number
+}
+
+export interface HoverPreviewAnchor {
+  rowTop: number
+  rowHeight: number
+  sidebarWidth: number
+  viewportWidth: number
+  viewportHeight: number
+}
+
+export interface HoverPreviewShowPayload {
+  item: NotificationItem
+  anchor: HoverPreviewAnchor
+}
+
+export type HoverPreviewShowStatus = 'cached' | 'needs-fetch' | 'not-enrichable' | 'unavailable'
+
 export interface BrowserBounds {
   x: number
   y: number
@@ -255,6 +301,10 @@ export interface IpcApi {
   getInitialState: () => Promise<InitialStatePayload>
   syncNow: (force?: boolean) => Promise<void>
   refreshItem: (id: string) => Promise<void>
+  fetchNotificationSummary: (id: string) => Promise<ThreadSummary | null>
+  showHoverPreview: (payload: HoverPreviewShowPayload) => Promise<HoverPreviewShowStatus>
+  updateHoverPreviewSummary: (itemId: string, summary: ThreadSummary | null) => Promise<void>
+  hideHoverPreview: () => Promise<void>
   markRead: (id: string) => Promise<void>
   markDone: (id: string) => Promise<void>
   markManyDone: (ids: string[]) => Promise<void>

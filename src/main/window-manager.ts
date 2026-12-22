@@ -1,5 +1,5 @@
 // @env node
-import type { BrowserBounds, BrowserPaneState, ThemeMode, WindowLayoutState } from '../shared/types'
+import type { BrowserBounds, BrowserPaneState, HoverPreviewAnchor, NotificationItem, ThemeMode, ThreadSummary, WindowLayoutState } from '../shared/types'
 import { join } from 'node:path'
 import process from 'node:process'
 import { BrowserWindow, clipboard, Menu, nativeTheme, session, shell, WebContentsView } from 'electron'
@@ -18,6 +18,7 @@ import {
 } from './browser-navigation'
 import { BrowserTransitionController, computeBrowserViewVisible } from './browser-transition'
 import { createContextMenuTemplate, matchDevToolsShortcut } from './devtools'
+import { PreviewOverlay } from './preview-overlay'
 
 const BROWSER_DEVTOOLS_TITLE = 'DevTools - GitHub Pane'
 
@@ -33,6 +34,7 @@ export interface WindowManagerCallbacks {
 export class WindowManager {
   readonly mainWindow: BrowserWindow
   readonly browserView: WebContentsView
+  private readonly previewOverlay: PreviewOverlay
   private injectMinimalCss: boolean
   private injectedCssKey: string | null = null
   private readonly transition = new BrowserTransitionController()
@@ -100,6 +102,9 @@ export class WindowManager {
     this.mainWindow.contentView.addChildView(this.browserView)
     this.browserView.setVisible(false)
 
+    // Added after browserView so the hover summary card always renders above it
+    this.previewOverlay = new PreviewOverlay(this.mainWindow, this.getResolvedTheme())
+
     this.setupWindowEvents()
     this.setupBrowserViewEvents()
   }
@@ -109,17 +114,28 @@ export class WindowManager {
       this.callbacks.onWindowFocus()
     })
 
+    this.mainWindow.on('blur', () => {
+      this.previewOverlay.hide()
+    })
+
+    this.mainWindow.on('move', () => {
+      this.previewOverlay.hide()
+    })
+
     this.mainWindow.on('resize', () => {
+      this.previewOverlay.hide()
       const [width, height] = this.mainWindow.getSize()
       this.callbacks.onWindowResize(width, height)
     })
 
     if (process.platform === 'darwin') {
       this.mainWindow.on('enter-full-screen', () => {
+        this.previewOverlay.hide()
         this.callbacks.onTrafficLightsChanged(false)
       })
 
       this.mainWindow.on('leave-full-screen', () => {
+        this.previewOverlay.hide()
         this.callbacks.onTrafficLightsChanged(true)
       })
     }
@@ -135,12 +151,17 @@ export class WindowManager {
       this.mainWindow.setBackgroundColor(resolved === 'dark'
         ? '#0a0a0a'
         : '#ffffff')
+      this.previewOverlay.setTheme(resolved)
       this.callbacks.onThemeResolved(resolved)
     })
   }
 
   private setupBrowserViewEvents(): void {
     const wc = this.browserView.webContents
+
+    wc.on('focus', () => {
+      this.previewOverlay.hide()
+    })
 
     wc.on('before-input-event', (event, input) => {
       this.handleGlobalShortcut(event, input)
@@ -511,6 +532,7 @@ export class WindowManager {
   }
 
   openUrl(url: string, force = false): void {
+    this.previewOverlay.hide()
     if (!url.startsWith('http://') && !url.startsWith('https://'))
       return
 
@@ -615,5 +637,22 @@ export class WindowManager {
     this.browserView.setBounds(this.currentBounds)
     this.applyBrowserVisibility()
     this.updateBrowserState({ collapsed: !visible })
+  }
+
+  async showHoverPreview(
+    item: NotificationItem,
+    anchor: HoverPreviewAnchor,
+    summary: ThreadSummary | null,
+    loading: boolean,
+  ): Promise<void> {
+    await this.previewOverlay.show(item, anchor, summary, loading)
+  }
+
+  async updateHoverPreviewSummary(itemId: string, summary: ThreadSummary | null): Promise<void> {
+    await this.previewOverlay.updateSummary(itemId, summary)
+  }
+
+  hideHoverPreview(): void {
+    this.previewOverlay.hide()
   }
 }

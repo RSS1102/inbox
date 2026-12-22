@@ -9,6 +9,7 @@ import NotificationList from './components/NotificationList.vue'
 import SettingsModal from './components/SettingsModal.vue'
 import SidebarHeader from './components/SidebarHeader.vue'
 import UnsubscribeConfirmModal from './components/UnsubscribeConfirmModal.vue'
+import { useHoverPreview } from './composables/useHoverPreview'
 import { useKeyboard } from './composables/useKeyboard'
 import { useNotifications } from './composables/useNotifications'
 
@@ -69,6 +70,19 @@ const viewportRef = useTemplateRef<HTMLDivElement>('viewportRef')
 
 const isModalOpen = computed(() => {
   return settingsOpen.value || pendingUnsubscribe.value !== null
+})
+
+const hoverPreviewDisabled = computed(() => {
+  return browserCollapsed.value || isModalOpen.value || dragging.value
+})
+
+const {
+  onRowHoverStart,
+  onRowHoverEnd,
+  hideHoverPreview,
+} = useHoverPreview({
+  sidebarWidth,
+  disabled: hoverPreviewDisabled,
 })
 
 const shouldShowBrowserView = computed(() => {
@@ -189,6 +203,10 @@ watch([shouldShowBrowserView, sidebarWidth, browserCollapsed], () => {
   void nextTick(syncBrowserBounds)
 })
 
+watch([activeTab, subjectType, searchQuery], () => {
+  hideHoverPreview()
+})
+
 onMounted(() => {
   window.addEventListener('resize', syncBrowserBounds)
   if (viewportRef.value) {
@@ -253,14 +271,17 @@ onBeforeUnmount(() => {
         :grouped="activeTab === 'repos'"
         :syncing="syncStatus.syncing"
         :enriching="syncStatus.enriching"
-        @select="selectNotification"
-        @open-repo="openRepo"
-        @open-repo-homepage="openRepoHomepage"
-        @close-repo="closeRepo"
-        @mark-done="markDone($event, true)"
-        @mark-repo-done="markRepoDone"
-        @unsubscribe="requestUnsubscribe"
-        @toggle-pin="togglePin"
+        @select="hideHoverPreview(); selectNotification($event)"
+        @open-repo="hideHoverPreview(); openRepo($event)"
+        @open-repo-homepage="hideHoverPreview(); openRepoHomepage($event)"
+        @close-repo="hideHoverPreview(); closeRepo()"
+        @mark-done="hideHoverPreview(); markDone($event, true)"
+        @mark-repo-done="hideHoverPreview(); markRepoDone($event)"
+        @unsubscribe="hideHoverPreview(); requestUnsubscribe($event)"
+        @toggle-pin="hideHoverPreview(); togglePin($event)"
+        @hover-start="onRowHoverStart"
+        @hover-end="onRowHoverEnd"
+        @hover-cancel="hideHoverPreview"
       />
 
       <div

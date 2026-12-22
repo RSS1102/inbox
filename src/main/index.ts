@@ -11,12 +11,15 @@ import { AppDatabase } from './database'
 import { createApplicationMenuTemplate } from './devtools'
 import { ForgesGitHubClient } from './github-client'
 import { registerIpcHandlers } from './ipc'
+import { SummaryService } from './summary-service'
 import { SyncService } from './sync-service'
 import { WindowManager } from './window-manager'
 
 let db: AppDatabase | null = null
 let windowManager: WindowManager | null = null
 let syncService: SyncService | null = null
+let summaryService: SummaryService | null = null
+let currentClient: ForgesGitHubClient | null = null
 let ipcRegistered = false
 let currentAuthStatus: AuthStatus = {
   configured: false,
@@ -76,7 +79,15 @@ async function bootstrap(): Promise<void> {
     })
   }
 
+  if (!summaryService) {
+    summaryService = new SummaryService({
+      store: database,
+      getExternalRateLimits: () => currentClient?.getRateLimitSnapshot(),
+    })
+  }
+
   const service = syncService
+  const summaries = summaryService
   windowManager = createWindow(database, service)
 
   const refreshAuthAndGateway = async (): Promise<AuthStatus> => {
@@ -91,7 +102,9 @@ async function bootstrap(): Promise<void> {
         error: resolved.error,
         ghCliAvailable: resolved.ghCliAvailable,
       }
+      currentClient = null
       service.setGateway(null)
+      summaries.setToken(null)
       return currentAuthStatus
     }
 
@@ -106,7 +119,9 @@ async function bootstrap(): Promise<void> {
         avatarUrl: viewer.avatarUrl,
         ghCliAvailable: resolved.ghCliAvailable,
       }
+      currentClient = client
       service.setGateway(client)
+      summaries.setToken(resolved.token)
       return currentAuthStatus
     }
     catch (error) {
@@ -120,7 +135,9 @@ async function bootstrap(): Promise<void> {
         error: `GitHub authentication failed: ${message}`,
         ghCliAvailable: resolved.ghCliAvailable,
       }
+      currentClient = null
       service.setGateway(null)
+      summaries.setToken(null)
       return currentAuthStatus
     }
   }
@@ -130,6 +147,7 @@ async function bootstrap(): Promise<void> {
       db: database,
       auth,
       syncService: service,
+      summaryService: summaries,
       getWindowManager: () => windowManager!,
       refreshAuthAndGateway,
       getAuthStatus: () => ({ ...currentAuthStatus }),

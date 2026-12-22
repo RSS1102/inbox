@@ -6,9 +6,11 @@ import type {
   BrowserPaneState,
   CustomRule,
   DismissedEntry,
+  HoverPreviewShowPayload,
   IpcApi,
   NotificationItem,
   SyncStatus,
+  ThreadSummary,
 } from '../shared/types'
 import { contextBridge, ipcRenderer } from 'electron'
 import { IPC_CHANNELS } from '../shared/constants'
@@ -25,6 +27,10 @@ const api: IpcApi = {
   getInitialState: () => ipcRenderer.invoke(IPC_CHANNELS.getInitialState),
   syncNow: (force = true) => ipcRenderer.invoke(IPC_CHANNELS.syncNow, force),
   refreshItem: (id: string) => ipcRenderer.invoke(IPC_CHANNELS.refreshItem, id),
+  fetchNotificationSummary: (id: string) => ipcRenderer.invoke(IPC_CHANNELS.fetchSummary, id),
+  showHoverPreview: (payload: HoverPreviewShowPayload) => ipcRenderer.invoke(IPC_CHANNELS.showHoverPreview, payload),
+  updateHoverPreviewSummary: (itemId: string, summary: ThreadSummary | null) => ipcRenderer.invoke(IPC_CHANNELS.updateHoverPreviewSummary, itemId, summary),
+  hideHoverPreview: () => ipcRenderer.invoke(IPC_CHANNELS.hideHoverPreview),
   markRead: (id: string) => ipcRenderer.invoke(IPC_CHANNELS.markRead, id),
   markDone: (id: string) => ipcRenderer.invoke(IPC_CHANNELS.markDone, id),
   markManyDone: (ids: string[]) => ipcRenderer.invoke(IPC_CHANNELS.markManyDone, ids),

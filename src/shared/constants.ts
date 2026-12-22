@@ -109,6 +109,10 @@ export const IPC_CHANNELS = {
   getInitialState: 'app:get-initial-state',
   syncNow: 'notifications:sync-now',
   refreshItem: 'notifications:refresh-item',
+  fetchSummary: 'notifications:fetch-summary',
+  showHoverPreview: 'preview:show',
+  updateHoverPreviewSummary: 'preview:update-summary',
+  hideHoverPreview: 'preview:hide',
   markRead: 'notifications:mark-read',
   markDone: 'notifications:mark-done',
   markManyDone: 'notifications:mark-many-done',
@@ -146,3 +150,7 @@ export const ITEM_REFRESH_COOLDOWN_MS = 2_000
 export const RATE_LIMIT_LOW_THRESHOLD = 150
 export const RATE_LIMIT_CRITICAL_THRESHOLD = 30
 export const LOW_QUOTA_POLL_INTERVAL_MS = 1000 * 60 * 3
+export const HOVER_INTENT_DELAY_MS = 380
+export const SUMMARY_TTL_MS = 1000 * 60 * 15
+export const SUMMARY_INACCESSIBLE_TTL_MS = 1000 * 60 * 15
+export const SUMMARY_MEMORY_CACHE_MAX = 200

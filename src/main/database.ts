@@ -7,6 +7,7 @@ import type {
   DismissedEntry,
   NotificationItem,
   ThreadEnrichment,
+  ThreadSummary,
   WindowLayoutState,
 } from '../shared/types'
 import { DatabaseSync } from 'node:sqlite'
@@ -46,6 +47,8 @@ export class AppDatabase {
   private readonly stmtDeleteNotification: StatementSync
   private readonly stmtGetEnrichment: StatementSync
   private readonly stmtSetEnrichment: StatementSync
+  private readonly stmtGetThreadSummary: StatementSync
+  private readonly stmtSetThreadSummary: StatementSync
   private readonly stmtGetBranchHead: StatementSync
   private readonly stmtSetBranchHead: StatementSync
   private readonly stmtGetDismissedLog: StatementSync
@@ -81,6 +84,8 @@ export class AppDatabase {
     this.stmtDeleteNotification = this.db.prepare('DELETE FROM notifications WHERE id = ?')
     this.stmtGetEnrichment = this.db.prepare('SELECT payload FROM thread_enrichment WHERE cache_key = ?')
     this.stmtSetEnrichment = this.db.prepare('INSERT INTO thread_enrichment (cache_key, payload, fetched_at) VALUES (?, ?, ?) ON CONFLICT(cache_key) DO UPDATE SET payload = excluded.payload, fetched_at = excluded.fetched_at')
+    this.stmtGetThreadSummary = this.db.prepare('SELECT payload FROM thread_summary WHERE cache_key = ?')
+    this.stmtSetThreadSummary = this.db.prepare('INSERT INTO thread_summary (cache_key, payload, fetched_at) VALUES (?, ?, ?) ON CONFLICT(cache_key) DO UPDATE SET payload = excluded.payload, fetched_at = excluded.fetched_at')
     this.stmtGetBranchHead = this.db.prepare('SELECT payload FROM branch_heads WHERE cache_key = ?')
     this.stmtSetBranchHead = this.db.prepare('INSERT INTO branch_heads (cache_key, payload, fetched_at) VALUES (?, ?, ?) ON CONFLICT(cache_key) DO UPDATE SET payload = excluded.payload, fetched_at = excluded.fetched_at')
     this.stmtGetDismissedLog = this.db.prepare('SELECT payload FROM dismissed_log ORDER BY dismissed_at DESC LIMIT ?')
@@ -109,6 +114,12 @@ export class AppDatabase {
       CREATE INDEX IF NOT EXISTS idx_notifications_updated_at ON notifications (updated_at DESC);
 
       CREATE TABLE IF NOT EXISTS thread_enrichment (
+        cache_key TEXT PRIMARY KEY,
+        payload TEXT NOT NULL,
+        fetched_at INTEGER NOT NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS thread_summary (
         cache_key TEXT PRIMARY KEY,
         payload TEXT NOT NULL,
         fetched_at INTEGER NOT NULL
@@ -377,6 +388,22 @@ export class AppDatabase {
       for (const [cacheKey, enrichment] of list)
         this.stmtSetEnrichment.run(cacheKey, JSON.stringify(enrichment), enrichment.fetchedAt)
     })
+  }
+
+  getThreadSummary(cacheKey: string): ThreadSummary | null {
+    const row = this.stmtGetThreadSummary.get(cacheKey) as { payload: string } | undefined
+    if (!row)
+      return null
+    try {
+      return JSON.parse(row.payload) as ThreadSummary
+    }
+    catch {
+      return null
+    }
+  }
+
+  setThreadSummary(cacheKey: string, summary: ThreadSummary): void {
+    this.stmtSetThreadSummary.run(cacheKey, JSON.stringify(summary), summary.fetchedAt)
   }
 
   getBranchHead(cacheKey: string): BranchHeadInfo | null {

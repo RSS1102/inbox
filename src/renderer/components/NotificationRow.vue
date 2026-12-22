@@ -17,6 +17,9 @@ interface Emits {
   (e: 'markDone', id: string): void
   (e: 'unsubscribe', id: string): void
   (e: 'togglePin', id: string): void
+  (e: 'hoverStart', item: NotificationItem, el: HTMLElement): void
+  (e: 'hoverEnd', id: string): void
+  (e: 'hoverCancel'): void
 }
 
 const props = defineProps<Props>()
@@ -111,6 +114,12 @@ const hasMetadataRow = computed(() => {
     || Boolean(props.item.dryRunMatch)
     || notableReactions.value.length > 0
 })
+
+function onMouseEnter(event: MouseEvent): void {
+  const el = event.currentTarget
+  if (el instanceof HTMLElement)
+    emit('hoverStart', props.item, el)
+}
 </script>
 
 <template>
@@ -120,6 +129,9 @@ const hasMetadataRow = computed(() => {
     :class="selected
       ? '[--row-bg:#e0f4fe] dark:[--row-bg:#0b2738]'
       : '[--row-bg:#fff] dark:[--row-bg:#0d1117] hover:[--row-bg:#f7f7f7] focus-within:[--row-bg:#f7f7f7] dark:hover:[--row-bg:#1a1c1f] dark:focus-within:[--row-bg:#1a1c1f]'"
+    @mouseenter="onMouseEnter"
+    @mouseleave="emit('hoverEnd', item.id)"
+    @mousedown="emit('hoverCancel')"
     @click="emit('select', item)"
   >
     <span

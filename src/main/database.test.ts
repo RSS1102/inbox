@@ -51,6 +51,21 @@ describe('appDatabase', () => {
     })
     expect(db.getEnrichment('antfu/unocss#pull_request#7')?.state).toBe('open')
 
+    db.setThreadSummary('antfu/unocss#pull_request#7', {
+      state: 'open',
+      updatedAt: item.updatedAt,
+      bodyExcerpt: 'Summary excerpt',
+      labels: [
+        { name: 'feat', color: '0075ca' },
+      ],
+      commentCount: 2,
+      additions: 12,
+      deletions: 3,
+      changedFiles: 2,
+      fetchedAt: 456,
+    })
+    expect(db.getThreadSummary('antfu/unocss#pull_request#7')?.bodyExcerpt).toBe('Summary excerpt')
+
     const entry: DismissedEntry = {
       id: 'n1:1',
       notificationId: 'n1',

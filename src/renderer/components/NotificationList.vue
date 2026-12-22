@@ -28,6 +28,9 @@ interface Emits {
   (e: 'markRepoDone', repoFullName: string): void
   (e: 'unsubscribe', id: string): void
   (e: 'togglePin', id: string): void
+  (e: 'hoverStart', item: NotificationItem, el: HTMLElement): void
+  (e: 'hoverEnd', id: string): void
+  (e: 'hoverCancel'): void
 }
 
 const props = defineProps<Props>()
@@ -68,13 +71,24 @@ function bindRowRef(id: string, instance: Element | ComponentPublicInstance | nu
     measureItem(id, el)
 }
 
+function handleScroll(): void {
+  emit('hoverCancel')
+  onScroll()
+}
+
 watch(() => props.activeRepoGroup?.repoOwnerAvatarUrl, () => {
   headerAvatarFailed.value = false
 })
 
 watch(() => props.activeRepoGroup?.repoFullName, (next, prev) => {
+  if (next !== prev)
+    emit('hoverCancel')
   if (next && next !== prev && scrollRef.value)
     scrollRef.value.scrollTop = 0
+})
+
+watch(() => props.settings.grouping, () => {
+  emit('hoverCancel')
 })
 
 watch(() => props.selectedId, (nextId) => {
@@ -88,7 +102,8 @@ watch(() => props.selectedId, (nextId) => {
     <div
       ref="scrollRef"
       class="flex-1 min-h-0 [scrollbar-gutter:stable] overflow-y-auto"
-      @scroll.passive="onScroll"
+      @scroll.passive="handleScroll"
+      @mouseleave="emit('hoverCancel')"
     >
       <template v-if="grouped && activeRepoGroup">
         <div ref="repoHeaderRef" class="px-4 py-2 border-b panel-border bg-neutral-50/95 top-0 sticky z-10 backdrop-blur dark:bg-neutral-900/95">
@@ -171,6 +186,9 @@ watch(() => props.selectedId, (nextId) => {
             @mark-done="emit('markDone', $event)"
             @unsubscribe="emit('unsubscribe', $event)"
             @toggle-pin="emit('togglePin', $event)"
+            @hover-start="(hovered, el) => emit('hoverStart', hovered, el)"
+            @hover-end="emit('hoverEnd', $event)"
+            @hover-cancel="emit('hoverCancel')"
           />
           <div v-if="virtualWindow.bottomPadding > 0" aria-hidden="true" :style="{ height: `${virtualWindow.bottomPadding}px` }" />
         </template>
@@ -212,6 +230,9 @@ watch(() => props.selectedId, (nextId) => {
           @mark-done="emit('markDone', $event)"
           @unsubscribe="emit('unsubscribe', $event)"
           @toggle-pin="emit('togglePin', $event)"
+          @hover-start="(hovered, el) => emit('hoverStart', hovered, el)"
+          @hover-end="emit('hoverEnd', $event)"
+          @hover-cancel="emit('hoverCancel')"
         />
         <div v-if="virtualWindow.bottomPadding > 0" aria-hidden="true" :style="{ height: `${virtualWindow.bottomPadding}px` }" />
       </template>

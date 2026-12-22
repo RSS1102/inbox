@@ -4,26 +4,32 @@ import type {
   AuthStatus,
   BrowserBounds,
   CustomRule,
+  HoverPreviewShowPayload,
+  HoverPreviewShowStatus,
   InitialStatePayload,
+  ThreadSummary,
 } from '../shared/types'
 import type { AuthManager } from './auth'
 import type { AppDatabase } from './database'
+import type { SummaryService } from './summary-service'
 import type { SyncService } from './sync-service'
 import type { WindowManager } from './window-manager'
 import { ipcMain, shell } from 'electron'
 import { IPC_CHANNELS } from '../shared/constants'
+import { getSummaryCacheKey } from '../shared/hover-preview'
 
 export interface IpcDependencies {
   db: AppDatabase
   auth: AuthManager
   syncService: SyncService
+  summaryService: SummaryService
   getWindowManager: () => WindowManager
   refreshAuthAndGateway: () => Promise<AuthStatus>
   getAuthStatus: () => AuthStatus
 }
 
 export function registerIpcHandlers(deps: IpcDependencies): void {
-  const { db, auth, syncService, getWindowManager } = deps
+  const { db, auth, syncService, summaryService, getWindowManager } = deps
 
   ipcMain.handle(IPC_CHANNELS.getInitialState, (): InitialStatePayload => {
     const windowManager = getWindowManager()
@@ -47,6 +53,41 @@ export function registerIpcHandlers(deps: IpcDependencies): void {
 
   ipcMain.handle(IPC_CHANNELS.refreshItem, async (_event, id: string) => {
     await syncService.refreshItem(id)
+  })
+
+  ipcMain.handle(IPC_CHANNELS.fetchSummary, async (_event, id: string): Promise<ThreadSummary | null> => {
+    const item = syncService.getNotifications().find(n => n.id === id) ?? db.getNotification(id)
+    if (!item)
+      return null
+    return summaryService.fetchSummary(item)
+  })
+
+  ipcMain.handle(IPC_CHANNELS.showHoverPreview, async (_event, payload: HoverPreviewShowPayload): Promise<HoverPreviewShowStatus> => {
+    const windowManager = getWindowManager()
+    const { item, anchor } = payload
+    const cacheKey = getSummaryCacheKey(item)
+    if (!cacheKey) {
+      await windowManager.showHoverPreview(item, anchor, null, false)
+      return 'not-enrichable'
+    }
+
+    const cached = summaryService.getCachedSummary(item)
+    if (cached) {
+      await windowManager.showHoverPreview(item, anchor, cached, false)
+      return 'cached'
+    }
+
+    const canFetch = summaryService.canFetchSummary(item)
+    await windowManager.showHoverPreview(item, anchor, null, canFetch)
+    return canFetch ? 'needs-fetch' : 'unavailable'
+  })
+
+  ipcMain.handle(IPC_CHANNELS.updateHoverPreviewSummary, async (_event, itemId: string, summary: ThreadSummary | null) => {
+    await getWindowManager().updateHoverPreviewSummary(itemId, summary)
+  })
+
+  ipcMain.handle(IPC_CHANNELS.hideHoverPreview, () => {
+    getWindowManager().hideHoverPreview()
   })
 
   ipcMain.handle(IPC_CHANNELS.markRead, async (_event, id: string) => {
