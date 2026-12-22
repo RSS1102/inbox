@@ -116,8 +116,8 @@ export function registerIpcHandlers(deps: IpcDependencies): void {
     return status
   })
 
-  ipcMain.handle(IPC_CHANNELS.openUrlInPane, async (_event, url: string) => {
-    await getWindowManager().openUrl(url)
+  ipcMain.handle(IPC_CHANNELS.openUrlInPane, (_event, url: string) => {
+    getWindowManager().openUrl(url)
   })
 
   ipcMain.handle(IPC_CHANNELS.openExternalUrl, async (_event, url: string) => {

@@ -169,10 +169,18 @@ export interface SyncStatus {
   dismissedLastSync: number
 }
 
+export interface BrowserLoadError {
+  url: string
+  code: number
+  description: string
+}
+
 export interface BrowserPaneState {
   url: string
   title: string
   loading: boolean
+  transitioning: boolean
+  loadError: BrowserLoadError | null
   canGoBack: boolean
   canGoForward: boolean
   collapsed: boolean

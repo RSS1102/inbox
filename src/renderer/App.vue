@@ -2,6 +2,7 @@
 import type { ThemeMode } from '../shared/types'
 import { computed, nextTick, onBeforeUnmount, onMounted, shallowRef, useTemplateRef, watch } from 'vue'
 import AuthBanner from './components/AuthBanner.vue'
+import BrowserLoadingView from './components/BrowserLoadingView.vue'
 import BrowserToolbar from './components/BrowserToolbar.vue'
 import DismissedList from './components/DismissedList.vue'
 import NotificationList from './components/NotificationList.vue'
@@ -26,6 +27,7 @@ const {
   searchQuery,
   selectedId,
   selectedNotification,
+  activeBrowserTarget,
   sidebarWidth,
   browserCollapsed,
   filteredItems,
@@ -264,8 +266,17 @@ onBeforeUnmount(() => {
       />
 
       <div ref="viewportRef" class="flex-1 relative overflow-hidden">
+        <BrowserLoadingView
+          v-if="browserState.url && (browserState.transitioning || browserState.loadError)"
+          :url="browserState.url"
+          :target="activeBrowserTarget"
+          :load-error="browserState.loadError"
+          @retry="onBrowserNavigate('reload')"
+          @open-external="onOpenExternal"
+        />
+
         <div
-          v-if="!browserState.url"
+          v-else-if="!browserState.url"
           class="text-neutral-400 px-8 text-center flex flex-col h-full items-center justify-center"
         >
           <span class="i-octicon-mark-github-16 text-3xl mb-3 opacity-35" />

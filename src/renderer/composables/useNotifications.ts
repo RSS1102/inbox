@@ -40,6 +40,8 @@ export function useNotifications() {
     url: '',
     title: '',
     loading: false,
+    transitioning: false,
+    loadError: null,
     canGoBack: false,
     canGoForward: false,
     collapsed: false,
@@ -51,6 +53,7 @@ export function useNotifications() {
   const activeTab = shallowRef<FilterTab>('inbox')
   const searchQuery = shallowRef('')
   const selectedId = shallowRef<string | null>(null)
+  const selectedDismissedEntry = shallowRef<DismissedEntry | null>(null)
   const selectedRepo = shallowRef<string | null>(null)
   const focusedRepo = shallowRef<string | null>(null)
   const sidebarWidth = shallowRef(360)
@@ -116,6 +119,31 @@ export function useNotifications() {
     return notifications.value.find(item => item.id === selectedId.value) ?? null
   })
 
+  const activeBrowserTarget = computed(() => {
+    const item = selectedNotification.value
+    if (item) {
+      return {
+        title: item.title,
+        repoFullName: item.repoFullName,
+        subjectKind: item.subjectKind,
+        subjectNumber: item.subjectNumber,
+        state: item.enrichment?.state,
+        url: item.subjectUrl,
+      }
+    }
+    const entry = selectedDismissedEntry.value
+    if (entry) {
+      return {
+        title: entry.title,
+        repoFullName: entry.repoFullName,
+        subjectKind: entry.subjectKind,
+        subjectNumber: entry.subjectNumber,
+        url: entry.subjectUrl,
+      }
+    }
+    return null
+  })
+
   const highlightedRepo = computed<string | null>(() => {
     const groups = repoGroups.value
     if (groups.length === 0)
@@ -175,13 +203,29 @@ export function useNotifications() {
     selectedRepo.value = null
   }
 
+  function beginOptimisticTransition(url: string): void {
+    const currentUrl = browserState.value.url
+    const sameDocument = Boolean(currentUrl) && currentUrl.split('#')[0] === url.split('#')[0]
+    if (!sameDocument || browserState.value.loadError !== null) {
+      browserState.value = {
+        ...browserState.value,
+        url,
+        loading: true,
+        transitioning: true,
+        loadError: null,
+      }
+    }
+  }
+
   async function selectNotification(item: NotificationItem): Promise<void> {
     selectedId.value = item.id
+    selectedDismissedEntry.value = null
     focusedRepo.value = item.repoFullName
     if (browserCollapsed.value) {
       browserCollapsed.value = false
       void window.api.saveSidebarLayout(sidebarWidth.value, false)
     }
+    beginOptimisticTransition(item.subjectUrl)
     await window.api.openUrlInPane(item.subjectUrl)
     if (item.unread) {
       notifications.value = notifications.value.map(n => (n.id === item.id
@@ -193,10 +237,12 @@ export function useNotifications() {
 
   async function openDismissedEntry(entry: DismissedEntry): Promise<void> {
     selectedId.value = null
+    selectedDismissedEntry.value = entry
     if (browserCollapsed.value) {
       browserCollapsed.value = false
       void window.api.saveSidebarLayout(sidebarWidth.value, false)
     }
+    beginOptimisticTransition(entry.subjectUrl)
     await window.api.openUrlInPane(entry.subjectUrl)
   }
 
@@ -402,6 +448,7 @@ export function useNotifications() {
     searchQuery,
     selectedId,
     selectedNotification,
+    activeBrowserTarget,
     sidebarWidth,
     browserCollapsed,
     filteredItems,

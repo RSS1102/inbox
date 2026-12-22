@@ -20,7 +20,7 @@ const emit = defineEmits<Emits>()
 </script>
 
 <template>
-  <div class="app-drag px-2.5 border-b panel-border bg-neutral-50/80 flex shrink-0 gap-1.5 h-[38px] items-center dark:bg-[#0d1117]">
+  <div class="app-drag px-2.5 border-b panel-border bg-neutral-50/80 flex shrink-0 gap-1.5 h-[38px] items-center relative dark:bg-[#0d1117]">
     <div class="app-no-drag flex gap-0.5 items-center">
       <button
         type="button"
@@ -49,7 +49,7 @@ const emit = defineEmits<Emits>()
       >
         <span
           class="i-lucide-rotate-cw text-xs"
-          :class="browserState.loading ? 'animate-spin text-sky-500' : ''"
+          :class="browserState.loading || browserState.transitioning ? 'animate-spin text-sky-500' : ''"
         />
       </button>
     </div>
@@ -112,6 +112,16 @@ const emit = defineEmits<Emits>()
       >
         <span class="i-lucide-x text-xs" />
       </button>
+    </div>
+
+    <div
+      class="h-[2px] pointer-events-none transition-opacity duration-200 bottom-0 left-0 right-0 absolute overflow-hidden"
+      :class="browserState.loading || browserState.transitioning ? 'opacity-100' : 'opacity-0'"
+    >
+      <div
+        class="bg-sky-500/85 h-full w-1/2 dark:bg-sky-400/85"
+        :class="browserState.loading || browserState.transitioning ? 'browser-progress-bar' : ''"
+      />
     </div>
   </div>
 </template>
