@@ -200,7 +200,7 @@ function formatRuleSummary(rule: CustomRule): string {
         <button
           v-for="tab in [
             { id: 'general', label: 'General & Auth' },
-            { id: 'presets', label: 'RGN Presets' },
+            { id: 'presets', label: 'Default Rules' },
             { id: 'custom', label: `Custom Rules (${customRules.length})` },
           ] as const"
           :key="tab.id"
@@ -295,7 +295,7 @@ function formatRuleSummary(rule: CustomRule): string {
             <label class="flex gap-4 cursor-pointer items-center justify-between">
               <div>
                 <div class="text-xs font-medium">Auto-dismiss matching noise on sync</div>
-                <div class="text-[11px] text-neutral-500">Automatically run RGN presets & custom rules via GitHub API</div>
+                <div class="text-[11px] text-neutral-500">Automatically run default & custom rules via GitHub API</div>
               </div>
               <input
                 type="checkbox"
