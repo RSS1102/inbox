@@ -1,0 +1,135 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024" fill="none">
+  <defs>
+    <!-- Squircle background gradients -->
+    <linearGradient id="bg-grad" x1="512" y1="100" x2="512" y2="924" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#222a36" />
+      <stop offset="52%" stop-color="#141a23" />
+      <stop offset="100%" stop-color="#0b0f16" />
+    </linearGradient>
+
+    <radialGradient id="top-sheen" cx="512" cy="180" r="560" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.10" />
+      <stop offset="60%" stop-color="#ffffff" stop-opacity="0.02" />
+      <stop offset="100%" stop-color="#ffffff" stop-opacity="0" />
+    </radialGradient>
+
+    <radialGradient id="dot-ambient-glow" cx="642" cy="356" r="280" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#388bfd" stop-opacity="0.28" />
+      <stop offset="55%" stop-color="#1f6feb" stop-opacity="0.08" />
+      <stop offset="100%" stop-color="#1f6feb" stop-opacity="0" />
+    </radialGradient>
+
+    <linearGradient id="rim-grad" x1="512" y1="100" x2="512" y2="924" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.22" />
+      <stop offset="35%" stop-color="#ffffff" stop-opacity="0.06" />
+      <stop offset="100%" stop-color="#ffffff" stop-opacity="0.10" />
+    </linearGradient>
+
+    <!-- Bell & clapper gradient -->
+    <linearGradient id="bell-grad" x1="502" y1="264" x2="502" y2="758" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#ffffff" />
+      <stop offset="65%" stop-color="#e8eef6" />
+      <stop offset="100%" stop-color="#cad4e2" />
+    </linearGradient>
+
+    <!-- Unread indicator blue gradient -->
+    <linearGradient id="dot-grad" x1="590" y1="292" x2="696" y2="424" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#79c0ff" />
+      <stop offset="48%" stop-color="#2f81f7" />
+      <stop offset="100%" stop-color="#1a56db" />
+    </linearGradient>
+
+    <!-- Shadows -->
+    <filter id="squircle-shadow" x="40" y="56" width="944" height="944" filterUnits="userSpaceOnUse" color-interpolation-filters="sRGB">
+      <feDropShadow dx="0" dy="18" stdDeviation="20" flood-color="#000000" flood-opacity="0.34" />
+    </filter>
+
+    <filter id="bell-shadow" x="230" y="230" width="548" height="590" filterUnits="userSpaceOnUse" color-interpolation-filters="sRGB">
+      <feDropShadow dx="0" dy="14" stdDeviation="16" flood-color="#000000" flood-opacity="0.45" />
+    </filter>
+
+    <filter id="dot-shadow" x="530" y="250" width="224" height="224" filterUnits="userSpaceOnUse" color-interpolation-filters="sRGB">
+      <feDropShadow dx="0" dy="10" stdDeviation="14" flood-color="#0a2540" flood-opacity="0.55" />
+    </filter>
+
+    <!-- Clip inside squircle -->
+    <clipPath id="squircle-clip">
+      <rect x="100" y="100" width="824" height="824" rx="186" />
+    </clipPath>
+
+    <!-- Cutout mask for the unread dot against the bell -->
+    <mask id="bell-cutout">
+      <rect x="0" y="0" width="1024" height="1024" fill="#ffffff" />
+      <circle cx="642" cy="356" r="102" fill="#000000" />
+    </mask>
+  </defs>
+
+  <!-- Base macOS squircle with safe-area padding -->
+  <g filter="url(#squircle-shadow)">
+    <rect x="100" y="100" width="824" height="824" rx="186" fill="url(#bg-grad)" />
+  </g>
+
+  <!-- Interior lighting & ambient blue glow -->
+  <g clip-path="url(#squircle-clip)">
+    <rect x="100" y="100" width="824" height="824" fill="url(#top-sheen)" />
+    <rect x="100" y="100" width="824" height="824" fill="url(#dot-ambient-glow)" />
+  </g>
+
+  <!-- Subtle inner specular rim -->
+  <rect
+    x="102"
+    y="102"
+    width="820"
+    height="820"
+    rx="184"
+    stroke="url(#rim-grad)"
+    stroke-width="3.5"
+  />
+
+  <!-- Notification bell (with clean knockout mask for unread dot) -->
+  <g filter="url(#bell-shadow)" mask="url(#bell-cutout)">
+    <!-- Bell crown + body -->
+    <path
+      fill="url(#bell-grad)"
+      d="M502 262
+         C484 262 470 276 470 294
+         V308
+         C390 323 340 392 340 480
+         V546
+         C340 584 326 614 301 633
+         C292 640 288 651 290 662
+         C293 674 304 682 316 682
+         H688
+         C700 682 711 674 714 662
+         C716 651 712 640 703 633
+         C678 614 664 584 664 546
+         V480
+         C664 392 614 323 534 308
+         V294
+         C534 276 520 262 502 262
+         Z"
+    />
+    <!-- Bell clapper -->
+    <path
+      fill="url(#bell-grad)"
+      d="M446 706
+         H558
+         C554 740 530 762 502 762
+         C474 762 450 740 446 706
+         Z"
+    />
+  </g>
+
+  <!-- Unread notification blue indicator dot -->
+  <g filter="url(#dot-shadow)">
+    <circle cx="642" cy="356" r="78" fill="url(#dot-grad)" />
+    <circle
+      cx="642"
+      cy="356"
+      r="76.25"
+      stroke="#ffffff"
+      stroke-opacity="0.30"
+      stroke-width="3.5"
+    />
+  </g>
+</svg>

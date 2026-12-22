@@ -6,11 +6,19 @@ directories:
 files:
   - out/**/*
   - package.json
+extraResources:
+  - from: build/icon.png
+    to: icon.png
 mac:
+  icon: build/icon.icns
   category: public.app-category.developer-tools
   target:
     - dmg
     - zip
   hardenedRuntime: true
+win:
+  icon: build/icon.ico
+linux:
+  icon: build/icon.png
 dmg:
   artifactName: ${productName}-${version}-${arch}.${ext}

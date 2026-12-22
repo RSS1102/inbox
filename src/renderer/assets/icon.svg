@@ -1,0 +1,70 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="96 96 832 832" fill="none">
+  <defs>
+    <linearGradient id="bg-grad" x1="512" y1="100" x2="512" y2="924" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#222a36" />
+      <stop offset="52%" stop-color="#141a23" />
+      <stop offset="100%" stop-color="#0b0f16" />
+    </linearGradient>
+    <radialGradient id="dot-ambient-glow" cx="642" cy="356" r="280" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#388bfd" stop-opacity="0.28" />
+      <stop offset="55%" stop-color="#1f6feb" stop-opacity="0.08" />
+      <stop offset="100%" stop-color="#1f6feb" stop-opacity="0" />
+    </radialGradient>
+    <linearGradient id="bell-grad" x1="502" y1="264" x2="502" y2="758" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#ffffff" />
+      <stop offset="65%" stop-color="#e8eef6" />
+      <stop offset="100%" stop-color="#cad4e2" />
+    </linearGradient>
+    <linearGradient id="dot-grad" x1="590" y1="292" x2="696" y2="424" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#79c0ff" />
+      <stop offset="48%" stop-color="#2f81f7" />
+      <stop offset="100%" stop-color="#1a56db" />
+    </linearGradient>
+    <clipPath id="squircle-clip">
+      <rect x="100" y="100" width="824" height="824" rx="186" />
+    </clipPath>
+    <mask id="bell-cutout">
+      <rect x="0" y="0" width="1024" height="1024" fill="#ffffff" />
+      <circle cx="642" cy="356" r="102" fill="#000000" />
+    </mask>
+  </defs>
+
+  <rect x="100" y="100" width="824" height="824" rx="186" fill="url(#bg-grad)" />
+  <g clip-path="url(#squircle-clip)">
+    <rect x="100" y="100" width="824" height="824" fill="url(#dot-ambient-glow)" />
+  </g>
+  <rect x="104" y="104" width="816" height="816" rx="182" stroke="#ffffff" stroke-opacity="0.14" stroke-width="8" />
+
+  <g mask="url(#bell-cutout)">
+    <path
+      fill="url(#bell-grad)"
+      d="M502 262
+         C484 262 470 276 470 294
+         V308
+         C390 323 340 392 340 480
+         V546
+         C340 584 326 614 301 633
+         C292 640 288 651 290 662
+         C293 674 304 682 316 682
+         H688
+         C700 682 711 674 714 662
+         C716 651 712 640 703 633
+         C678 614 664 584 664 546
+         V480
+         C664 392 614 323 534 308
+         V294
+         C534 276 520 262 502 262
+         Z"
+    />
+    <path
+      fill="url(#bell-grad)"
+      d="M446 706
+         H558
+         C554 740 530 762 502 762
+         C474 762 450 740 446 706
+         Z"
+    />
+  </g>
+
+  <circle cx="642" cy="356" r="78" fill="url(#dot-grad)" />
+</svg>

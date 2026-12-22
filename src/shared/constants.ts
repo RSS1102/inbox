@@ -1,5 +1,7 @@
 import type { AppSettings, NotificationReason, ReactionCounts } from './types'
 
+export const APP_TITLE = 'Refined Notifications'
+
 const DEFAULT_DEPENDENCY_BOT_LOGINS: string[] = [
   'renovate',
   'renovate[bot]',

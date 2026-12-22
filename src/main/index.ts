@@ -4,7 +4,8 @@ import { mkdirSync } from 'node:fs'
 import { join } from 'node:path'
 import process from 'node:process'
 import { app, BrowserWindow, Menu } from 'electron'
-import { IPC_CHANNELS } from '../shared/constants'
+import { APP_TITLE, IPC_CHANNELS } from '../shared/constants'
+import { loadAppIcon } from './app-icon'
 import { AuthManager, maskToken } from './auth'
 import { AppDatabase } from './database'
 import { createApplicationMenuTemplate } from './devtools'
@@ -151,6 +152,8 @@ async function bootstrap(): Promise<void> {
     void service.sync(false)
 }
 
+app.setName(APP_TITLE)
+
 const gotSingleInstanceLock = app.requestSingleInstanceLock()
 
 if (!gotSingleInstanceLock) {
@@ -166,6 +169,12 @@ else {
   })
 
   void app.whenReady().then(async () => {
+    if (process.platform === 'darwin') {
+      const icon = loadAppIcon()
+      if (icon)
+        app.dock?.setIcon(icon)
+    }
+
     await bootstrap()
 
     app.on('activate', () => {

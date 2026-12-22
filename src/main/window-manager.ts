@@ -3,8 +3,9 @@ import type { BrowserBounds, BrowserPaneState, ThemeMode, WindowLayoutState } fr
 import { join } from 'node:path'
 import process from 'node:process'
 import { BrowserWindow, clipboard, Menu, nativeTheme, session, shell, WebContentsView } from 'electron'
-import { MINIMAL_GITHUB_CSS } from '../shared/constants'
+import { APP_TITLE, MINIMAL_GITHUB_CSS } from '../shared/constants'
 import { isGitHubUrl } from '../shared/url'
+import { loadAppIcon } from './app-icon'
 import {
   decideNavigation,
   decideWindowOpen,
@@ -71,7 +72,8 @@ export class WindowManager {
       height: Math.max(640, layout.height),
       minWidth: 780,
       minHeight: 540,
-      title: 'Refined Notifications',
+      title: APP_TITLE,
+      icon: loadAppIcon(),
       titleBarStyle: process.platform === 'darwin'
         ? 'hiddenInset'
         : 'default',
