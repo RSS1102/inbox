@@ -2,6 +2,7 @@ import type { NotificationItem } from '../shared/types'
 import { describe, expect, it } from 'vitest'
 import {
   buildEnrichmentGraphQLQuery,
+  extractResetAtFromRateLimitResponse,
   getEnrichmentCacheKey,
   parseEnrichmentGraphQLResponse,
 } from './github-client'
@@ -92,5 +93,31 @@ describe('github-client GraphQL enrichment', () => {
     const disc = parsed.get(discKey)!
     expect(disc.state).toBe('open')
     expect(disc.author?.login).toBe('octocat')
+  })
+
+  it('extracts reset timestamp from GitHub /rate_limit response for REST and GraphQL', () => {
+    const payload = {
+      resources: {
+        core: { limit: 5000, remaining: 0, reset: 1_800_000_000 },
+        graphql: { limit: 5000, remaining: 0, reset: 1_800_003_600 },
+      },
+    }
+
+    expect(extractResetAtFromRateLimitResponse(payload, false)).toBe(1_800_000_000_000)
+    expect(extractResetAtFromRateLimitResponse(payload, true)).toBe(1_800_003_600_000)
+
+    expect(extractResetAtFromRateLimitResponse({
+      resources: {
+        core: { limit: 5000, remaining: 4000, reset: 1_800_000_000 },
+        graphql: { limit: 5000, remaining: 0, reset: 1_800_003_600 },
+      },
+    }, false)).toBe(1_800_003_600_000)
+
+    expect(extractResetAtFromRateLimitResponse({
+      resources: {
+        core: { limit: 5000, remaining: 4000, reset: 1_800_000_000 },
+        graphql: { limit: 5000, remaining: 4500, reset: 1_800_003_600 },
+      },
+    }, false)).toBeUndefined()
   })
 })

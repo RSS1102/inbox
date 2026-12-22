@@ -1,5 +1,6 @@
 import type { NotificationItem, ThreadEnrichment } from '../shared/types'
 import type { GitHubGateway } from './github-client'
+import { RateLimitedError } from 'forges'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { AppDatabase } from './database'
 import { getEnrichmentCacheKey } from './github-client'
@@ -1581,5 +1582,72 @@ describe('syncService', () => {
     expect(markDone).toHaveBeenCalledWith('c-old')
     expect(db.getNotifications().map(i => i.id)).toEqual(['c-new'])
     expect(db.getDismissedLog()[0]?.ruleId).toBe('preset:older-releases')
+  })
+
+  it('propagates rateLimitResetAt from REST and GraphQL rate-limit errors and clears it on next successful sync', async () => {
+    const db = makeDb()
+    const restResetAt = new Date(Date.UTC(2026, 11, 22, 13, 45, 0))
+    const fallbackResetMs = Date.UTC(2026, 11, 22, 14, 0, 0)
+    const gqlResetAt = new Date(Date.UTC(2026, 11, 22, 14, 15, 0))
+
+    let attempt = 0
+    const listAllNotifications = vi.fn().mockImplementation(async () => {
+      attempt++
+      if (attempt === 1)
+        throw new RateLimitedError('Rate limited by the forge', 403, '', { resetAt: restResetAt })
+      if (attempt === 2)
+        throw new RateLimitedError('Rate limited by the forge', 403, '')
+      return {
+        items: [
+          makeItem({ id: 'rl-1', subjectNumber: 42 }),
+        ],
+        throttled: false,
+      }
+    })
+    const resolveRateLimitResetAt = vi.fn().mockResolvedValue(fallbackResetMs)
+    const enrichThreads = vi.fn()
+      .mockRejectedValueOnce(new RateLimitedError('GraphQL request failed: API rate limit already exceeded', 200, '', { resetAt: gqlResetAt }))
+      .mockResolvedValueOnce(new Map())
+
+    const gateway: GitHubGateway = {
+      getViewer: vi.fn().mockResolvedValue({ login: 'antfu' }),
+      listAllNotifications,
+      enrichThreads,
+      markRead: vi.fn().mockResolvedValue(undefined),
+      markDone: vi.fn().mockResolvedValue(undefined),
+      unsubscribe: vi.fn().mockResolvedValue(undefined),
+      resolveRateLimitResetAt,
+    }
+
+    const service = new SyncService(db, {
+      onNotifications: vi.fn(),
+      onDismissed: vi.fn(),
+      onSyncStatus: vi.fn(),
+      onUnreadCount: vi.fn(),
+    })
+    service.setGateway(gateway)
+
+    // 1. REST rate limit with resetAt on error
+    await service.sync(true)
+    expect(service.getStatus().error).toBe('Rate limited by the forge')
+    expect(service.getStatus().rateLimitResetAt).toBe(restResetAt.getTime())
+    expect(resolveRateLimitResetAt).not.toHaveBeenCalled()
+
+    // 2. REST rate limit without resetAt falls back to gateway.resolveRateLimitResetAt
+    await service.sync(true)
+    expect(resolveRateLimitResetAt).toHaveBeenCalledTimes(1)
+    expect(service.getStatus().rateLimitResetAt).toBe(fallbackResetMs)
+
+    // 3. GraphQL rate limit during enrichment preserves notifications and exposes resetAt
+    await service.sync(true)
+    expect(db.getNotifications().map(i => i.id)).toEqual(['rl-1'])
+    expect(service.getStatus().error).toContain('rate limit')
+    expect(service.getStatus().rateLimitResetAt).toBe(gqlResetAt.getTime())
+
+    // 4. Subsequent successful sync clears error and rateLimitResetAt
+    await service.sync(true)
+    service.stopPolling()
+    expect(service.getStatus().error).toBeUndefined()
+    expect(service.getStatus().rateLimitResetAt).toBeNull()
   })
 })

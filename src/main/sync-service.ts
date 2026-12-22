@@ -16,6 +16,7 @@ import {
   ITEM_REFRESH_COOLDOWN_MS,
 } from '../shared/constants'
 import { sortNotificationsByDate } from '../shared/filter'
+import { extractRateLimitResetAt, isRateLimitError } from '../shared/rate-limit'
 import { evaluateNotificationRules, evaluateSupersededReleases } from '../shared/rules'
 import { stripNotificationReferrer } from '../shared/url'
 import { getEnrichmentCacheKey } from './github-client'
@@ -205,6 +206,7 @@ interface SyncPipelineHost {
   emitNotifications: (items: NotificationItem[]) => void
   emitDismissed: (entries: DismissedEntry[]) => void
   emitStatus: (patch: Partial<SyncStatus>) => void
+  onRateLimitError: (error: unknown) => Promise<void>
 }
 
 class SyncPipeline {
@@ -416,7 +418,11 @@ class SyncPipeline {
     try {
       fetched = await this.host.gateway.enrichThreads(toFetch)
     }
-    catch {
+    catch (error) {
+      if (isRateLimitError(error)) {
+        this.enrichmentQueue.cancel()
+        await this.host.onRateLimitError(error)
+      }
       return
     }
     for (const [cacheKey, enrichment] of fetched.entries())
@@ -736,6 +742,27 @@ export class SyncService {
     }, delay)
   }
 
+  private async buildErrorStatusPatch(
+    gateway: GitHubGateway,
+    error: unknown,
+  ): Promise<Pick<SyncStatus, 'error' | 'rateLimitResetAt'>> {
+    const message = error instanceof Error
+      ? error.message
+      : String(error)
+    if (!isRateLimitError(error)) {
+      return {
+        error: message,
+        rateLimitResetAt: null,
+      }
+    }
+    const directResetAt = extractRateLimitResetAt(error)
+    const resetAt = directResetAt ?? await gateway.resolveRateLimitResetAt?.(error).catch(() => undefined)
+    return {
+      error: message,
+      rateLimitResetAt: resetAt ?? null,
+    }
+  }
+
   private createPipeline(gateway: GitHubGateway, cachedItems: NotificationItem[]): SyncPipeline {
     return new SyncPipeline({
       db: this.db,
@@ -751,6 +778,10 @@ export class SyncService {
       emitNotifications: items => this.emitNotifications(items),
       emitDismissed: entries => this.events.onDismissed(entries),
       emitStatus: patch => this.emitStatus(patch),
+      onRateLimitError: async (error) => {
+        const errorPatch = await this.buildErrorStatusPatch(gateway, error)
+        this.emitStatus(errorPatch)
+      },
     }, cachedItems)
   }
 
@@ -774,6 +805,7 @@ export class SyncService {
       progressPages: 0,
       progressCount: 0,
       error: undefined,
+      rateLimitResetAt: null,
       dismissedLastSync: 0,
     })
 
@@ -851,13 +883,11 @@ export class SyncService {
       pipeline.flush()
       if (receivedAnyPage && this.inFlightItems)
         this.db.replaceNotifications(this.applyLocalSyncMutations(this.inFlightItems))
-      const message = error instanceof Error
-        ? error.message
-        : String(error)
+      const errorPatch = await this.buildErrorStatusPatch(gateway, error)
       this.emitStatus({
         syncing: false,
         enriching: false,
-        error: message,
+        ...errorPatch,
       })
     }
     finally {

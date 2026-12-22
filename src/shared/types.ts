@@ -168,6 +168,7 @@ export interface SyncStatus {
   lastSyncedAt?: string
   nextPollAt?: string
   error?: string
+  rateLimitResetAt?: number | null
   dismissedLastSync: number
 }
 

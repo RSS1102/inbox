@@ -1,5 +1,5 @@
 // @env node
-import type { Cursor, Notification as ForgeNotification } from 'forges'
+import type { Cursor, Notification as ForgeNotification, RateLimit } from 'forges'
 import type { GitHubProvider } from 'forges/github'
 import type {
   ActorInfo,
@@ -13,6 +13,7 @@ import type {
 import { github } from 'forges/github'
 import { GRAPHQL_BATCH_SIZE } from '../shared/constants'
 import { resolveRepoAvatarUrl } from '../shared/filter'
+import { extractRateLimitResetAt, isRateLimitError } from '../shared/rate-limit'
 import { resolveNotificationWebUrl } from '../shared/url'
 
 export interface ListNotificationsResult {
@@ -37,6 +38,18 @@ export interface GitHubGateway {
   markRead: (id: string) => Promise<void>
   markDone: (id: string) => Promise<void>
   unsubscribe: (id: string) => Promise<void>
+  resolveRateLimitResetAt?: (error: unknown) => Promise<number | undefined>
+}
+
+interface GitHubRateLimitBucket {
+  limit?: number
+  remaining?: number
+  reset?: number
+}
+
+interface GitHubRateLimitResponse {
+  resources?: Record<string, GitHubRateLimitBucket | undefined>
+  rate?: GitHubRateLimitBucket
 }
 
 interface RawGitHubNotification {
@@ -453,6 +466,62 @@ function collectUniqueNotifications(
   }
 }
 
+function isGraphQLRateLimitError(error: unknown): boolean {
+  if (typeof error !== 'object' || error === null)
+    return false
+  const record = error as { url?: unknown, message?: unknown }
+  if (typeof record.url === 'string' && record.url.includes('/graphql'))
+    return true
+  return typeof record.message === 'string' && /\bgraphql\b/i.test(record.message)
+}
+
+function extractResetAtFromBudgets(
+  budgets: readonly RateLimit[],
+  preferGraphQL: boolean,
+  nowMs = Date.now(),
+): number | undefined {
+  const exhausted = budgets.filter(b => b.remaining === 0 && b.resetAt && b.resetAt.getTime() > nowMs)
+  if (exhausted.length === 0)
+    return undefined
+
+  const preferred = preferGraphQL ? 'graphql' : 'core'
+  const match = exhausted.find(b => b.resource === preferred)
+    ?? exhausted.find(b => !b.resource)
+    ?? exhausted[0]
+  return match?.resetAt?.getTime()
+}
+
+export function extractResetAtFromRateLimitResponse(
+  payload: GitHubRateLimitResponse | null | undefined,
+  preferGraphQL = false,
+): number | undefined {
+  if (!payload || typeof payload !== 'object')
+    return undefined
+
+  const resources = payload.resources
+  const order = preferGraphQL
+    ? ['graphql', 'core']
+    : ['core', 'graphql']
+  const candidates: Array<GitHubRateLimitBucket | undefined> = []
+
+  if (resources && typeof resources === 'object') {
+    for (const key of order)
+      candidates.push(resources[key])
+    for (const [key, bucket] of Object.entries(resources)) {
+      if (!order.includes(key))
+        candidates.push(bucket)
+    }
+  }
+  candidates.push(payload.rate)
+
+  for (const bucket of candidates) {
+    if (bucket && bucket.remaining === 0 && typeof bucket.reset === 'number' && Number.isFinite(bucket.reset) && bucket.reset > 0)
+      return Math.round(bucket.reset * 1000)
+  }
+
+  return undefined
+}
+
 export class ForgesGitHubClient implements GitHubGateway {
   private readonly provider: GitHubProvider
 
@@ -535,7 +604,9 @@ export class ForgesGitHubClient implements GitHubGateway {
       const data = await this.provider.graphql<Record<string, GraphQLRepoResult | null>>(query)
       return parseEnrichmentGraphQLResponse(data, aliasMap)
     }
-    catch {
+    catch (error) {
+      if (isRateLimitError(error))
+        throw error
       return this.fetchEnrichmentIndividually(chunk)
     }
   }
@@ -551,7 +622,9 @@ export class ForgesGitHubClient implements GitHubGateway {
         for (const [key, value] of parseEnrichmentGraphQLResponse(data, aliasMap).entries())
           merged.set(key, value)
       }
-      catch {
+      catch (error) {
+        if (isRateLimitError(error))
+          throw error
         // Skip inaccessible or deleted threads
       }
     }
@@ -601,5 +674,27 @@ export class ForgesGitHubClient implements GitHubGateway {
       instance: 'github.com',
       id,
     })
+  }
+
+  async resolveRateLimitResetAt(error: unknown): Promise<number | undefined> {
+    const direct = extractRateLimitResetAt(error)
+    if (direct !== undefined)
+      return direct
+
+    const preferGraphQL = isGraphQLRateLimitError(error)
+    const fromBudgets = extractResetAtFromBudgets(this.provider.rateLimits(), preferGraphQL)
+    if (fromBudgets !== undefined)
+      return fromBudgets
+
+    if (!isRateLimitError(error))
+      return undefined
+
+    try {
+      const response = await this.provider.request<GitHubRateLimitResponse>('GET', '/rate_limit')
+      return extractResetAtFromRateLimitResponse(response.data, preferGraphQL)
+    }
+    catch {
+      return undefined
+    }
   }
 }

@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import type { AppSettings, AuthStatus, FilterTab, SyncStatus } from '../../shared/types'
-import { computed, useTemplateRef } from 'vue'
+import { computed, onBeforeUnmount, shallowRef, useTemplateRef, watch } from 'vue'
+import { formatRateLimitResetLabel, isRateLimitError } from '../../shared/rate-limit'
 
 interface TabCounts {
   inbox: number
@@ -52,6 +53,63 @@ const themeIcon = computed(() => {
   if (props.settings.theme === 'light')
     return 'i-lucide-sun'
   return 'i-lucide-monitor'
+})
+
+const now = shallowRef(Date.now())
+let countdownTimer: ReturnType<typeof setInterval> | null = null
+
+function clearCountdownTimer(): void {
+  if (countdownTimer !== null) {
+    clearInterval(countdownTimer)
+    countdownTimer = null
+  }
+}
+
+const activeResetAt = computed<number | null>(() => {
+  const resetAt = props.syncStatus.rateLimitResetAt
+  return typeof resetAt === 'number' && Number.isFinite(resetAt)
+    ? resetAt
+    : null
+})
+
+watch(
+  activeResetAt,
+  (resetAt) => {
+    clearCountdownTimer()
+    if (resetAt === null)
+      return
+
+    now.value = Date.now()
+    if (now.value >= resetAt)
+      return
+
+    countdownTimer = setInterval(() => {
+      const current = Date.now()
+      now.value = current
+      if (current >= resetAt)
+        clearCountdownTimer()
+    }, 1000)
+  },
+  { immediate: true },
+)
+
+onBeforeUnmount(clearCountdownTimer)
+
+const isRateLimited = computed(() => activeResetAt.value !== null || isRateLimitError(props.syncStatus.error))
+
+const resetCountdownLabel = computed(() => {
+  return activeResetAt.value !== null
+    ? formatRateLimitResetLabel(activeResetAt.value, now.value)
+    : ''
+})
+
+const errorTooltip = computed(() => {
+  const error = props.syncStatus.error
+  if (!error)
+    return ''
+  if (activeResetAt.value !== null)
+    return `${error} (Resets at ${new Date(activeResetAt.value).toLocaleTimeString()})`
+  return error
 })
 
 function focusSearch(): void {
@@ -195,9 +253,17 @@ defineExpose({ focusSearch })
     <div
       v-if="syncStatus.error"
       class="text-[11px] text-red-600 px-3 py-1.5 border-t border-red-500/20 bg-red-500/10 flex gap-1.5 items-center dark:text-red-400"
+      :title="errorTooltip"
     >
       <span class="i-lucide-alert-circle text-xs shrink-0" />
-      <span class="truncate" :title="syncStatus.error">{{ syncStatus.error }}</span>
+      <template v-if="isRateLimited">
+        <span class="truncate">Rate limited by GitHub</span>
+        <template v-if="resetCountdownLabel">
+          <span class="opacity-60 shrink-0">·</span>
+          <span class="shrink-0 tabular-nums">{{ resetCountdownLabel }}</span>
+        </template>
+      </template>
+      <span v-else class="truncate">{{ syncStatus.error }}</span>
     </div>
   </header>
 </template>
