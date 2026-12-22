@@ -10,9 +10,9 @@ import type {
   RepoGroup,
   SyncStatus,
 } from '../../shared/types'
-import { computed, onBeforeUnmount, onMounted, shallowRef } from 'vue'
+import { computed, onBeforeUnmount, onMounted, shallowRef, watch } from 'vue'
 import { DEFAULT_SETTINGS, MENTION_REVIEW_REASONS, PARTICIPATING_REASONS } from '../../shared/constants'
-import { filterNotifications, groupNotificationsByRepo } from '../../shared/filter'
+import { filterNotifications, groupNotificationsByRepo, resolveRepoAvatarUrl } from '../../shared/filter'
 
 export function useNotifications() {
   const notifications = shallowRef<NotificationItem[]>([])
@@ -44,24 +44,96 @@ export function useNotifications() {
   const activeTab = shallowRef<FilterTab>('inbox')
   const searchQuery = shallowRef('')
   const selectedId = shallowRef<string | null>(null)
+  const selectedRepo = shallowRef<string | null>(null)
+  const focusedRepo = shallowRef<string | null>(null)
   const sidebarWidth = shallowRef(360)
   const browserCollapsed = shallowRef(false)
   const ready = shallowRef(false)
 
+  const tabItems = computed<NotificationItem[]>(() => {
+    if (activeTab.value === 'dismissed')
+      return []
+    return filterNotifications(notifications.value, activeTab.value, '')
+  })
+
   const filteredItems = computed<NotificationItem[]>(() => {
     if (activeTab.value === 'dismissed')
       return []
-    return filterNotifications(notifications.value, activeTab.value, searchQuery.value)
+    if (!searchQuery.value.trim())
+      return tabItems.value
+    return filterNotifications(tabItems.value, activeTab.value, searchQuery.value)
   })
 
   const repoGroups = computed<RepoGroup[]>(() => {
     return groupNotificationsByRepo(filteredItems.value)
   })
 
+  const activeRepoGroup = computed<RepoGroup | null>(() => {
+    if (settings.value.grouping !== 'repo' || !selectedRepo.value || activeTab.value === 'dismissed')
+      return null
+    const existing = repoGroups.value.find(group => group.repoFullName === selectedRepo.value)
+    if (existing)
+      return existing
+    if (!searchQuery.value.trim())
+      return null
+    const fallbackItem = tabItems.value.find(item => item.repoFullName === selectedRepo.value)
+    if (!fallbackItem)
+      return null
+    return {
+      repoFullName: fallbackItem.repoFullName,
+      repoOwner: fallbackItem.repoOwner,
+      repoName: fallbackItem.repoName,
+      repoOwnerAvatarUrl: resolveRepoAvatarUrl(fallbackItem.repoOwner, fallbackItem.repoOwnerAvatarUrl),
+      items: [],
+      unreadCount: 0,
+    }
+  })
+
+  const isRepoListView = computed<boolean>(() => {
+    return activeTab.value !== 'dismissed'
+      && settings.value.grouping === 'repo'
+      && activeRepoGroup.value === null
+  })
+
+  const visibleItems = computed<NotificationItem[]>(() => {
+    if (activeTab.value === 'dismissed')
+      return []
+    if (settings.value.grouping === 'flat')
+      return filteredItems.value
+    return activeRepoGroup.value?.items ?? []
+  })
+
   const selectedNotification = computed<NotificationItem | null>(() => {
     if (!selectedId.value)
       return null
     return notifications.value.find(item => item.id === selectedId.value) ?? null
+  })
+
+  const highlightedRepo = computed<string | null>(() => {
+    const groups = repoGroups.value
+    if (groups.length === 0)
+      return null
+    if (focusedRepo.value && groups.some(group => group.repoFullName === focusedRepo.value))
+      return focusedRepo.value
+    const activeNotificationRepo = selectedNotification.value?.repoFullName
+    if (activeNotificationRepo && groups.some(group => group.repoFullName === activeNotificationRepo))
+      return activeNotificationRepo
+    return null
+  })
+
+  watch(() => settings.value.grouping, (mode) => {
+    if (mode === 'flat')
+      selectedRepo.value = null
+  })
+
+  watch([
+    tabItems,
+    () => syncStatus.value.syncing,
+  ], () => {
+    if (!selectedRepo.value || activeTab.value === 'dismissed' || syncStatus.value.syncing)
+      return
+    if (!tabItems.value.some(item => item.repoFullName === selectedRepo.value))
+      selectedRepo.value = null
   })
 
   const counts = computed(() => {
@@ -81,8 +153,24 @@ export function useNotifications() {
     document.documentElement.classList.toggle('dark', theme === 'dark')
   }
 
+  function focusRepo(repoFullName: string): void {
+    focusedRepo.value = repoFullName
+  }
+
+  function openRepo(repoFullName: string): void {
+    focusedRepo.value = repoFullName
+    selectedRepo.value = repoFullName
+  }
+
+  function closeRepo(): void {
+    if (selectedRepo.value)
+      focusedRepo.value = selectedRepo.value
+    selectedRepo.value = null
+  }
+
   async function selectNotification(item: NotificationItem): Promise<void> {
     selectedId.value = item.id
+    focusedRepo.value = item.repoFullName
     if (browserCollapsed.value) {
       browserCollapsed.value = false
       void window.api.saveSidebarLayout(sidebarWidth.value, false)
@@ -106,7 +194,7 @@ export function useNotifications() {
   }
 
   function findNextAfter(id: string): NotificationItem | null {
-    const list = filteredItems.value
+    const list = visibleItems.value
     const idx = list.findIndex(item => item.id === id)
     if (idx === -1)
       return list[0] ?? null
@@ -139,15 +227,23 @@ export function useNotifications() {
 
     const idSet = new Set(ids)
     const clearingSelected = selectedId.value !== null && idSet.has(selectedId.value)
+    const wasDrilledIn = selectedRepo.value === repoFullName
     notifications.value = notifications.value.filter(n => !idSet.has(n.id))
+    if (wasDrilledIn)
+      selectedRepo.value = null
     await window.api.markManyDone(ids)
 
     if (clearingSelected) {
-      const next = filteredItems.value[0] ?? null
-      if (next)
-        await selectNotification(next)
-      else
+      if (settings.value.grouping === 'flat') {
+        const next = filteredItems.value[0] ?? null
+        if (next)
+          await selectNotification(next)
+        else
+          selectedId.value = null
+      }
+      else {
         selectedId.value = null
+      }
     }
   }
 
@@ -264,8 +360,15 @@ export function useNotifications() {
     sidebarWidth,
     browserCollapsed,
     filteredItems,
+    visibleItems,
     repoGroups,
+    activeRepoGroup,
+    isRepoListView,
+    highlightedRepo,
     counts,
+    focusRepo,
+    openRepo,
+    closeRepo,
     selectNotification,
     openDismissedEntry,
     markDone,

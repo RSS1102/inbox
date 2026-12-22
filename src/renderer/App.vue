@@ -29,8 +29,15 @@ const {
   sidebarWidth,
   browserCollapsed,
   filteredItems,
+  visibleItems,
   repoGroups,
+  activeRepoGroup,
+  isRepoListView,
+  highlightedRepo,
   counts,
+  focusRepo,
+  openRepo,
+  closeRepo,
   selectNotification,
   openDismissedEntry,
   markDone,
@@ -130,11 +137,20 @@ function onOpenExternal(url: string): void {
   void window.api.openExternalUrl(url)
 }
 
+const canGoBackToRepos = computed(() => activeRepoGroup.value !== null)
+
 useKeyboard({
-  items: filteredItems,
+  items: visibleItems,
   selectedId,
   isModalOpen: settingsOpen,
+  isRepoListView,
+  canGoBackToRepos,
+  repoGroups,
+  highlightedRepo,
   onSelect: item => void selectNotification(item),
+  onFocusRepo: focusRepo,
+  onOpenRepo: openRepo,
+  onBackToRepos: closeRepo,
   onMarkDone: id => void markDone(id, true),
   onUnsubscribe: id => void unsubscribe(id, true),
   onTogglePin: id => void togglePin(id),
@@ -203,6 +219,8 @@ onBeforeUnmount(() => {
         v-else
         :items="filteredItems"
         :repo-groups="repoGroups"
+        :active-repo-group="activeRepoGroup"
+        :highlighted-repo="highlightedRepo"
         :selected-id="selectedId"
         :settings="settings"
         :syncing="syncStatus.syncing"
@@ -210,6 +228,8 @@ onBeforeUnmount(() => {
         :progress-count="syncStatus.progressCount"
         :enriching="syncStatus.enriching"
         @select="selectNotification"
+        @open-repo="openRepo"
+        @close-repo="closeRepo"
         @mark-done="markDone($event, true)"
         @mark-repo-done="markRepoDone"
         @unsubscribe="unsubscribe($event, true)"

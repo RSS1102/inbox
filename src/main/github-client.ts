@@ -12,6 +12,7 @@ import type {
 } from '../shared/types'
 import { github } from 'forges/github'
 import { GRAPHQL_BATCH_SIZE } from '../shared/constants'
+import { resolveRepoAvatarUrl } from '../shared/filter'
 import { resolveNotificationWebUrl } from '../shared/url'
 
 export interface ListNotificationsResult {
@@ -40,7 +41,10 @@ export interface GitHubGateway {
 interface RawGitHubNotification {
   repository?: {
     full_name?: string
-    owner?: { login?: string }
+    owner?: {
+      login?: string
+      avatar_url?: string
+    }
     name?: string
   }
   subject?: {
@@ -234,6 +238,7 @@ function mapForgeNotification(notification: ForgeNotification, pinnedIds: Readon
     repoOwner: info.repoOwner,
     repoName: info.repoName,
     repoFullName,
+    repoOwnerAvatarUrl: resolveRepoAvatarUrl(info.repoOwner, raw.repository?.owner?.avatar_url),
     title: notification.title,
     reason: normalizeReason(notification.reason),
     unread: notification.unread,

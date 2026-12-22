@@ -12,7 +12,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   autoDismissEnabled: true,
   dryRun: false,
   theme: 'system',
-  grouping: 'flat',
+  grouping: 'repo',
   hideIssueNumber: true,
   hideBotAvatars: true,
   injectMinimalCss: true,

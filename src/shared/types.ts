@@ -79,6 +79,7 @@ export interface NotificationItem {
   repoOwner: string
   repoName: string
   repoFullName: string
+  repoOwnerAvatarUrl?: string
   title: string
   reason: NotificationReason
   unread: boolean
@@ -188,6 +189,7 @@ export interface RepoGroup {
   repoFullName: string
   repoOwner: string
   repoName: string
+  repoOwnerAvatarUrl?: string
   items: NotificationItem[]
   unreadCount: number
 }

@@ -39,27 +39,56 @@ export function sortNotificationsByDate(items: NotificationItem[]): Notification
   return [...items].sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt))
 }
 
+export function resolveRepoAvatarUrl(repoOwner: string, avatarUrl?: string): string | undefined {
+  if (avatarUrl)
+    return avatarUrl
+  const owner = repoOwner.trim()
+  return owner
+    ? `https://github.com/${encodeURIComponent(owner)}.png?size=40`
+    : undefined
+}
+
 export function groupNotificationsByRepo(items: NotificationItem[]): RepoGroup[] {
-  const groups = new Map<string, RepoGroup>()
+  const groups = new Map<string, { group: RepoGroup, latestUpdatedAt: number }>()
 
   for (const item of items) {
-    let group = groups.get(item.repoFullName)
-    if (!group) {
-      group = {
-        repoFullName: item.repoFullName,
-        repoOwner: item.repoOwner,
-        repoName: item.repoName,
-        items: [],
-        unreadCount: 0,
+    let entry = groups.get(item.repoFullName)
+    if (!entry) {
+      entry = {
+        group: {
+          repoFullName: item.repoFullName,
+          repoOwner: item.repoOwner,
+          repoName: item.repoName,
+          repoOwnerAvatarUrl: item.repoOwnerAvatarUrl,
+          items: [],
+          unreadCount: 0,
+        },
+        latestUpdatedAt: Number.NEGATIVE_INFINITY,
       }
-      groups.set(item.repoFullName, group)
+      groups.set(item.repoFullName, entry)
     }
-    group.items.push(item)
+    if (!entry.group.repoOwnerAvatarUrl && item.repoOwnerAvatarUrl)
+      entry.group.repoOwnerAvatarUrl = item.repoOwnerAvatarUrl
+    entry.group.items.push(item)
     if (item.unread)
-      group.unreadCount++
+      entry.group.unreadCount++
+    const ts = Date.parse(item.updatedAt)
+    if (!Number.isNaN(ts) && ts > entry.latestUpdatedAt)
+      entry.latestUpdatedAt = ts
   }
 
   return Array.from(groups.values())
+    .sort((a, b) => {
+      if (b.group.items.length !== a.group.items.length)
+        return b.group.items.length - a.group.items.length
+      if (b.latestUpdatedAt !== a.latestUpdatedAt)
+        return b.latestUpdatedAt - a.latestUpdatedAt
+      return a.group.repoFullName.localeCompare(b.group.repoFullName)
+    })
+    .map(({ group }) => ({
+      ...group,
+      repoOwnerAvatarUrl: resolveRepoAvatarUrl(group.repoOwner, group.repoOwnerAvatarUrl),
+    }))
 }
 
 export function formatRelativeTime(isoDate: string, now = Date.now()): string {

@@ -4,6 +4,7 @@ import {
   filterNotifications,
   formatRelativeTime,
   groupNotificationsByRepo,
+  resolveRepoAvatarUrl,
   sortNotificationsByDate,
 } from './filter'
 
@@ -60,15 +61,45 @@ describe('filter & grouping helpers', () => {
     expect(filterNotifications(sampleItems, 'inbox', 'vite #88').map(i => i.id)).toEqual(['2'])
   })
 
-  it('sorts newest first and groups by repository', () => {
+  it('sorts newest first and groups by repository sorted by count descending', () => {
     const sorted = sortNotificationsByDate(sampleItems)
     expect(sorted.map(i => i.id)).toEqual(['2', '1', '3'])
 
     const groups = groupNotificationsByRepo(sorted)
     expect(groups.map(g => `${g.repoFullName}:${g.unreadCount}/${g.items.length}`)).toEqual([
-      'vitejs/vite:0/1',
       'antfu/unocss:2/2',
+      'vitejs/vite:0/1',
     ])
+    expect(groups[0]?.repoOwnerAvatarUrl).toBe('https://github.com/antfu.png?size=40')
+    expect(groups[1]?.repoOwnerAvatarUrl).toBe('https://github.com/vitejs.png?size=40')
+  })
+
+  it('prefers explicit repo owner avatar URL and breaks group count ties by latest activity', () => {
+    const items: NotificationItem[] = [
+      {
+        ...sampleItems[0],
+        id: 'a1',
+        repoOwner: 'nuxt',
+        repoName: 'nuxt',
+        repoFullName: 'nuxt/nuxt',
+        repoOwnerAvatarUrl: 'https://avatars.githubusercontent.com/u/23360933?v=4',
+        updatedAt: '2026-12-22T08:00:00.000Z',
+      },
+      {
+        ...sampleItems[1],
+        id: 'b1',
+        repoOwner: 'vueuse',
+        repoName: 'vueuse',
+        repoFullName: 'vueuse/vueuse',
+        updatedAt: '2026-12-22T11:30:00.000Z',
+      },
+    ]
+
+    const groups = groupNotificationsByRepo(items)
+    expect(groups.map(g => g.repoFullName)).toEqual(['vueuse/vueuse', 'nuxt/nuxt'])
+    expect(groups[0]?.repoOwnerAvatarUrl).toBe('https://github.com/vueuse.png?size=40')
+    expect(groups[1]?.repoOwnerAvatarUrl).toBe('https://avatars.githubusercontent.com/u/23360933?v=4')
+    expect(resolveRepoAvatarUrl('')).toBeUndefined()
   })
 
   it('formats compact relative timestamps', () => {

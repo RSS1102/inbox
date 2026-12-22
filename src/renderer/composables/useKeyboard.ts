@@ -1,13 +1,20 @@
 // @env browser
 import type { ComputedRef, ShallowRef } from 'vue'
-import type { NotificationItem } from '../../shared/types'
+import type { NotificationItem, RepoGroup } from '../../shared/types'
 import { onBeforeUnmount, onMounted } from 'vue'
 
 export interface KeyboardNavigationOptions {
   items: ComputedRef<NotificationItem[]>
   selectedId: ShallowRef<string | null>
   isModalOpen: ShallowRef<boolean>
+  isRepoListView: ComputedRef<boolean>
+  canGoBackToRepos: ComputedRef<boolean>
+  repoGroups: ComputedRef<RepoGroup[]>
+  highlightedRepo: ComputedRef<string | null>
   onSelect: (item: NotificationItem) => void
+  onFocusRepo: (repoFullName: string) => void
+  onOpenRepo: (repoFullName: string) => void
+  onBackToRepos: () => void
   onMarkDone: (id: string) => void
   onUnsubscribe: (id: string) => void
   onTogglePin: (id: string) => void
@@ -42,9 +49,56 @@ function moveSelection(options: KeyboardNavigationOptions, delta: -1 | 1): void 
     options.onSelect(target)
 }
 
+function moveRepoSelection(options: KeyboardNavigationOptions, delta: -1 | 1): void {
+  const groups = options.repoGroups.value
+  if (groups.length === 0)
+    return
+  const currentIndex = options.highlightedRepo.value
+    ? groups.findIndex(group => group.repoFullName === options.highlightedRepo.value)
+    : -1
+  const nextIndex = delta === 1
+    ? Math.min(groups.length - 1, currentIndex + 1)
+    : Math.max(0, currentIndex === -1
+        ? 0
+        : currentIndex - 1)
+  const target = groups[nextIndex]
+  if (target)
+    options.onFocusRepo(target.repoFullName)
+}
+
+function handleRepoListKey(event: KeyboardEvent, options: KeyboardNavigationOptions): void {
+  if (event.key === 'j' || event.key === 'ArrowDown') {
+    event.preventDefault()
+    moveRepoSelection(options, 1)
+  }
+  else if (event.key === 'k' || event.key === 'ArrowUp') {
+    event.preventDefault()
+    moveRepoSelection(options, -1)
+  }
+  else if (event.key === 'Enter' || event.key === 'ArrowRight') {
+    const targetRepo = options.highlightedRepo.value ?? options.repoGroups.value[0]?.repoFullName
+    if (targetRepo) {
+      event.preventDefault()
+      options.onOpenRepo(targetRepo)
+    }
+  }
+  else if (event.key === 'r') {
+    event.preventDefault()
+    options.onRefresh()
+  }
+  else if (event.key === '/') {
+    event.preventDefault()
+    options.onFocusSearch()
+  }
+}
+
 function handleSingleKey(event: KeyboardEvent, options: KeyboardNavigationOptions): void {
   const activeId = options.selectedId.value
-  if (event.key === 'j' || event.key === 'ArrowDown') {
+  if ((event.key === 'Escape' || event.key === 'ArrowLeft') && options.canGoBackToRepos.value) {
+    event.preventDefault()
+    options.onBackToRepos()
+  }
+  else if (event.key === 'j' || event.key === 'ArrowDown') {
     event.preventDefault()
     moveSelection(options, 1)
   }
@@ -92,6 +146,11 @@ export function useKeyboard(options: KeyboardNavigationOptions): void {
 
     if (isEditableElement(event.target) || event.metaKey || event.ctrlKey || event.altKey)
       return
+
+    if (options.isRepoListView.value) {
+      handleRepoListKey(event, options)
+      return
+    }
 
     handleSingleKey(event, options)
   }

@@ -1,0 +1,98 @@
+<script setup lang="ts">
+import type { RepoGroup } from '../../shared/types'
+import { nextTick, onMounted, shallowRef, useTemplateRef, watch } from 'vue'
+
+interface Props {
+  groups: RepoGroup[]
+  highlightedRepo: string | null
+}
+
+interface Emits {
+  (e: 'select', repoFullName: string): void
+}
+
+const props = defineProps<Props>()
+const emit = defineEmits<Emits>()
+
+const listRef = useTemplateRef<HTMLDivElement>('listRef')
+const failedAvatars = shallowRef<Set<string>>(new Set())
+
+function onAvatarError(url: string): void {
+  if (failedAvatars.value.has(url))
+    return
+  const next = new Set(failedAvatars.value)
+  next.add(url)
+  failedAvatars.value = next
+}
+
+async function scrollToHighlighted(repo: string | null): Promise<void> {
+  if (!repo)
+    return
+  await nextTick()
+  const el = listRef.value?.querySelector<HTMLElement>(`[data-repo="${CSS.escape(repo)}"]`)
+  el?.scrollIntoView({ block: 'nearest' })
+}
+
+watch(() => props.highlightedRepo, repo => void scrollToHighlighted(repo))
+
+onMounted(() => {
+  void scrollToHighlighted(props.highlightedRepo)
+})
+</script>
+
+<template>
+  <div ref="listRef" class="px-2.5 py-2.5">
+    <h2 class="text-xs text-neutral-500 font-semibold m-0 px-2 pb-1.5 dark:text-neutral-400">
+      Repositories
+    </h2>
+
+    <div class="space-y-0.5">
+      <button
+        v-for="group in groups"
+        :key="group.repoFullName"
+        :data-repo="group.repoFullName"
+        type="button"
+        class="px-2.5 py-1.75 text-left border-0 rounded-md flex gap-2 w-full cursor-pointer transition-colors items-center justify-between relative"
+        :class="highlightedRepo === group.repoFullName
+          ? 'bg-neutral-200/70 text-neutral-900 font-semibold dark:bg-neutral-800/85 dark:text-neutral-50'
+          : 'bg-transparent text-neutral-800 font-normal hover:bg-neutral-100/90 dark:text-neutral-200 dark:hover:bg-neutral-800/50'"
+        @click="emit('select', group.repoFullName)"
+      >
+        <span
+          v-if="highlightedRepo === group.repoFullName"
+          class="rounded-full bg-blue-600 w-0.75 bottom-1.5 top-1.5 absolute dark:bg-blue-500 -left-1.5"
+        />
+
+        <div class="flex gap-2 min-w-0 items-center">
+          <img
+            v-if="group.repoOwnerAvatarUrl && !failedAvatars.has(group.repoOwnerAvatarUrl)"
+            :src="group.repoOwnerAvatarUrl"
+            :alt="group.repoOwner"
+            class="rounded-full bg-neutral-100 shrink-0 h-4.5 w-4.5 ring-1 ring-black/8 object-cover dark:bg-neutral-800 dark:ring-white/10"
+            loading="lazy"
+            @error="onAvatarError(group.repoOwnerAvatarUrl)"
+          >
+          <span
+            v-else
+            class="text-neutral-400 rounded-full bg-neutral-100 flex shrink-0 h-4.5 w-4.5 items-center justify-center dark:bg-neutral-800"
+          >
+            <span class="i-octicon-repo-16 text-[11px]" />
+          </span>
+
+          <span class="text-[13px] leading-snug truncate">
+            {{ group.repoFullName }}
+          </span>
+        </div>
+
+        <span
+          class="text-[11px] leading-none font-medium px-2 py-1 text-center rounded-full shrink-0 min-w-6 tabular-nums"
+          :class="highlightedRepo === group.repoFullName
+            ? 'bg-neutral-300/75 text-neutral-900 dark:bg-neutral-700/90 dark:text-neutral-100'
+            : 'bg-neutral-200/70 text-neutral-700 dark:bg-neutral-800 dark:text-neutral-300'"
+        >
+          {{ group.items.length }}
+        </span>
+      </button>
+    </div>
+  </div>
+</template>
