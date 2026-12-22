@@ -14,7 +14,7 @@ import type {
   UpdateState,
 } from '../../shared/types'
 import { computed, onBeforeUnmount, onMounted, shallowRef, watch } from 'vue'
-import { DEFAULT_SETTINGS } from '../../shared/constants'
+import { DEFAULT_SETTINGS, GRAPHQL_BATCH_SIZE } from '../../shared/constants'
 import {
   countNotificationTabs,
   countSubjectTypes,
@@ -26,6 +26,7 @@ import {
   resolveRepoAvatarUrl,
 } from '../../shared/filter'
 import { doesBrowserRouteMatchItem, LeaveRefetchTracker } from '../../shared/leave-refetch'
+import { applyOptimisticRules } from '../../shared/optimistic-rules'
 import { getRowDisplaySignature } from '../../shared/row-display'
 import { createInitialUpdateState } from '../../shared/update'
 
@@ -36,7 +37,7 @@ function detectMacPlatform(): boolean {
 }
 
 export function useNotifications() {
-  const notifications = shallowRef<NotificationItem[]>([])
+  const rawNotifications = shallowRef<NotificationItem[]>([])
   const dismissed = shallowRef<DismissedEntry[]>([])
   const settings = shallowRef<AppSettings>({
     ...DEFAULT_SETTINGS,
@@ -82,6 +83,7 @@ export function useNotifications() {
   const sidebarWidth = shallowRef(360)
   const ready = shallowRef(false)
   const leaveTracker = new LeaveRefetchTracker()
+  const advancingIds = new Set<string>()
   const recentEnrichRequests = new Map<string, number>()
   const LAZY_ENRICH_CLIENT_COOLDOWN_MS = 30_000
 
@@ -89,6 +91,17 @@ export function useNotifications() {
     if (id)
       void window.api.refreshItem(id).catch(() => {})
   }
+
+  const notifications = computed<NotificationItem[]>(() => {
+    return applyOptimisticRules(rawNotifications.value, settings.value, customRules.value)
+  })
+
+  const rawNotificationsById = computed<Map<string, NotificationItem>>(() => {
+    const map = new Map<string, NotificationItem>()
+    for (const item of rawNotifications.value)
+      map.set(item.id, item)
+    return map
+  })
 
   const notificationsById = computed<Map<string, NotificationItem>>(() => {
     const map = new Map<string, NotificationItem>()
@@ -104,7 +117,7 @@ export function useNotifications() {
     const displaySig = getRowDisplaySignature(settings.value.rowDisplay)
     const pending: string[] = []
     for (const id of ids) {
-      const item = notificationsById.value.get(id)
+      const item = rawNotificationsById.value.get(id)
       if (!item)
         continue
       const requestKey = `${id}:${item.updatedAt}:${displaySig}`
@@ -123,6 +136,31 @@ export function useNotifications() {
       }
     }
     void window.api.enrichItems(pending).catch(() => {})
+  }
+
+  function collectPendingOptimisticIdsForRepo(repoFullName: string): string[] {
+    if (
+      !settings.value.autoDismissEnabled
+      || settings.value.dryRun
+      || syncStatus.value.syncing
+      || syncStatus.value.enriching
+    ) {
+      return []
+    }
+
+    const effectiveById = notificationsById.value
+    const ids: string[] = []
+    for (const raw of rawNotifications.value) {
+      if (raw.repoFullName !== repoFullName)
+        continue
+      const effective = effectiveById.get(raw.id)
+      if (!effective || (raw.unread && !effective.unread)) {
+        ids.push(raw.id)
+        if (ids.length >= GRAPHQL_BATCH_SIZE)
+          break
+      }
+    }
+    return ids
   }
 
   const tabOnlyItems = computed<NotificationItem[]>(() => {
@@ -269,6 +307,13 @@ export function useNotifications() {
       selectedRepo.value = null
   })
 
+  watch(notificationsById, (byId) => {
+    if (selectedId.value && !advancingIds.has(selectedId.value) && !byId.has(selectedId.value)) {
+      leaveTracker.cancelItem(selectedId.value)
+      selectedId.value = null
+    }
+  })
+
   const counts = computed(() => {
     const tabCounts = countNotificationTabs(notifications.value, subjectType.value)
     return {
@@ -307,6 +352,9 @@ export function useNotifications() {
       triggerRefreshItem(leaveTracker.leaveCurrent())
     focusedRepo.value = repoFullName
     selectedRepo.value = repoFullName
+    const pendingIds = collectPendingOptimisticIdsForRepo(repoFullName)
+    if (pendingIds.length > 0)
+      enrichVisibleItems(pendingIds)
   }
 
   function closeRepo(): void {
@@ -360,7 +408,7 @@ export function useNotifications() {
     focusedRepo.value = item.repoFullName
     await openInBrowserPane(item.subjectUrl)
     if (item.unread) {
-      notifications.value = notifications.value.map(n => (n.id === item.id
+      rawNotifications.value = rawNotifications.value.map(n => (n.id === item.id
         ? { ...n, unread: false }
         : n))
       void window.api.markRead(item.id)
@@ -398,24 +446,40 @@ export function useNotifications() {
       selectedRepo.value = null
   }
 
-  async function markDone(id: string, advance = true): Promise<void> {
+  async function removeAndAdvance(
+    id: string,
+    advance: boolean,
+    persist: (id: string) => Promise<void>,
+  ): Promise<void> {
     leaveTracker.cancelItem(id)
     const nextItem = advance && selectedId.value === id
       ? findNextAfter(id)
       : null
-    const removedRepo = notifications.value.find(n => n.id === id)?.repoFullName
-    notifications.value = notifications.value.filter(n => n.id !== id)
-    clearSelectedRepoIfEmpty(removedRepo)
-    await window.api.markDone(id)
+    const removedRepo = notificationsById.value.get(id)?.repoFullName
+      ?? rawNotificationsById.value.get(id)?.repoFullName
+    if (selectedId.value === id)
+      advancingIds.add(id)
+    try {
+      rawNotifications.value = rawNotifications.value.filter(n => n.id !== id)
+      clearSelectedRepoIfEmpty(removedRepo)
+      await persist(id)
 
-    if (selectedId.value === id) {
-      if (nextItem) {
-        await selectNotification(nextItem)
-      }
-      else {
-        selectedId.value = null
+      if (selectedId.value === id) {
+        if (nextItem && notificationsById.value.has(nextItem.id))
+          await selectNotification(nextItem)
+        else
+          selectedId.value = null
       }
     }
+    finally {
+      advancingIds.delete(id)
+      if (selectedId.value === id && !notificationsById.value.has(id))
+        selectedId.value = null
+    }
+  }
+
+  async function markDone(id: string, advance = true): Promise<void> {
+    await removeAndAdvance(id, advance, targetId => window.api.markDone(targetId))
   }
 
   async function markRepoDone(repoFullName: string): Promise<void> {
@@ -428,7 +492,7 @@ export function useNotifications() {
     leaveTracker.cancelItems(ids)
     const idSet = new Set(ids)
     const clearingSelected = selectedId.value !== null && idSet.has(selectedId.value)
-    notifications.value = notifications.value.filter(n => !idSet.has(n.id))
+    rawNotifications.value = rawNotifications.value.filter(n => !idSet.has(n.id))
     clearSelectedRepoIfEmpty(repoFullName)
     await window.api.markManyDone(ids)
 
@@ -438,21 +502,7 @@ export function useNotifications() {
   }
 
   async function unsubscribe(id: string, advance = true): Promise<void> {
-    leaveTracker.cancelItem(id)
-    const nextItem = advance && selectedId.value === id
-      ? findNextAfter(id)
-      : null
-    const removedRepo = notifications.value.find(n => n.id === id)?.repoFullName
-    notifications.value = notifications.value.filter(n => n.id !== id)
-    clearSelectedRepoIfEmpty(removedRepo)
-    await window.api.unsubscribe(id)
-
-    if (selectedId.value === id) {
-      if (nextItem)
-        await selectNotification(nextItem)
-      else
-        selectedId.value = null
-    }
+    await removeAndAdvance(id, advance, targetId => window.api.unsubscribe(targetId))
   }
 
   async function unsubscribeRepo(repoFullName: string): Promise<void> {
@@ -460,7 +510,7 @@ export function useNotifications() {
     if (!normalized)
       return
 
-    const ids = notifications.value
+    const ids = rawNotifications.value
       .filter(item => item.repoFullName.toLowerCase() === normalized)
       .map(item => item.id)
 
@@ -468,7 +518,7 @@ export function useNotifications() {
       leaveTracker.cancelItems(ids)
       const idSet = new Set(ids)
       const clearingSelected = selectedId.value !== null && idSet.has(selectedId.value)
-      notifications.value = notifications.value.filter(n => !idSet.has(n.id))
+      rawNotifications.value = rawNotifications.value.filter(n => !idSet.has(n.id))
       if (clearingSelected)
         selectedId.value = null
     }
@@ -480,7 +530,7 @@ export function useNotifications() {
 
   async function togglePin(id: string): Promise<void> {
     const nextPinned = await window.api.togglePin(id)
-    notifications.value = notifications.value.map(n => (n.id === id
+    rawNotifications.value = rawNotifications.value.map(n => (n.id === id
       ? { ...n, pinned: nextPinned }
       : n))
   }
@@ -539,7 +589,7 @@ export function useNotifications() {
     unsubscribers.push(
       window.api.onNotificationsUpdated((items) => {
         live.add('notifications')
-        notifications.value = items
+        rawNotifications.value = items
       }),
       window.api.onDismissedUpdated((entries) => {
         live.add('dismissed')
@@ -587,7 +637,7 @@ export function useNotifications() {
       return
 
     if (!live.has('notifications'))
-      notifications.value = initial.notifications
+      rawNotifications.value = initial.notifications
     if (!live.has('dismissed'))
       dismissed.value = initial.dismissed
     settings.value = initial.settings

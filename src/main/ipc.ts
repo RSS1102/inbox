@@ -136,7 +136,15 @@ export function registerIpcHandlers(deps: IpcDependencies): void {
   })
 
   ipcMain.handle(IPC_CHANNELS.togglePin, (_event, id: string) => {
-    return syncService.togglePin(id)
+    const nextPinned = syncService.togglePin(id)
+    const settings = db.getSettings()
+    if (settings.autoDismissEnabled) {
+      if (settings.dryRun)
+        syncService.reEvaluateDryRunBadges()
+      else if (!nextPinned)
+        void syncService.autoDismissCached()
+    }
+    return nextPinned
   })
 
   const sendContextMenuAction = (action: SidebarContextMenuAction): void => {

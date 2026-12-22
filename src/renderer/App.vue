@@ -357,7 +357,6 @@ onBeforeUnmount(() => {
         :selected-id="selectedId"
         :settings="settings"
         :resolved-theme="resolvedTheme"
-        :custom-rules="customRules"
         :grouped="activeTab === 'repos'"
         :syncing="syncStatus.syncing"
         :enriching="syncStatus.enriching"

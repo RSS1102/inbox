@@ -1,12 +1,11 @@
 <script setup lang="ts">
 import type { ComponentPublicInstance } from 'vue'
-import type { AppSettings, CustomRule, NotificationItem, RepoGroup } from '../../shared/types'
+import type { AppSettings, NotificationItem, RepoGroup } from '../../shared/types'
 import { computed, onBeforeUnmount, shallowRef, useTemplateRef, watch } from 'vue'
 import { GRAPHQL_BATCH_SIZE } from '../../shared/constants'
 import { splitRepoFullName } from '../../shared/filter'
 import { isEnrichableSubject } from '../../shared/leave-refetch'
 import { getRowDisplaySignature, hasRequiredEnrichmentFields, rowDisplayToEnrichOptions } from '../../shared/row-display'
-import { evaluateNotificationRules } from '../../shared/rules'
 import { useVirtualList } from '../composables/useVirtualList'
 import NotificationRow from './NotificationRow.vue'
 import RepoCountBadge from './RepoCountBadge.vue'
@@ -20,7 +19,6 @@ interface Props {
   selectedId: string | null
   settings: AppSettings
   resolvedTheme: 'light' | 'dark'
-  customRules?: CustomRule[]
   grouped: boolean
   syncing: boolean
   enriching: boolean
@@ -133,8 +131,6 @@ const pendingVisibleEnrichIds = computed<string[]>(() => {
       )
 
   const ids: string[] = []
-  const customRules = props.customRules ?? []
-  const canAutoDismiss = props.settings.autoDismissEnabled && !props.settings.dryRun
   const enrichOptions = rowDisplayToEnrichOptions(props.settings.rowDisplay)
   for (let i = 0; i < windowItems.length && ids.length < GRAPHQL_BATCH_SIZE; i++) {
     const item = windowItems[i]
@@ -149,7 +145,7 @@ const pendingVisibleEnrichIds = computed<string[]>(() => {
           && (!item.enrichment || item.enrichment.updatedAt !== item.updatedAt)
         )
       )
-    if (needsEnrich || (canAutoDismiss && evaluateNotificationRules(item, props.settings, customRules) !== null))
+    if (needsEnrich)
       ids.push(item.id)
   }
   return ids
