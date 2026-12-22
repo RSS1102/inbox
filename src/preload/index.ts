@@ -8,8 +8,11 @@ import type {
   DismissedEntry,
   HoverPreviewShowPayload,
   IpcApi,
+  NotificationContextMenuPayload,
   NotificationItem,
   RefinedGitHubExtensionState,
+  RepoContextMenuPayload,
+  SidebarContextMenuAction,
   SyncStatus,
   ThreadSummary,
   UpdateState,
@@ -38,7 +41,10 @@ const api: IpcApi = {
   markDone: (id: string) => ipcRenderer.invoke(IPC_CHANNELS.markDone, id),
   markManyDone: (ids: string[]) => ipcRenderer.invoke(IPC_CHANNELS.markManyDone, ids),
   unsubscribe: (id: string) => ipcRenderer.invoke(IPC_CHANNELS.unsubscribe, id),
+  unsubscribeRepo: (repoFullName: string) => ipcRenderer.invoke(IPC_CHANNELS.unsubscribeRepo, repoFullName),
   togglePin: (id: string) => ipcRenderer.invoke(IPC_CHANNELS.togglePin, id),
+  showNotificationContextMenu: (payload: NotificationContextMenuPayload) => ipcRenderer.invoke(IPC_CHANNELS.showNotificationContextMenu, payload),
+  showRepoContextMenu: (payload: RepoContextMenuPayload) => ipcRenderer.invoke(IPC_CHANNELS.showRepoContextMenu, payload),
   clearDismissedLog: () => ipcRenderer.invoke(IPC_CHANNELS.clearDismissedLog),
   updateSettings: (partial: Partial<AppSettings>) => ipcRenderer.invoke(IPC_CHANNELS.updateSettings, partial),
   saveCustomRules: (rules: CustomRule[]) => ipcRenderer.invoke(IPC_CHANNELS.saveCustomRules, rules),
@@ -78,6 +84,7 @@ const api: IpcApi = {
       ipcRenderer.removeListener(IPC_CHANNELS.eventOpenSettings, listener)
     }
   },
+  onContextMenuAction: cb => subscribe<SidebarContextMenuAction>(IPC_CHANNELS.eventContextMenuAction, cb),
 }
 
 contextBridge.exposeInMainWorld('api', api)

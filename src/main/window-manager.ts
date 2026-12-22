@@ -399,6 +399,21 @@ export class WindowManager {
     })
   }
 
+  private inspectWebContentsElement(
+    wc: Electron.WebContents,
+    x: number,
+    y: number,
+    detachDevTools: boolean,
+  ): void {
+    if (wc.isDestroyed())
+      return
+    if (detachDevTools && !wc.isDevToolsOpened())
+      wc.openDevTools({ mode: 'detach', title: BROWSER_DEVTOOLS_TITLE })
+    wc.inspectElement(Math.round(x), Math.round(y))
+    if (wc.devToolsWebContents && !wc.devToolsWebContents.isDestroyed())
+      wc.devToolsWebContents.focus()
+  }
+
   private attachContextMenu(
     wc: Electron.WebContents,
     detachDevTools: boolean,
@@ -413,17 +428,22 @@ export class WindowManager {
           void shell.openExternal(url)
         },
         inspectElement: (x, y) => {
-          if (wc.isDestroyed())
-            return
-          if (detachDevTools && !wc.isDevToolsOpened())
-            wc.openDevTools({ mode: 'detach', title: BROWSER_DEVTOOLS_TITLE })
-          wc.inspectElement(x, y)
-          if (wc.devToolsWebContents && !wc.devToolsWebContents.isDestroyed())
-            wc.devToolsWebContents.focus()
+          this.inspectWebContentsElement(wc, x, y, detachDevTools)
         },
       })
       Menu.buildFromTemplate(template).popup({ window: hostWindow })
     })
+  }
+
+  inspectElement(x: number, y: number): void {
+    this.inspectWebContentsElement(this.mainWindow.webContents, x, y, false)
+  }
+
+  showContextMenu(template: Electron.MenuItemConstructorOptions[]): void {
+    if (this.mainWindow.isDestroyed())
+      return
+    this.previewOverlay.hide()
+    Menu.buildFromTemplate(template).popup({ window: this.mainWindow })
   }
 
   private handleGlobalShortcut(

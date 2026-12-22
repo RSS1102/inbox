@@ -33,6 +33,8 @@ interface Emits {
   (e: 'markRepoDone', repoFullName: string): void
   (e: 'unsubscribe', id: string): void
   (e: 'togglePin', id: string): void
+  (e: 'itemContextMenu', item: NotificationItem, event: MouseEvent): void
+  (e: 'repoContextMenu', group: RepoGroup, event: MouseEvent): void
   (e: 'enrichVisible', ids: string[]): void
   (e: 'hoverStart', item: NotificationItem, el: HTMLElement): void
   (e: 'hoverEnd', id: string): void
@@ -177,7 +179,11 @@ onBeforeUnmount(() => {
       @mouseleave="emit('hoverCancel')"
     >
       <template v-if="grouped && activeRepoGroup">
-        <div ref="repoHeaderRef" class="px-4 py-2 border-b panel-border bg-neutral-50/95 top-0 sticky z-10 backdrop-blur dark:bg-neutral-900/95">
+        <div
+          ref="repoHeaderRef"
+          class="px-4 py-2 border-b panel-border bg-neutral-50/95 top-0 sticky z-10 backdrop-blur dark:bg-neutral-900/95"
+          @contextmenu.prevent.stop="emit('repoContextMenu', activeRepoGroup, $event)"
+        >
           <div class="flex gap-2 items-center justify-between">
             <button
               type="button"
@@ -265,6 +271,7 @@ onBeforeUnmount(() => {
             @mark-done="emit('markDone', $event)"
             @unsubscribe="emit('unsubscribe', $event)"
             @toggle-pin="emit('togglePin', $event)"
+            @contextmenu="(target, event) => emit('itemContextMenu', target, event)"
             @hover-start="(hovered, el) => emit('hoverStart', hovered, el)"
             @hover-end="emit('hoverEnd', $event)"
             @hover-cancel="emit('hoverCancel')"
@@ -311,6 +318,7 @@ onBeforeUnmount(() => {
           @mark-done="emit('markDone', $event)"
           @unsubscribe="emit('unsubscribe', $event)"
           @toggle-pin="emit('togglePin', $event)"
+          @contextmenu="(target, event) => emit('itemContextMenu', target, event)"
           @hover-start="(hovered, el) => emit('hoverStart', hovered, el)"
           @hover-end="emit('hoverEnd', $event)"
           @hover-cancel="emit('hoverCancel')"
@@ -323,6 +331,7 @@ onBeforeUnmount(() => {
         :groups="repoGroups"
         :highlighted-repo="highlightedRepo"
         @select="emit('openRepo', $event)"
+        @contextmenu="(group, event) => emit('repoContextMenu', group, event)"
       />
     </div>
   </div>

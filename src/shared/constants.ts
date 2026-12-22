@@ -127,7 +127,10 @@ export const IPC_CHANNELS = {
   markDone: 'notifications:mark-done',
   markManyDone: 'notifications:mark-many-done',
   unsubscribe: 'notifications:unsubscribe',
+  unsubscribeRepo: 'notifications:unsubscribe-repo',
   togglePin: 'notifications:toggle-pin',
+  showNotificationContextMenu: 'context-menu:notification',
+  showRepoContextMenu: 'context-menu:repo',
   clearDismissedLog: 'notifications:clear-dismissed-log',
   updateSettings: 'settings:update',
   saveCustomRules: 'rules:save',
@@ -155,6 +158,7 @@ export const IPC_CHANNELS = {
   eventTrafficLightsChanged: 'event:traffic-lights-changed',
   eventShortcutMarkDone: 'event:shortcut-mark-done',
   eventOpenSettings: 'event:open-settings',
+  eventContextMenuAction: 'event:context-menu-action',
 } as const
 
 export const DEFAULT_POLL_INTERVAL_MS = 60_000

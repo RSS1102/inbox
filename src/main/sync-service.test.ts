@@ -3742,4 +3742,129 @@ describe('syncService', () => {
     expect(markDone.mock.calls.map(c => c[0]).sort()).toEqual(['ci-lazy-1', 'ci-lazy-404'])
     expect(db.getNotifications().map(i => i.id)).toEqual(['pr-527-lazy'])
   })
+
+  it('unsubscribeRepo unwatches the repo on GitHub and dismisses + persists all its notification IDs', async () => {
+    const db = makeDb()
+    const repoItem1 = makeItem({
+      id: 'repo-u-1',
+      subjectNumber: 101,
+      repoOwner: 'antfu',
+      repoName: 'unocss',
+      repoFullName: 'antfu/unocss',
+      title: 'Issue 1',
+    })
+    const repoItem2 = makeItem({
+      id: 'repo-u-2',
+      subjectNumber: 102,
+      repoOwner: 'antfu',
+      repoName: 'unocss',
+      repoFullName: 'antfu/UnoCSS',
+      title: 'Issue 2',
+    })
+    const otherRepoItem = makeItem({
+      id: 'other-1',
+      subjectNumber: 103,
+      repoOwner: 'vitejs',
+      repoName: 'vite',
+      repoFullName: 'vitejs/vite',
+      title: 'Other repo issue',
+    })
+    db.replaceNotifications([repoItem1, repoItem2, otherRepoItem])
+
+    const callOrder: string[] = []
+    const unsubscribeRepo = vi.fn(async (repo: string) => {
+      callOrder.push(`unsubscribeRepo:${repo}`)
+    })
+    const markDone = vi.fn(async (id: string) => {
+      callOrder.push(`markDone:${id}`)
+    })
+    const onNotifications = vi.fn()
+
+    const gateway: GitHubGateway = {
+      getViewer: vi.fn().mockResolvedValue({ login: 'antfu' }),
+      listAllNotifications: vi.fn().mockResolvedValue({ items: [], throttled: false }),
+      enrichThreads: vi.fn().mockResolvedValue(new Map()),
+      markRead: vi.fn().mockResolvedValue(undefined),
+      markDone,
+      unsubscribe: vi.fn().mockResolvedValue(undefined),
+      unsubscribeRepo,
+    }
+
+    const service = new SyncService(db, {
+      onNotifications,
+      onDismissed: vi.fn(),
+      onSyncStatus: vi.fn(),
+      onUnreadCount: vi.fn(),
+    }, { mutationPacingMs: 0 })
+    service.setGateway(gateway)
+    service.stopPolling()
+
+    await service.unsubscribeRepo('antfu/unocss')
+
+    // Unwatches the repository before marking its notifications done
+    expect(unsubscribeRepo).toHaveBeenCalledTimes(1)
+    expect(unsubscribeRepo).toHaveBeenCalledWith('antfu/unocss')
+    expect(callOrder[0]).toBe('unsubscribeRepo:antfu/unocss')
+
+    // Marks both matching notifications (case-insensitive) done and keeps other repos intact
+    expect(markDone.mock.calls.map(c => c[0]).sort()).toEqual(['repo-u-1', 'repo-u-2'])
+    expect(db.getNotifications().map(i => i.id)).toEqual(['other-1'])
+    expect(onNotifications).toHaveBeenLastCalledWith([otherRepoItem])
+
+    // Dismissed notification IDs are persisted and marked confirmed in DB
+    const dismissedMap = db.getDismissedNotificationIds()
+    expect(dismissedMap.get('repo-u-1')?.apiConfirmed).toBe(true)
+    expect(dismissedMap.get('repo-u-2')?.apiConfirmed).toBe(true)
+    expect(dismissedMap.has('other-1')).toBe(false)
+  })
+
+  it('unsubscribeRepo handles repos with zero notifications and rate-limit errors cleanly', async () => {
+    const db = makeDb()
+    const repoItem = makeItem({
+      id: 'rl-repo-1',
+      subjectNumber: 201,
+      repoOwner: 'antfu',
+      repoName: 'inbox',
+      repoFullName: 'antfu/inbox',
+    })
+    db.replaceNotifications([repoItem])
+
+    const futureReset = Date.now() + 60_000
+    const resetAt = new Date(futureReset)
+    const unsubscribeRepo = vi.fn()
+      .mockResolvedValueOnce(undefined)
+      .mockRejectedValueOnce(new RateLimitedError('rate limited', 403, '', { resetAt }))
+    const markDone = vi.fn().mockResolvedValue(undefined)
+
+    const gateway: GitHubGateway = {
+      getViewer: vi.fn().mockResolvedValue({ login: 'antfu' }),
+      listAllNotifications: vi.fn().mockResolvedValue({ items: [], throttled: false }),
+      enrichThreads: vi.fn().mockResolvedValue(new Map()),
+      markRead: vi.fn().mockResolvedValue(undefined),
+      markDone,
+      unsubscribe: vi.fn().mockResolvedValue(undefined),
+      unsubscribeRepo,
+      resolveRateLimitResetAt: vi.fn().mockResolvedValue(futureReset),
+    }
+
+    const service = new SyncService(db, {
+      onNotifications: vi.fn(),
+      onDismissed: vi.fn(),
+      onSyncStatus: vi.fn(),
+      onUnreadCount: vi.fn(),
+    }, { mutationPacingMs: 0 })
+    service.setGateway(gateway)
+    service.stopPolling()
+
+    // Repo with zero notifications still calls gateway.unsubscribeRepo cleanly
+    await service.unsubscribeRepo('empty/repo')
+    expect(unsubscribeRepo).toHaveBeenCalledWith('empty/repo')
+    expect(markDone).not.toHaveBeenCalled()
+
+    // RateLimitedError is recorded cleanly and local items are still dismissed & persisted
+    await service.unsubscribeRepo('antfu/inbox')
+    expect(db.getNotifications()).toEqual([])
+    expect(db.getDismissedNotificationIds().has('rl-repo-1')).toBe(true)
+    expect(service.getStatus().rateLimitResetAt).toBe(futureReset)
+  })
 })

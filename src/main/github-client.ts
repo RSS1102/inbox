@@ -23,7 +23,7 @@ import {
 import { github } from 'forges/github'
 import { getBranchHeadCacheKey } from '../shared/ci-runs'
 import { APP_IDENTIFIER, GRAPHQL_BATCH_SIZE, RATE_LIMIT_CRITICAL_THRESHOLD } from '../shared/constants'
-import { resolveRepoAvatarUrl } from '../shared/filter'
+import { resolveRepoAvatarUrl, splitRepoFullName } from '../shared/filter'
 import { extractRateLimitResetAt, isRateLimitError } from '../shared/rate-limit'
 import { extractWorkflowRunRef, resolveNotificationWebUrl } from '../shared/url'
 
@@ -91,6 +91,7 @@ export interface GitHubGateway {
   markRead: (id: string) => Promise<void>
   markDone: (id: string) => Promise<void>
   unsubscribe: (id: string) => Promise<void>
+  unsubscribeRepo?: (repoFullName: string) => Promise<void>
   getRateLimitSnapshot?: () => RateLimitSnapshot
   resolveRateLimitResetAt?: (error: unknown) => Promise<number | undefined>
 }
@@ -1308,6 +1309,23 @@ export class ForgesGitHubClient implements GitHubGateway {
       })
     }
     catch (error) {
+      this.recordRateLimitedError(error)
+      throw error
+    }
+  }
+
+  async unsubscribeRepo(repoFullName: string): Promise<void> {
+    const parts = splitRepoFullName(repoFullName.trim())
+    if (!parts || parts.name.includes('/'))
+      throw new Error(`Invalid repository name: ${repoFullName}`)
+
+    const path = `/repos/${encodeURIComponent(parts.owner)}/${encodeURIComponent(parts.name)}/subscription`
+    try {
+      await this.provider.request('DELETE', path, { mutates: true })
+    }
+    catch (error) {
+      if (error instanceof NotFoundError)
+        return
       this.recordRateLimitedError(error)
       throw error
     }

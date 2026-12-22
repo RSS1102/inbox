@@ -1902,6 +1902,42 @@ export class SyncService {
     }
   }
 
+  private collectNotificationIdsForRepo(normalizedRepo: string): string[] {
+    const ids = new Set<string>()
+    const dbItems = this.db.getNotifications()
+    const sources = this.inFlightItems !== null
+      ? [this.inFlightItems, dbItems]
+      : [dbItems]
+
+    for (const list of sources) {
+      for (const item of list) {
+        if (item.repoFullName.toLowerCase() === normalizedRepo)
+          ids.add(item.id)
+      }
+    }
+    return Array.from(ids)
+  }
+
+  async unsubscribeRepo(repoFullName: string): Promise<void> {
+    const normalized = repoFullName.trim().toLowerCase()
+    if (!normalized)
+      return
+
+    if (this.gateway?.unsubscribeRepo) {
+      try {
+        await this.gateway.unsubscribeRepo(repoFullName)
+      }
+      catch (error) {
+        if (isRateLimitError(error))
+          await this.handleRateLimitError(this.gateway, error)
+      }
+    }
+
+    const repoIds = this.collectNotificationIdsForRepo(normalized)
+    if (repoIds.length > 0)
+      await this.markManyDone(repoIds)
+  }
+
   togglePin(id: string): boolean {
     const pinnedIds = this.db.getPinnedIds()
     const nextPinned = !pinnedIds.has(id)

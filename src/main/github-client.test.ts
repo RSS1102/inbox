@@ -694,4 +694,54 @@ describe('github-client GraphQL enrichment', () => {
     // Depth 0 (1 call) + Depth 1 (2 calls) + Depth 2 (4 calls) = 7 total, NOT 31!
     expect(mockFetch).toHaveBeenCalledTimes(7)
   })
+
+  it('unsubscribes from a repository via DELETE /repos/{owner}/{repo}/subscription and treats 404 as idempotent', async () => {
+    const calls: Array<{ method: string, url: string }> = []
+    let responseStatus = 204
+    const mockFetch: FetchLike = vi.fn(async (input, init) => {
+      const url = typeof input === 'string'
+        ? input
+        : input.toString()
+      calls.push({ method: init?.method ?? 'GET', url })
+      if (responseStatus === 204)
+        return new Response(null, { status: 204 })
+      return new Response(JSON.stringify({ message: 'Not Found' }), {
+        status: responseStatus,
+        headers: { 'content-type': 'application/json' },
+      })
+    })
+
+    const client = new ForgesGitHubClient('ghp_test_token', { fetch: mockFetch })
+
+    await expect(client.unsubscribeRepo('antfu/unocss')).resolves.toBeUndefined()
+    expect(calls[0]).toEqual({
+      method: 'DELETE',
+      url: 'https://api.github.com/repos/antfu/unocss/subscription',
+    })
+
+    // 404 means the user is already not watching the repository, so treat it as idempotent success.
+    responseStatus = 404
+    await expect(client.unsubscribeRepo('antfu/unocss')).resolves.toBeUndefined()
+    expect(calls).toHaveLength(2)
+
+    // Invalid repository names reject without making any HTTP request
+    await expect(client.unsubscribeRepo('invalid-repo')).rejects.toThrow('Invalid repository name')
+    expect(calls).toHaveLength(2)
+  })
+
+  it('records rate limit backoff and rethrows when unsubscribeRepo is rate limited', async () => {
+    const resetEpochSec = Math.floor(Date.now() / 1000) + 120
+    const mockFetch: FetchLike = vi.fn(async () => new Response(JSON.stringify({ message: 'API rate limit exceeded' }), {
+      status: 429,
+      headers: {
+        'content-type': 'application/json',
+        'x-ratelimit-remaining': '0',
+        'x-ratelimit-reset': String(resetEpochSec),
+      },
+    }))
+
+    const client = new ForgesGitHubClient('ghp_test_token', { fetch: mockFetch })
+    await expect(client.unsubscribeRepo('antfu/unocss')).rejects.toBeInstanceOf(RateLimitedError)
+    expect(client.getRateLimitSnapshot().rateLimitedUntil).toBeGreaterThanOrEqual(resetEpochSec * 1000)
+  })
 })

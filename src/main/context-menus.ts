@@ -1,0 +1,150 @@
+// @env node
+import type { MenuItemConstructorOptions } from 'electron'
+import type { NotificationContextMenuPayload, RepoContextMenuPayload } from '../shared/types'
+import { splitRepoFullName } from '../shared/filter'
+
+export interface ItemContextMenuActions {
+  markDone: (id: string) => void
+  togglePin: (id: string) => void
+  unsubscribe: (id: string) => void
+  openExternal: (url: string) => void
+  copyUrl: (url: string) => void
+  inspectElement?: (x: number, y: number) => void
+}
+
+export interface RepoContextMenuActions {
+  openRepository: (repoFullName: string) => void
+  openExternal: (url: string) => void
+  copyUrl: (url: string) => void
+  markAllDone: (repoFullName: string) => void
+  unsubscribeRepo: (repoFullName: string) => void
+  inspectElement?: (x: number, y: number) => void
+}
+
+function isHttpUrl(url: string): boolean {
+  return url.startsWith('http://') || url.startsWith('https://')
+}
+
+export function resolveRepoWebUrl(repoFullName: string): string | null {
+  const parts = splitRepoFullName(repoFullName.trim())
+  if (!parts || parts.name.includes('/'))
+    return null
+  return `https://github.com/${encodeURIComponent(parts.owner)}/${encodeURIComponent(parts.name)}`
+}
+
+export function createItemContextMenuTemplate(
+  input: NotificationContextMenuPayload,
+  actions: ItemContextMenuActions,
+): MenuItemConstructorOptions[] {
+  const hasValidUrl = isHttpUrl(input.url)
+  const items: MenuItemConstructorOptions[] = [
+    {
+      label: 'Mark as Done',
+      click: () => actions.markDone(input.id),
+    },
+    {
+      label: input.pinned ? 'Unpin' : 'Pin',
+      click: () => actions.togglePin(input.id),
+    },
+    {
+      label: 'Unsubscribe & Mute Thread…',
+      click: () => actions.unsubscribe(input.id),
+    },
+    { type: 'separator' },
+    {
+      label: 'Open in Default Browser',
+      enabled: hasValidUrl,
+      click: () => {
+        if (hasValidUrl)
+          actions.openExternal(input.url)
+      },
+    },
+    {
+      label: 'Copy URL',
+      enabled: hasValidUrl,
+      click: () => {
+        if (hasValidUrl)
+          actions.copyUrl(input.url)
+      },
+    },
+  ]
+
+  if (actions.inspectElement) {
+    const inspectElement = actions.inspectElement
+    items.push(
+      { type: 'separator' },
+      {
+        label: 'Inspect Element',
+        click: () => inspectElement(input.x, input.y),
+      },
+    )
+  }
+
+  return items
+}
+
+export function createRepoContextMenuTemplate(
+  input: RepoContextMenuPayload,
+  actions: RepoContextMenuActions,
+): MenuItemConstructorOptions[] {
+  const repoUrl = resolveRepoWebUrl(input.repoFullName)
+  const hasValidUrl = repoUrl !== null
+  const count = Math.max(0, Math.floor(input.itemCount))
+
+  const items: MenuItemConstructorOptions[] = [
+    {
+      label: 'Open Repository',
+      enabled: hasValidUrl,
+      click: () => {
+        if (hasValidUrl)
+          actions.openRepository(input.repoFullName)
+      },
+    },
+    {
+      label: 'Open on GitHub.com',
+      enabled: hasValidUrl,
+      click: () => {
+        if (repoUrl)
+          actions.openExternal(repoUrl)
+      },
+    },
+    {
+      label: 'Copy Repository URL',
+      enabled: hasValidUrl,
+      click: () => {
+        if (repoUrl)
+          actions.copyUrl(repoUrl)
+      },
+    },
+    { type: 'separator' },
+    {
+      label: `Mark All as Done (${count})`,
+      enabled: count > 0,
+      click: () => {
+        if (count > 0)
+          actions.markAllDone(input.repoFullName)
+      },
+    },
+    {
+      label: 'Unsubscribe from Repository…',
+      enabled: hasValidUrl,
+      click: () => {
+        if (hasValidUrl)
+          actions.unsubscribeRepo(input.repoFullName)
+      },
+    },
+  ]
+
+  if (actions.inspectElement) {
+    const inspectElement = actions.inspectElement
+    items.push(
+      { type: 'separator' },
+      {
+        label: 'Inspect Element',
+        click: () => inspectElement(input.x, input.y),
+      },
+    )
+  }
+
+  return items
+}

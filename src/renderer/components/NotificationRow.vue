@@ -18,6 +18,7 @@ interface Emits {
   (e: 'markDone', id: string): void
   (e: 'unsubscribe', id: string): void
   (e: 'togglePin', id: string): void
+  (e: 'contextmenu', item: NotificationItem, event: MouseEvent): void
   (e: 'hoverStart', item: NotificationItem, el: HTMLElement): void
   (e: 'hoverEnd', id: string): void
   (e: 'hoverCancel'): void
@@ -123,6 +124,11 @@ function onMouseEnter(event: MouseEvent): void {
   if (el instanceof HTMLElement)
     emit('hoverStart', props.item, el)
 }
+
+function onContextMenu(event: MouseEvent): void {
+  emit('hoverCancel')
+  emit('contextmenu', props.item, event)
+}
 </script>
 
 <template>
@@ -137,6 +143,7 @@ function onMouseEnter(event: MouseEvent): void {
     @mouseenter="onMouseEnter"
     @mouseleave="emit('hoverEnd', item.id)"
     @mousedown="emit('hoverCancel')"
+    @contextmenu.prevent.stop="onContextMenu"
     @click="emit('select', item)"
     @keydown.enter.self="emit('select', item)"
     @keydown.space.self.prevent="emit('select', item)"

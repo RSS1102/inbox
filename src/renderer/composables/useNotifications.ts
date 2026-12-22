@@ -452,6 +452,29 @@ export function useNotifications() {
     }
   }
 
+  async function unsubscribeRepo(repoFullName: string): Promise<void> {
+    const normalized = repoFullName.trim().toLowerCase()
+    if (!normalized)
+      return
+
+    const ids = notifications.value
+      .filter(item => item.repoFullName.toLowerCase() === normalized)
+      .map(item => item.id)
+
+    if (ids.length > 0) {
+      leaveTracker.cancelItems(ids)
+      const idSet = new Set(ids)
+      const clearingSelected = selectedId.value !== null && idSet.has(selectedId.value)
+      notifications.value = notifications.value.filter(n => !idSet.has(n.id))
+      if (clearingSelected)
+        selectedId.value = null
+    }
+    if (selectedRepo.value?.toLowerCase() === normalized)
+      selectedRepo.value = null
+
+    await window.api.unsubscribeRepo(repoFullName)
+  }
+
   async function togglePin(id: string): Promise<void> {
     const nextPinned = await window.api.togglePin(id)
     notifications.value = notifications.value.map(n => (n.id === id
@@ -632,6 +655,7 @@ export function useNotifications() {
     markDone,
     markRepoDone,
     unsubscribe,
+    unsubscribeRepo,
     togglePin,
     syncNow,
     enrichVisibleItems,

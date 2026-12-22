@@ -13,6 +13,7 @@ interface Props {
 
 interface Emits {
   (e: 'select', repoFullName: string): void
+  (e: 'contextmenu', group: RepoGroup, event: MouseEvent): void
 }
 
 const props = defineProps<Props>()
@@ -86,6 +87,7 @@ onMounted(() => {
             ? 'bg-neutral-200/70 text-neutral-900 font-semibold dark:bg-neutral-800/85 dark:text-neutral-50'
             : 'bg-transparent text-neutral-800 font-normal hover:bg-neutral-100/90 dark:text-neutral-200 dark:hover:bg-neutral-800/50'"
           @click="emit('select', group.repoFullName)"
+          @contextmenu.prevent.stop="emit('contextmenu', group, $event)"
         >
           <span
             v-if="highlightedRepo === group.repoFullName"

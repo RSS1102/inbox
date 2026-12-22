@@ -7,6 +7,9 @@ import type {
   HoverPreviewShowPayload,
   HoverPreviewShowStatus,
   InitialStatePayload,
+  NotificationContextMenuPayload,
+  RepoContextMenuPayload,
+  SidebarContextMenuAction,
   ThreadSummary,
 } from '../shared/types'
 import type { AuthManager } from './auth'
@@ -16,10 +19,11 @@ import type { SummaryService } from './summary-service'
 import type { SyncService } from './sync-service'
 import type { UpdateService } from './updater'
 import type { WindowManager } from './window-manager'
-import { ipcMain, shell } from 'electron'
+import { clipboard, ipcMain, shell } from 'electron'
 import { IPC_CHANNELS } from '../shared/constants'
 import { getSummaryCacheKey } from '../shared/hover-preview'
 import { mergeRefinedGitHubUserscriptSettings } from '../shared/refined-github-userscript'
+import { createItemContextMenuTemplate, createRepoContextMenuTemplate } from './context-menus'
 
 export interface IpcDependencies {
   db: AppDatabase
@@ -126,8 +130,49 @@ export function registerIpcHandlers(deps: IpcDependencies): void {
     await syncService.unsubscribe(id)
   })
 
+  ipcMain.handle(IPC_CHANNELS.unsubscribeRepo, async (_event, repoFullName: string) => {
+    await syncService.unsubscribeRepo(repoFullName)
+  })
+
   ipcMain.handle(IPC_CHANNELS.togglePin, (_event, id: string) => {
     return syncService.togglePin(id)
+  })
+
+  const sendContextMenuAction = (action: SidebarContextMenuAction): void => {
+    const wc = getWindowManager().mainWindow.webContents
+    if (!wc.isDestroyed())
+      wc.send(IPC_CHANNELS.eventContextMenuAction, action)
+  }
+
+  const openSafeExternalUrl = (url: string): void => {
+    if (url.startsWith('http://') || url.startsWith('https://'))
+      void shell.openExternal(url)
+  }
+
+  ipcMain.handle(IPC_CHANNELS.showNotificationContextMenu, (_event, payload: NotificationContextMenuPayload) => {
+    const windowManager = getWindowManager()
+    const template = createItemContextMenuTemplate(payload, {
+      markDone: id => sendContextMenuAction({ type: 'mark-done', id }),
+      togglePin: id => sendContextMenuAction({ type: 'toggle-pin', id }),
+      unsubscribe: id => sendContextMenuAction({ type: 'unsubscribe', id }),
+      openExternal: openSafeExternalUrl,
+      copyUrl: url => clipboard.writeText(url),
+      inspectElement: (x, y) => windowManager.inspectElement(x, y),
+    })
+    windowManager.showContextMenu(template)
+  })
+
+  ipcMain.handle(IPC_CHANNELS.showRepoContextMenu, (_event, payload: RepoContextMenuPayload) => {
+    const windowManager = getWindowManager()
+    const template = createRepoContextMenuTemplate(payload, {
+      openRepository: repoFullName => sendContextMenuAction({ type: 'open-repo', repoFullName }),
+      openExternal: openSafeExternalUrl,
+      copyUrl: url => clipboard.writeText(url),
+      markAllDone: repoFullName => sendContextMenuAction({ type: 'mark-repo-done', repoFullName }),
+      unsubscribeRepo: repoFullName => sendContextMenuAction({ type: 'unsubscribe-repo', repoFullName }),
+      inspectElement: (x, y) => windowManager.inspectElement(x, y),
+    })
+    windowManager.showContextMenu(template)
   })
 
   ipcMain.handle(IPC_CHANNELS.clearDismissedLog, () => {

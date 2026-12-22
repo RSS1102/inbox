@@ -1,10 +1,15 @@
 <script setup lang="ts">
 import type { NotificationItem } from '../../shared/types'
 import { computed, onMounted, useTemplateRef } from 'vue'
+import { splitRepoFullName } from '../../shared/filter'
 import { resolveSubjectNumber } from '../../shared/url'
 
+export type UnsubscribeConfirmTarget
+  = | { kind: 'thread', item: NotificationItem }
+    | { kind: 'repo', repoFullName: string, count: number }
+
 interface Props {
-  item: NotificationItem
+  target: UnsubscribeConfirmTarget
 }
 
 interface Emits {
@@ -16,7 +21,18 @@ const props = defineProps<Props>()
 const emit = defineEmits<Emits>()
 
 const cancelButtonRef = useTemplateRef<HTMLButtonElement>('cancelButtonRef')
-const subjectNumber = computed(() => resolveSubjectNumber(props.item))
+
+const subjectNumber = computed(() =>
+  props.target.kind === 'thread'
+    ? resolveSubjectNumber(props.target.item)
+    : undefined,
+)
+
+const repoNameParts = computed(() =>
+  props.target.kind === 'repo'
+    ? splitRepoFullName(props.target.repoFullName)
+    : null,
+)
 
 onMounted(() => {
   cancelButtonRef.value?.focus()
@@ -39,7 +55,7 @@ onMounted(() => {
             id="unsubscribe-confirm-title"
             class="text-sm text-neutral-900 font-semibold m-0 dark:text-neutral-100"
           >
-            Unsubscribe & mute thread?
+            {{ target.kind === 'thread' ? 'Unsubscribe & mute thread?' : 'Unsubscribe from repository?' }}
           </h2>
         </div>
         <button
@@ -54,18 +70,54 @@ onMounted(() => {
       </div>
 
       <div class="px-5 py-4 space-y-3">
-        <div class="px-3 py-2.5 border panel-border rounded-lg bg-neutral-50/80 dark:bg-[#0d1117]">
+        <div
+          v-if="target.kind === 'thread'"
+          class="px-3 py-2.5 border panel-border rounded-lg bg-neutral-50/80 dark:bg-[#0d1117]"
+        >
           <div class="text-[11px] text-neutral-600 flex gap-1.5 items-center dark:text-neutral-400">
-            <span class="truncate">{{ item.repoFullName }}</span>
+            <span class="truncate">{{ target.item.repoFullName }}</span>
             <span v-if="subjectNumber" class="shrink-0 tabular-nums">#{{ subjectNumber }}</span>
           </div>
           <p class="text-xs text-neutral-900 leading-snug font-medium mb-0 mt-1 break-words line-clamp-2 dark:text-neutral-100">
-            {{ item.title }}
+            {{ target.item.title }}
           </p>
         </div>
 
-        <p class="text-xs text-neutral-600 leading-relaxed m-0 dark:text-neutral-400">
+        <div
+          v-else
+          class="px-3 py-2.5 border panel-border rounded-lg bg-neutral-50/80 dark:bg-[#0d1117]"
+        >
+          <div class="text-xs text-neutral-900 font-semibold flex gap-1.5 items-center dark:text-neutral-100">
+            <span class="i-octicon-repo-16 text-xs text-neutral-500 shrink-0 dark:text-neutral-400" aria-hidden="true" />
+            <span class="truncate">
+              <template v-if="repoNameParts">
+                <span class="text-neutral-500 font-normal dark:text-neutral-400">{{ repoNameParts.owner }}/</span>{{ repoNameParts.name }}
+              </template>
+              <template v-else>
+                {{ target.repoFullName }}
+              </template>
+            </span>
+          </div>
+          <p
+            v-if="target.count > 0"
+            class="text-[11px] text-neutral-600 mb-0 mt-1 dark:text-neutral-400"
+          >
+            {{ target.count }} current {{ target.count === 1 ? 'notification' : 'notifications' }} will be marked as done.
+          </p>
+        </div>
+
+        <p
+          v-if="target.kind === 'thread'"
+          class="text-xs text-neutral-600 leading-relaxed m-0 dark:text-neutral-400"
+        >
           This thread will be marked as done and muted on GitHub. You won't receive further notifications unless you are mentioned.
+        </p>
+
+        <p
+          v-else
+          class="text-xs text-neutral-600 leading-relaxed m-0 dark:text-neutral-400"
+        >
+          This will unwatch this repository on GitHub (switching to participating and @mentions only) and mark its current notifications as done.
         </p>
       </div>
 

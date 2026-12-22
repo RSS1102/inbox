@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import type { NotificationItem, ThemeMode } from '../shared/types'
+import type { NotificationItem, RepoGroup, ThemeMode } from '../shared/types'
+import type { UnsubscribeConfirmTarget } from './components/UnsubscribeConfirmModal.vue'
 import { computed, nextTick, onBeforeUnmount, onMounted, shallowRef, useTemplateRef, watch } from 'vue'
 import { doesBrowserRouteMatchItem } from '../shared/leave-refetch'
 import AuthBanner from './components/AuthBanner.vue'
@@ -55,6 +56,7 @@ const {
   markDone,
   markRepoDone,
   unsubscribe,
+  unsubscribeRepo,
   togglePin,
   syncNow,
   enrichVisibleItems,
@@ -71,7 +73,7 @@ const {
 } = useNotifications()
 
 const settingsOpen = shallowRef(false)
-const pendingUnsubscribe = shallowRef<NotificationItem | null>(null)
+const pendingUnsubscribe = shallowRef<UnsubscribeConfirmTarget | null>(null)
 const dragging = shallowRef(false)
 
 const headerRef = useTemplateRef<InstanceType<typeof SidebarHeader>>('headerRef')
@@ -101,6 +103,7 @@ const shouldShowBrowserView = computed(() => {
 
 let resizeObserver: ResizeObserver | null = null
 let offOpenSettings: (() => void) | null = null
+let offContextMenuAction: (() => void) | null = null
 
 function syncBrowserBounds(): void {
   const el = viewportRef.value
@@ -168,15 +171,51 @@ function onOpenExternal(url: string): void {
 function requestUnsubscribe(id: string): void {
   const item = notifications.value.find(notification => notification.id === id)
   if (item)
-    pendingUnsubscribe.value = item
+    pendingUnsubscribe.value = { kind: 'thread', item }
+}
+
+function requestUnsubscribeRepo(repoFullName: string): void {
+  const normalized = repoFullName.trim().toLowerCase()
+  const count = notifications.value.filter(
+    notification => notification.repoFullName.toLowerCase() === normalized,
+  ).length
+  pendingUnsubscribe.value = {
+    kind: 'repo',
+    repoFullName,
+    count,
+  }
 }
 
 function confirmUnsubscribe(): void {
-  const item = pendingUnsubscribe.value
-  if (!item)
+  const target = pendingUnsubscribe.value
+  if (!target)
     return
   pendingUnsubscribe.value = null
-  void unsubscribe(item.id, true)
+  if (target.kind === 'thread')
+    void unsubscribe(target.item.id, true)
+  else
+    void unsubscribeRepo(target.repoFullName)
+}
+
+function onItemContextMenu(item: NotificationItem, event: MouseEvent): void {
+  hideHoverPreview()
+  void window.api.showNotificationContextMenu({
+    id: item.id,
+    url: item.subjectUrl,
+    pinned: item.pinned,
+    x: Math.round(event.clientX),
+    y: Math.round(event.clientY),
+  })
+}
+
+function onRepoContextMenu(group: RepoGroup, event: MouseEvent): void {
+  hideHoverPreview()
+  void window.api.showRepoContextMenu({
+    repoFullName: group.repoFullName,
+    itemCount: group.items.length,
+    x: Math.round(event.clientX),
+    y: Math.round(event.clientY),
+  })
 }
 
 const canGoBackToRepos = computed(() => activeRepoGroup.value !== null)
@@ -230,6 +269,31 @@ onMounted(() => {
       settingsOpen.value = true
     })
   }
+  if (typeof window.api.onContextMenuAction === 'function') {
+    offContextMenuAction = window.api.onContextMenuAction((action) => {
+      hideHoverPreview()
+      switch (action.type) {
+        case 'mark-done':
+          void markDone(action.id, true)
+          break
+        case 'toggle-pin':
+          void togglePin(action.id)
+          break
+        case 'unsubscribe':
+          requestUnsubscribe(action.id)
+          break
+        case 'open-repo':
+          void openRepoHomepage(action.repoFullName)
+          break
+        case 'mark-repo-done':
+          void markRepoDone(action.repoFullName)
+          break
+        case 'unsubscribe-repo':
+          requestUnsubscribeRepo(action.repoFullName)
+          break
+      }
+    })
+  }
 })
 
 onBeforeUnmount(() => {
@@ -237,6 +301,8 @@ onBeforeUnmount(() => {
   resizeObserver?.disconnect()
   offOpenSettings?.()
   offOpenSettings = null
+  offContextMenuAction?.()
+  offContextMenuAction = null
 })
 </script>
 
@@ -298,6 +364,8 @@ onBeforeUnmount(() => {
         @mark-repo-done="hideHoverPreview(); markRepoDone($event)"
         @unsubscribe="hideHoverPreview(); requestUnsubscribe($event)"
         @toggle-pin="hideHoverPreview(); togglePin($event)"
+        @item-context-menu="onItemContextMenu"
+        @repo-context-menu="onRepoContextMenu"
         @enrich-visible="enrichVisibleItems"
         @hover-start="onRowHoverStart"
         @hover-end="onRowHoverEnd"
@@ -411,7 +479,7 @@ onBeforeUnmount(() => {
 
     <UnsubscribeConfirmModal
       v-if="pendingUnsubscribe"
-      :item="pendingUnsubscribe"
+      :target="pendingUnsubscribe"
       @cancel="pendingUnsubscribe = null"
       @confirm="confirmUnsubscribe"
     />

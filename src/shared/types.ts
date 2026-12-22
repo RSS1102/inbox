@@ -353,6 +353,29 @@ export interface BrowserBounds {
   height: number
 }
 
+export interface NotificationContextMenuPayload {
+  id: string
+  url: string
+  pinned: boolean
+  x: number
+  y: number
+}
+
+export interface RepoContextMenuPayload {
+  repoFullName: string
+  itemCount: number
+  x: number
+  y: number
+}
+
+export type SidebarContextMenuAction
+  = | { type: 'mark-done', id: string }
+    | { type: 'toggle-pin', id: string }
+    | { type: 'unsubscribe', id: string }
+    | { type: 'open-repo', repoFullName: string }
+    | { type: 'mark-repo-done', repoFullName: string }
+    | { type: 'unsubscribe-repo', repoFullName: string }
+
 export interface IpcApi {
   getInitialState: () => Promise<InitialStatePayload>
   syncNow: (force?: boolean) => Promise<void>
@@ -366,7 +389,10 @@ export interface IpcApi {
   markDone: (id: string) => Promise<void>
   markManyDone: (ids: string[]) => Promise<void>
   unsubscribe: (id: string) => Promise<void>
+  unsubscribeRepo: (repoFullName: string) => Promise<void>
   togglePin: (id: string) => Promise<boolean>
+  showNotificationContextMenu: (payload: NotificationContextMenuPayload) => Promise<void>
+  showRepoContextMenu: (payload: RepoContextMenuPayload) => Promise<void>
   clearDismissedLog: () => Promise<void>
   updateSettings: (partial: Partial<AppSettings>) => Promise<AppSettings>
   saveCustomRules: (rules: CustomRule[]) => Promise<CustomRule[]>
@@ -394,4 +420,5 @@ export interface IpcApi {
   onTrafficLightsChanged: (cb: (visible: boolean) => void) => () => void
   onShortcutMarkDone: (cb: () => void) => () => void
   onOpenSettings: (cb: () => void) => () => void
+  onContextMenuAction: (cb: (action: SidebarContextMenuAction) => void) => () => void
 }
