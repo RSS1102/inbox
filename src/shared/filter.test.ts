@@ -1,9 +1,11 @@
 import type { NotificationItem, SubjectKind } from './types'
 import { describe, expect, it } from 'vitest'
 import {
+  classifyNotificationCategory,
   countNotificationTabs,
   countSubjectTypes,
   filterNotifications,
+  filterNotificationsByRepo,
   formatRelativeTime,
   groupNotificationsByRepo,
   matchesSubjectType,
@@ -57,7 +59,9 @@ const sampleItems: NotificationItem[] = [
 ]
 
 describe('filter & grouping helpers', () => {
-  it('filters by tab and multi-token search query', () => {
+  it('filters by tab (including repos) and multi-token search query', () => {
+    expect(filterNotifications(sampleItems, 'repos', '').map(i => i.id)).toEqual(['1', '2', '3'])
+    expect(filterNotifications(sampleItems, 'repos', 'unocss').map(i => i.id)).toEqual(['1', '3'])
     expect(filterNotifications(sampleItems, 'unread', '').map(i => i.id)).toEqual(['1', '3'])
     expect(filterNotifications(sampleItems, 'mentions', '').map(i => i.id)).toEqual(['1', '3'])
     expect(filterNotifications(sampleItems, 'pinned', '').map(i => i.id)).toEqual(['1'])
@@ -75,11 +79,27 @@ describe('filter & grouping helpers', () => {
     ])
     expect(groups[0]?.repoOwnerAvatarUrl).toBe('https://github.com/antfu.png?size=40')
     expect(groups[1]?.repoOwnerAvatarUrl).toBe('https://github.com/vitejs.png?size=40')
-    expect(groups[0]).toMatchObject({ prCount: 2, issueCount: 0, otherCount: 0 })
-    expect(groups[1]).toMatchObject({ prCount: 0, issueCount: 1, otherCount: 0 })
+    expect(groups[0]?.categoryCounts).toEqual({
+      prs: 2,
+      issues: 0,
+      discussions: 0,
+      releases: 0,
+      security: 0,
+      ci: 0,
+      others: 0,
+    })
+    expect(groups[1]?.categoryCounts).toEqual({
+      prs: 0,
+      issues: 1,
+      discussions: 0,
+      releases: 0,
+      security: 0,
+      ci: 0,
+      others: 0,
+    })
   })
 
-  it('tracks prCount, issueCount, and otherCount per repository group', () => {
+  it('tracks expanded categoryCounts per repository group', () => {
     const items: NotificationItem[] = [
       { ...sampleItems[0], id: 'p1', subjectKind: 'pull_request' },
       { ...sampleItems[0], id: 'p2', subjectKind: 'pull_request' },
@@ -87,9 +107,36 @@ describe('filter & grouping helpers', () => {
       { ...sampleItems[0], id: 'd1', subjectKind: 'discussion' },
       { ...sampleItems[0], id: 'r1', subjectKind: 'release' },
       { ...sampleItems[0], id: 'c1', subjectKind: 'commit' },
-      { ...sampleItems[0], id: 'cs1', subjectKind: 'check_suite' },
-      { ...sampleItems[0], id: 's1', subjectKind: 'security_alert' },
-      { ...sampleItems[0], id: 'o1', subjectKind: 'other' },
+      {
+        ...sampleItems[0],
+        id: 'cs1',
+        subjectKind: 'check_suite',
+        reason: 'ci_activity',
+      },
+      {
+        ...sampleItems[0],
+        id: 'cs2',
+        subjectKind: 'other',
+        reason: 'ci_activity',
+      },
+      {
+        ...sampleItems[0],
+        id: 's1',
+        subjectKind: 'security_alert',
+        reason: 'security_alert',
+      },
+      {
+        ...sampleItems[0],
+        id: 's2',
+        subjectKind: 'other',
+        reason: 'security_alert',
+      },
+      {
+        ...sampleItems[0],
+        id: 'o1',
+        subjectKind: 'other',
+        reason: 'subscribed',
+      },
       { ...sampleItems[1], id: 'v1', subjectKind: 'discussion' },
     ]
 
@@ -97,16 +144,28 @@ describe('filter & grouping helpers', () => {
     expect(groups).toHaveLength(2)
     expect(groups[0]).toMatchObject({
       repoFullName: 'antfu/unocss',
-      prCount: 2,
-      issueCount: 1,
-      otherCount: 6,
+      categoryCounts: {
+        prs: 2,
+        issues: 1,
+        discussions: 1,
+        releases: 1,
+        security: 2,
+        ci: 2,
+        others: 2,
+      },
     })
-    expect(groups[0]?.items).toHaveLength(9)
+    expect(groups[0]?.items).toHaveLength(11)
     expect(groups[1]).toMatchObject({
       repoFullName: 'vitejs/vite',
-      prCount: 0,
-      issueCount: 0,
-      otherCount: 1,
+      categoryCounts: {
+        prs: 0,
+        issues: 0,
+        discussions: 1,
+        releases: 0,
+        security: 0,
+        ci: 0,
+        others: 0,
+      },
     })
     expect(groups[1]?.items).toHaveLength(1)
   })
@@ -147,9 +206,10 @@ describe('filter & grouping helpers', () => {
     expect(formatRelativeTime('2026-12-19T12:00:00.000Z', now)).toBe('3d')
   })
 
-  it('computes all tab counts in a single pass and handles large lists accurately', () => {
+  it('computes all tab counts (including unique repos) in a single pass', () => {
     const counts = countNotificationTabs(sampleItems)
     expect(counts).toEqual({
+      repos: 2,
       inbox: 3,
       unread: 2,
       participating: 2,
@@ -175,6 +235,7 @@ describe('filter & grouping helpers', () => {
     }))
 
     expect(countNotificationTabs(largeList)).toEqual({
+      repos: 10,
       inbox: 1000,
       unread: 500,
       participating: 250,
@@ -194,36 +255,31 @@ describe('filter & grouping helpers', () => {
     expect(matched.map(i => i.id)).toEqual(['bulk-100'])
   })
 
-  it('classifies every SubjectKind into issues, prs, or others', () => {
-    const otherKinds: SubjectKind[] = [
-      'discussion',
-      'commit',
-      'release',
-      'security_alert',
-      'check_suite',
-      'repo',
-      'other',
-    ]
+  it('classifies every SubjectKind and security/ci reasons into canonical categories', () => {
+    expect(classifyNotificationCategory({ subjectKind: 'pull_request' })).toBe('prs')
+    expect(classifyNotificationCategory({ subjectKind: 'issue' })).toBe('issues')
+    expect(classifyNotificationCategory({ subjectKind: 'discussion' })).toBe('discussions')
+    expect(classifyNotificationCategory({ subjectKind: 'release' })).toBe('releases')
+    expect(classifyNotificationCategory({ subjectKind: 'security_alert' })).toBe('security')
+    expect(classifyNotificationCategory({ subjectKind: 'other', reason: 'security_alert' })).toBe('security')
+    expect(classifyNotificationCategory({ subjectKind: 'check_suite' })).toBe('ci')
+    expect(classifyNotificationCategory({ subjectKind: 'other', reason: 'ci_activity' })).toBe('ci')
 
-    expect(matchesSubjectType({ subjectKind: 'issue' }, 'all')).toBe(true)
-    expect(matchesSubjectType({ subjectKind: 'issue' }, 'issues')).toBe(true)
-    expect(matchesSubjectType({ subjectKind: 'issue' }, 'prs')).toBe(false)
-    expect(matchesSubjectType({ subjectKind: 'issue' }, 'others')).toBe(false)
-
-    expect(matchesSubjectType({ subjectKind: 'pull_request' }, 'all')).toBe(true)
-    expect(matchesSubjectType({ subjectKind: 'pull_request' }, 'issues')).toBe(false)
-    expect(matchesSubjectType({ subjectKind: 'pull_request' }, 'prs')).toBe(true)
-    expect(matchesSubjectType({ subjectKind: 'pull_request' }, 'others')).toBe(false)
-
+    const otherKinds: SubjectKind[] = ['commit', 'repo', 'other']
     for (const kind of otherKinds) {
-      expect(matchesSubjectType({ subjectKind: kind }, 'all')).toBe(true)
-      expect(matchesSubjectType({ subjectKind: kind }, 'issues')).toBe(false)
-      expect(matchesSubjectType({ subjectKind: kind }, 'prs')).toBe(false)
-      expect(matchesSubjectType({ subjectKind: kind }, 'others')).toBe(true)
+      expect(classifyNotificationCategory({ subjectKind: kind, reason: 'subscribed' })).toBe('others')
+      expect(matchesSubjectType({ subjectKind: kind, reason: 'subscribed' }, 'all')).toBe(true)
+      expect(matchesSubjectType({ subjectKind: kind, reason: 'subscribed' }, 'others')).toBe(true)
+      expect(matchesSubjectType({ subjectKind: kind, reason: 'subscribed' }, 'prs')).toBe(false)
     }
+
+    expect(matchesSubjectType({ subjectKind: 'security_alert', reason: 'security_alert' }, 'security')).toBe(true)
+    expect(matchesSubjectType({ subjectKind: 'check_suite', reason: 'ci_activity' }, 'ci')).toBe(true)
+    expect(matchesSubjectType({ subjectKind: 'discussion' }, 'discussions')).toBe(true)
+    expect(matchesSubjectType({ subjectKind: 'release' }, 'releases')).toBe(true)
   })
 
-  it('filters by subjectType alongside status tabs, search queries, and repo grouping', () => {
+  it('filters by expanded categories alongside status tabs, search queries, and repo grouping', () => {
     const mixedItems: NotificationItem[] = [
       ...sampleItems,
       {
@@ -266,52 +322,85 @@ describe('filter & grouping helpers', () => {
         updatedAt: '2026-12-22T08:00:00.000Z',
         pinned: false,
       },
+      {
+        id: '7',
+        repoOwner: 'nuxt',
+        repoName: 'nuxt',
+        repoFullName: 'nuxt/nuxt',
+        title: 'CI workflow failed on main',
+        reason: 'ci_activity',
+        unread: true,
+        subjectKind: 'check_suite',
+        subjectUrl: 'https://github.com/nuxt/nuxt/actions/runs/99',
+        updatedAt: '2026-12-22T07:00:00.000Z',
+        pinned: false,
+      },
+      {
+        id: '8',
+        repoOwner: 'antfu',
+        repoName: 'unocss',
+        repoFullName: 'antfu/unocss',
+        title: 'Commit comment on refactor',
+        reason: 'comment',
+        unread: false,
+        subjectKind: 'commit',
+        subjectUrl: 'https://github.com/antfu/unocss/commit/abc123',
+        updatedAt: '2026-12-22T06:00:00.000Z',
+        pinned: false,
+      },
     ]
 
-    expect(filterNotifications(mixedItems, 'inbox', '', 'all').map(i => i.id)).toEqual(['1', '2', '3', '4', '5', '6'])
+    expect(filterNotifications(mixedItems, 'repos', '', 'all').map(i => i.id)).toEqual(['1', '2', '3', '4', '5', '6', '7', '8'])
     expect(filterNotifications(mixedItems, 'inbox', '', 'issues').map(i => i.id)).toEqual(['2'])
     expect(filterNotifications(mixedItems, 'inbox', '', 'prs').map(i => i.id)).toEqual(['1', '3'])
-    expect(filterNotifications(mixedItems, 'inbox', '', 'others').map(i => i.id)).toEqual(['4', '5', '6'])
+    expect(filterNotifications(mixedItems, 'inbox', '', 'discussions').map(i => i.id)).toEqual(['5'])
+    expect(filterNotifications(mixedItems, 'inbox', '', 'releases').map(i => i.id)).toEqual(['4'])
+    expect(filterNotifications(mixedItems, 'inbox', '', 'security').map(i => i.id)).toEqual(['6'])
+    expect(filterNotifications(mixedItems, 'inbox', '', 'ci').map(i => i.id)).toEqual(['7'])
+    expect(filterNotifications(mixedItems, 'inbox', '', 'others').map(i => i.id)).toEqual(['8'])
 
-    // Combine subjectType with status tabs and search queries
-    expect(filterNotifications(mixedItems, 'unread', '', 'others').map(i => i.id)).toEqual(['4', '5'])
-    expect(filterNotifications(mixedItems, 'pinned', '', 'others').map(i => i.id)).toEqual(['5'])
+    // Combine category with status tabs and search queries
+    expect(filterNotifications(mixedItems, 'unread', '', 'releases').map(i => i.id)).toEqual(['4'])
+    expect(filterNotifications(mixedItems, 'pinned', '', 'discussions').map(i => i.id)).toEqual(['5'])
     expect(filterNotifications(mixedItems, 'mentions', '', 'prs').map(i => i.id)).toEqual(['1', '3'])
     expect(filterNotifications(mixedItems, 'mentions', '', 'issues')).toEqual([])
-    expect(filterNotifications(mixedItems, 'inbox', 'nuxt rfc', 'others').map(i => i.id)).toEqual(['5'])
+    expect(filterNotifications(mixedItems, 'inbox', 'nuxt rfc', 'discussions').map(i => i.id)).toEqual(['5'])
     expect(filterNotifications(mixedItems, 'inbox', 'nuxt rfc', 'issues')).toEqual([])
 
     // Repo grouping hides repos with 0 matching items and updates repo counts
-    const issueGroups = groupNotificationsByRepo(filterNotifications(mixedItems, 'inbox', '', 'issues'))
+    const issueGroups = groupNotificationsByRepo(filterNotifications(mixedItems, 'repos', '', 'issues'))
     expect(issueGroups.map(g => `${g.repoFullName}:${g.unreadCount}/${g.items.length}`)).toEqual([
       'vitejs/vite:0/1',
     ])
 
-    const prGroups = groupNotificationsByRepo(filterNotifications(mixedItems, 'inbox', '', 'prs'))
-    expect(prGroups.map(g => `${g.repoFullName}:${g.unreadCount}/${g.items.length}`)).toEqual([
-      'antfu/unocss:2/2',
+    const securityGroups = groupNotificationsByRepo(filterNotifications(mixedItems, 'repos', '', 'security'))
+    expect(securityGroups.map(g => `${g.repoFullName}:${g.categoryCounts.security}`)).toEqual([
+      'nuxt/nuxt:1',
     ])
 
-    const otherGroups = groupNotificationsByRepo(filterNotifications(mixedItems, 'inbox', '', 'others'))
-    expect(otherGroups.map(g => `${g.repoFullName}:${g.unreadCount}/${g.items.length}`)).toEqual([
-      'nuxt/nuxt:1/2',
-      'vitejs/vite:1/1',
-    ])
-
-    // Subject type counts and subject-scoped tab counts
+    // Subject type counts and category-scoped tab counts
     expect(countSubjectTypes(mixedItems)).toEqual({
-      all: 6,
-      issues: 1,
+      all: 8,
       prs: 2,
-      others: 3,
+      issues: 1,
+      discussions: 1,
+      releases: 1,
+      security: 1,
+      ci: 1,
+      others: 1,
     })
     expect(countSubjectTypes([])).toEqual({
       all: 0,
-      issues: 0,
       prs: 0,
+      issues: 0,
+      discussions: 0,
+      releases: 0,
+      security: 0,
+      ci: 0,
       others: 0,
     })
     expect(countNotificationTabs(mixedItems, 'issues')).toEqual({
+      repos: 1,
       inbox: 1,
       unread: 0,
       participating: 0,
@@ -319,18 +408,37 @@ describe('filter & grouping helpers', () => {
       pinned: 0,
     })
     expect(countNotificationTabs(mixedItems, 'prs')).toEqual({
+      repos: 1,
       inbox: 2,
       unread: 2,
       participating: 2,
       mentions: 2,
       pinned: 1,
     })
-    expect(countNotificationTabs(mixedItems, 'others')).toEqual({
-      inbox: 3,
-      unread: 2,
-      participating: 1,
+    expect(countNotificationTabs(mixedItems, 'ci')).toEqual({
+      repos: 1,
+      inbox: 1,
+      unread: 1,
+      participating: 0,
       mentions: 0,
-      pinned: 1,
+      pinned: 0,
     })
+
+    // Repo-scoped category counts and filtering when drilled into a specific repository
+    const nuxtItems = filterNotificationsByRepo(mixedItems, 'nuxt/nuxt')
+    expect(nuxtItems.map(i => i.id)).toEqual(['5', '6', '7'])
+    expect(countSubjectTypes(nuxtItems)).toEqual({
+      all: 3,
+      prs: 0,
+      issues: 0,
+      discussions: 1,
+      releases: 0,
+      security: 1,
+      ci: 1,
+      others: 0,
+    })
+    expect(filterNotifications(nuxtItems, 'repos', '', 'security').map(i => i.id)).toEqual(['6'])
+    expect(filterNotifications(nuxtItems, 'repos', '', 'ci').map(i => i.id)).toEqual(['7'])
+    expect(filterNotifications(nuxtItems, 'repos', '', 'prs')).toEqual([])
   })
 })

@@ -41,6 +41,7 @@ const {
   highlightedRepo,
   counts,
   subjectTypeCounts,
+  selectTab,
   focusRepo,
   openRepo,
   openRepoHomepage,
@@ -128,13 +129,6 @@ function toggleBrowserPane(): void {
   void nextTick(syncBrowserBounds)
 }
 
-function toggleGrouping(): void {
-  const next = settings.value.grouping === 'flat'
-    ? 'repo'
-    : 'flat'
-  void updateSettings({ grouping: next })
-}
-
 function cycleTheme(): void {
   const order: ThemeMode[] = ['system', 'light', 'dark']
   const next = order[(order.indexOf(settings.value.theme) + 1) % order.length]
@@ -218,9 +212,9 @@ onBeforeUnmount(() => {
     >
       <SidebarHeader
         ref="headerRef"
-        v-model:active-tab="activeTab"
         v-model:subject-type="subjectType"
         v-model:search-query="searchQuery"
+        :active-tab="activeTab"
         :settings="settings"
         :auth-status="authStatus"
         :sync-status="syncStatus"
@@ -228,8 +222,8 @@ onBeforeUnmount(() => {
         :subject-type-counts="subjectTypeCounts"
         :browser-collapsed="browserCollapsed"
         :has-traffic-lights="hasTrafficLights"
+        @update:active-tab="selectTab"
         @sync="syncNow(true)"
-        @toggle-grouping="toggleGrouping"
         @cycle-theme="cycleTheme"
         @toggle-browser="toggleBrowserPane"
         @open-settings="settingsOpen = true"
@@ -256,9 +250,8 @@ onBeforeUnmount(() => {
         :highlighted-repo="highlightedRepo"
         :selected-id="selectedId"
         :settings="settings"
+        :grouped="activeTab === 'repos'"
         :syncing="syncStatus.syncing"
-        :progress-pages="syncStatus.progressPages"
-        :progress-count="syncStatus.progressCount"
         :enriching="syncStatus.enriching"
         @select="selectNotification"
         @open-repo="openRepo"

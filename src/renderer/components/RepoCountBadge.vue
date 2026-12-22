@@ -1,6 +1,7 @@
 <script setup lang="ts">
-import type { RepoGroup } from '../../shared/types'
+import type { NotificationCategory, RepoGroup } from '../../shared/types'
 import { computed } from 'vue'
+import { NOTIFICATION_CATEGORIES } from '../utils/categories'
 
 interface Props {
   group: RepoGroup
@@ -8,7 +9,7 @@ interface Props {
 }
 
 interface CountSegment {
-  key: 'pr' | 'issue' | 'other'
+  id: NotificationCategory
   count: number
   icon: string
   iconClass: string
@@ -24,34 +25,20 @@ function formatCount(count: number, singular: string, plural: string): string {
 }
 
 const segments = computed<CountSegment[]>(() => {
-  const { prCount, issueCount, otherCount } = props.group
+  const counts = props.group.categoryCounts
   const result: CountSegment[] = []
-  if (prCount > 0) {
-    result.push({
-      key: 'pr',
-      count: prCount,
-      icon: 'i-octicon-git-pull-request-16',
-      iconClass: 'text-emerald-600/90 dark:text-emerald-400/90',
-      label: formatCount(prCount, 'PR', 'PRs'),
-    })
-  }
-  if (issueCount > 0) {
-    result.push({
-      key: 'issue',
-      count: issueCount,
-      icon: 'i-octicon-issue-opened-16',
-      iconClass: 'text-sky-600/90 dark:text-sky-400/90',
-      label: formatCount(issueCount, 'issue', 'issues'),
-    })
-  }
-  if (otherCount > 0) {
-    result.push({
-      key: 'other',
-      count: otherCount,
-      icon: 'i-octicon-kebab-horizontal-16',
-      iconClass: 'text-neutral-500 dark:text-neutral-400',
-      label: formatCount(otherCount, 'other', 'others'),
-    })
+  for (let i = 0; i < NOTIFICATION_CATEGORIES.length; i++) {
+    const category = NOTIFICATION_CATEGORIES[i]
+    const count = counts[category.id]
+    if (count > 0) {
+      result.push({
+        id: category.id,
+        count,
+        icon: category.icon,
+        iconClass: category.iconClass,
+        label: formatCount(count, category.singular, category.plural),
+      })
+    }
   }
   return result
 })
@@ -68,21 +55,21 @@ const tooltip = computed(() => {
 
 <template>
   <span
-    class="text-[11px] leading-none font-medium px-2 py-1 rounded-full inline-flex shrink-0 gap-1.5 items-center tabular-nums"
+    class="text-[11px] leading-none font-medium inline-flex shrink-0 gap-1.5 items-center tabular-nums"
     :class="highlighted
-      ? 'bg-neutral-300/75 text-neutral-900 dark:bg-neutral-700/90 dark:text-neutral-100'
-      : 'bg-neutral-200/70 text-neutral-700 dark:bg-neutral-800 dark:text-neutral-300'"
+      ? 'text-neutral-900 dark:text-neutral-100'
+      : 'text-neutral-600 dark:text-neutral-400'"
     :title="tooltip"
     :aria-label="tooltip"
   >
     <template v-if="segments.length > 0">
       <span
         v-for="segment in segments"
-        :key="segment.key"
+        :key="segment.id"
         class="inline-flex gap-0.5 items-center"
       >
         <span
-          class="text-[11px] shrink-0"
+          class="text-[11.5px] shrink-0"
           :class="[segment.icon, segment.iconClass]"
           aria-hidden="true"
         />

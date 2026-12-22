@@ -14,9 +14,8 @@ interface Props {
   highlightedRepo: string | null
   selectedId: string | null
   settings: AppSettings
+  grouped: boolean
   syncing: boolean
-  progressPages: number
-  progressCount: number
   enriching: boolean
 }
 
@@ -39,9 +38,9 @@ const repoHeaderRef = useTemplateRef<HTMLDivElement>('repoHeaderRef')
 const headerAvatarFailed = shallowRef(false)
 
 const activeListItems = computed<NotificationItem[]>(() => {
-  if (props.settings.grouping === 'repo' && props.activeRepoGroup)
+  if (props.grouped && props.activeRepoGroup)
     return props.activeRepoGroup.items
-  if (props.settings.grouping === 'flat')
+  if (!props.grouped)
     return props.items
   return []
 })
@@ -91,7 +90,7 @@ watch(() => props.selectedId, (nextId) => {
       class="flex-1 min-h-0 [scrollbar-gutter:stable] overflow-y-auto"
       @scroll.passive="onScroll"
     >
-      <template v-if="settings.grouping === 'repo' && activeRepoGroup">
+      <template v-if="grouped && activeRepoGroup">
         <div ref="repoHeaderRef" class="px-4 py-2 border-b panel-border bg-neutral-50/95 top-0 sticky z-10 backdrop-blur dark:bg-neutral-900/95">
           <div class="flex gap-2 items-center justify-between">
             <button
@@ -200,7 +199,7 @@ watch(() => props.selectedId, (nextId) => {
         </p>
       </div>
 
-      <template v-else-if="settings.grouping === 'flat'">
+      <template v-else-if="!grouped">
         <div v-if="virtualWindow.topPadding > 0" aria-hidden="true" :style="{ height: `${virtualWindow.topPadding}px` }" />
         <NotificationRow
           v-for="item in visibleSlice"
@@ -223,18 +222,6 @@ watch(() => props.selectedId, (nextId) => {
         :highlighted-repo="highlightedRepo"
         @select="emit('openRepo', $event)"
       />
-    </div>
-
-    <div
-      v-if="syncing"
-      class="text-[11px] text-sky-700 px-4 py-1.5 border-t border-neutral-200/70 bg-sky-500/8 flex shrink-0 gap-2 items-center dark:text-sky-300 dark:border-neutral-800/70"
-    >
-      <span class="i-lucide-loader-2 text-xs shrink-0 animate-spin" />
-      <span v-if="enriching" class="truncate">Enriching thread states & running rules…</span>
-      <span v-else-if="progressPages > 0" class="truncate">
-        Fetching inbox · page {{ progressPages }} ({{ progressCount }} items)…
-      </span>
-      <span v-else class="truncate">Syncing GitHub notifications…</span>
     </div>
   </div>
 </template>

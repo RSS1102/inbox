@@ -3,8 +3,10 @@ import type { SubjectTypeCounts } from '../../shared/filter'
 import type { AppSettings, AuthStatus, FilterTab, SubjectTypeFilter, SyncStatus } from '../../shared/types'
 import { computed, onBeforeUnmount, shallowRef, useTemplateRef, watch } from 'vue'
 import { formatRateLimitResetLabel, isRateLimitError } from '../../shared/rate-limit'
+import { NOTIFICATION_CATEGORIES } from '../utils/categories'
 
 interface TabCounts {
+  repos: number
   inbox: number
   unread: number
   participating: number
@@ -18,7 +20,7 @@ interface SubjectTypeOption {
   label: string
   title: string
   icon: string
-  activeIconClass: string
+  iconClass: string
 }
 
 interface FilterTabOption {
@@ -47,7 +49,6 @@ interface Emits {
   (e: 'update:subjectType', type: SubjectTypeFilter): void
   (e: 'update:searchQuery', query: string): void
   (e: 'sync'): void
-  (e: 'toggleGrouping'): void
   (e: 'cycleTheme'): void
   (e: 'toggleBrowser'): void
   (e: 'openSettings'): void
@@ -56,38 +57,37 @@ interface Emits {
 const props = defineProps<Props>()
 const emit = defineEmits<Emits>()
 
+const ALWAYS_VISIBLE_SUBJECT_TYPES: ReadonlySet<SubjectTypeFilter> = new Set([
+  'all',
+  'prs',
+  'issues',
+])
+
 const SUBJECT_TYPE_OPTIONS: readonly SubjectTypeOption[] = [
   {
     id: 'all',
     label: 'All',
     title: 'All notification types',
     icon: 'i-lucide-layers',
-    activeIconClass: 'text-neutral-700 dark:text-neutral-200',
+    iconClass: 'text-neutral-600 dark:text-neutral-300',
   },
-  {
-    id: 'issues',
-    label: 'Issues',
-    title: 'Issues',
-    icon: 'i-octicon-issue-opened-16',
-    activeIconClass: 'text-emerald-600 dark:text-emerald-400',
-  },
-  {
-    id: 'prs',
-    label: 'PRs',
-    title: 'Pull requests',
-    icon: 'i-octicon-git-pull-request-16',
-    activeIconClass: 'text-purple-600 dark:text-purple-400',
-  },
-  {
-    id: 'others',
-    label: 'Others',
-    title: 'Discussions, releases, commits & other',
-    icon: 'i-lucide-sparkles',
-    activeIconClass: 'text-sky-600 dark:text-sky-400',
-  },
+  ...NOTIFICATION_CATEGORIES.map(category => ({
+    id: category.id,
+    label: category.label,
+    title: category.title,
+    icon: category.icon,
+    iconClass: category.iconClass,
+  })),
 ]
 
 const FILTER_TABS: readonly FilterTabOption[] = [
+  {
+    id: 'repos',
+    label: 'Repos',
+    title: 'Repositories',
+    icon: 'i-lucide-folder-tree',
+    iconClass: 'text-emerald-600 dark:text-emerald-400',
+  },
   {
     id: 'inbox',
     label: 'Inbox',
@@ -134,12 +134,42 @@ const FILTER_TABS: readonly FilterTabOption[] = [
 
 const searchInput = useTemplateRef<HTMLInputElement>('searchInput')
 
+const visibleSubjectOptions = computed<SubjectTypeOption[]>(() => {
+  return SUBJECT_TYPE_OPTIONS.filter(option =>
+    ALWAYS_VISIBLE_SUBJECT_TYPES.has(option.id)
+    || props.subjectType === option.id
+    || props.subjectTypeCounts[option.id] > 0,
+  )
+})
+
 const themeIcon = computed(() => {
   if (props.settings.theme === 'dark')
     return 'i-lucide-moon'
   if (props.settings.theme === 'light')
     return 'i-lucide-sun'
   return 'i-lucide-monitor'
+})
+
+const isSyncActive = computed(() => props.syncStatus.syncing || props.syncStatus.enriching)
+
+const syncStatusText = computed(() => {
+  if (props.syncStatus.enriching)
+    return 'Enriching…'
+  if (!props.syncStatus.syncing)
+    return ''
+  if (props.syncStatus.progressPages > 0)
+    return `Syncing (${props.syncStatus.progressCount})…`
+  return 'Syncing…'
+})
+
+const syncStatusTooltip = computed(() => {
+  if (props.syncStatus.enriching)
+    return 'Enriching thread states & running rules…'
+  if (!props.syncStatus.syncing)
+    return ''
+  if (props.syncStatus.progressPages > 0)
+    return `Fetching inbox · page ${props.syncStatus.progressPages} (${props.syncStatus.progressCount} items)…`
+  return 'Syncing GitHub notifications…'
 })
 
 const now = shallowRef(Date.now())
@@ -199,6 +229,19 @@ const errorTooltip = computed(() => {
   return error
 })
 
+function getTabTooltip(tab: FilterTabOption): string {
+  if (tab.id === 'repos') {
+    const repoLabel = props.counts.repos === 1
+      ? 'repo'
+      : 'repos'
+    const notificationLabel = props.counts.inbox === 1
+      ? 'notification'
+      : 'notifications'
+    return `Repositories (${props.counts.repos} ${repoLabel} · ${props.counts.inbox} ${notificationLabel})`
+  }
+  return `${tab.title} (${props.counts[tab.id]})`
+}
+
 function onSearchEscape(): void {
   if (props.searchQuery) {
     emit('update:searchQuery', '')
@@ -216,7 +259,7 @@ defineExpose({ focusSearch })
 </script>
 
 <template>
-  <header class="border-b panel-border bg-neutral-50/70 shrink-0 dark:bg-[#0d1117]">
+  <header class="border-b panel-border bg-neutral-50/70 @container shrink-0 dark:bg-[#0d1117]">
     <div
       class="app-drag pr-2.5 flex gap-2 h-[38px] select-none items-center justify-between"
       :class="hasTrafficLights ? 'pl-[88px]' : 'pl-4'"
@@ -244,28 +287,24 @@ defineExpose({ focusSearch })
       </div>
 
       <div class="app-no-drag flex shrink-0 gap-0.5 items-center">
+        <span
+          v-if="syncStatusText"
+          class="text-[11px] text-sky-600/85 mr-1 max-w-[110px] hidden truncate tabular-nums dark:text-sky-400/85 @[420px]:max-w-[180px] @[320px]:inline"
+          :title="syncStatusTooltip"
+        >
+          {{ syncStatusText }}
+        </span>
+
         <button
           type="button"
           class="icon-btn"
-          :title="syncStatus.syncing ? 'Syncing…' : 'Force refresh (r)'"
+          :title="isSyncActive ? syncStatusTooltip : 'Force refresh (r)'"
           :disabled="syncStatus.syncing || !authStatus.configured"
           @click="emit('sync')"
         >
           <span
             class="i-lucide-refresh-cw text-xs"
-            :class="syncStatus.syncing ? 'animate-spin text-sky-500' : ''"
-          />
-        </button>
-
-        <button
-          type="button"
-          class="icon-btn"
-          :title="settings.grouping === 'flat' ? 'Switch to Group by Repo' : 'Switch to Flat List'"
-          @click="emit('toggleGrouping')"
-        >
-          <span
-            class="text-xs"
-            :class="settings.grouping === 'flat' ? 'i-lucide-list' : 'i-lucide-folder-tree'"
+            :class="isSyncActive ? 'animate-spin text-sky-500' : ''"
           />
         </button>
 
@@ -327,59 +366,32 @@ defineExpose({ focusSearch })
 
       <div
         role="group"
-        aria-label="Filter by notification type"
-        class="mt-2 p-0.5 border border-neutral-200/80 rounded-lg bg-neutral-200/50 flex gap-0.5 items-center dark:border-neutral-800 dark:bg-neutral-900/90"
-      >
-        <button
-          v-for="option in SUBJECT_TYPE_OPTIONS"
-          :key="option.id"
-          type="button"
-          class="text-[11px] font-medium px-1.5 py-1 border-0 rounded-md flex flex-auto gap-1 min-w-0 cursor-pointer transition-all items-center justify-center"
-          :class="subjectType === option.id
-            ? 'bg-white text-neutral-900 shadow-xs dark:bg-neutral-800 dark:text-neutral-50'
-            : 'bg-transparent text-neutral-600 hover:text-neutral-900 dark:text-neutral-400 dark:hover:text-neutral-200'"
-          :title="`${option.title} (${subjectTypeCounts[option.id]})`"
-          :aria-pressed="subjectType === option.id"
-          @click="emit('update:subjectType', option.id)"
-        >
-          <span
-            class="text-[11.5px] shrink-0"
-            :class="[option.icon, subjectType === option.id ? option.activeIconClass : 'opacity-70']"
-          />
-          <span class="truncate">{{ option.label }}</span>
-          <span
-            v-if="subjectTypeCounts[option.id] > 0"
-            class="text-[10px] shrink-0 tabular-nums"
-            :class="subjectType === option.id ? 'text-neutral-500 dark:text-neutral-400' : 'opacity-65'"
-          >
-            {{ subjectTypeCounts[option.id] }}
-          </span>
-        </button>
-      </div>
-
-      <div
-        role="group"
-        aria-label="Filter by status"
-        class="mt-1.5 gap-1 grid grid-cols-3"
+        aria-label="Filter by mode"
+        class="mt-2 flex flex-wrap gap-1 items-center"
       >
         <button
           v-for="tab in FILTER_TABS"
           :key="tab.id"
           type="button"
-          class="text-[11px] font-medium px-2 py-1 border rounded-md flex gap-1 min-w-0 cursor-pointer transition-colors items-center justify-between"
+          class="text-[11px] font-medium px-1.75 py-1 border rounded-md flex flex-auto gap-1 min-w-0 cursor-pointer transition-colors items-center justify-center"
           :class="activeTab === tab.id
             ? 'border-neutral-900 bg-neutral-900 text-white dark:border-neutral-100 dark:bg-neutral-100 dark:text-neutral-900'
             : 'border-transparent bg-neutral-200/55 text-neutral-600 hover:bg-neutral-200/90 hover:text-neutral-900 dark:bg-neutral-800/65 dark:text-neutral-300 dark:hover:bg-neutral-800 dark:hover:text-neutral-100'"
-          :title="`${tab.title} (${counts[tab.id]})`"
+          :title="getTabTooltip(tab)"
+          :aria-label="getTabTooltip(tab)"
           :aria-pressed="activeTab === tab.id"
           @click="emit('update:activeTab', tab.id)"
         >
-          <span class="flex gap-1.25 min-w-0 items-center">
-            <span
-              class="text-[11.5px] shrink-0"
-              :class="[tab.icon, activeTab === tab.id ? '' : tab.iconClass]"
-            />
-            <span class="truncate">{{ tab.label }}</span>
+          <span
+            class="text-[11.5px] shrink-0"
+            :class="[tab.icon, activeTab === tab.id ? '' : tab.iconClass]"
+            aria-hidden="true"
+          />
+          <span
+            class="hidden truncate"
+            :class="activeTab === tab.id ? '@[320px]:inline' : '@[460px]:inline'"
+          >
+            {{ tab.label }}
           </span>
           <span
             v-if="counts[tab.id] > 0"
@@ -387,6 +399,45 @@ defineExpose({ focusSearch })
             :class="activeTab === tab.id ? 'opacity-80' : 'opacity-65'"
           >
             {{ counts[tab.id] }}
+          </span>
+        </button>
+      </div>
+
+      <div
+        role="group"
+        aria-label="Filter by notification category"
+        class="mt-1.5 p-0.5 border border-neutral-200/80 rounded-lg bg-neutral-200/50 flex flex-wrap gap-0.5 items-center dark:border-neutral-800 dark:bg-neutral-900/90"
+      >
+        <button
+          v-for="option in visibleSubjectOptions"
+          :key="option.id"
+          type="button"
+          class="text-[11px] font-medium px-1.5 py-1 border-0 rounded-md flex flex-auto gap-1 min-w-0 cursor-pointer transition-all items-center justify-center"
+          :class="subjectType === option.id
+            ? 'bg-white text-neutral-900 shadow-xs dark:bg-neutral-800 dark:text-neutral-50'
+            : 'bg-transparent text-neutral-600 hover:text-neutral-900 dark:text-neutral-400 dark:hover:text-neutral-200'"
+          :title="`${option.title} (${subjectTypeCounts[option.id]})`"
+          :aria-label="`${option.title} (${subjectTypeCounts[option.id]})`"
+          :aria-pressed="subjectType === option.id"
+          @click="emit('update:subjectType', option.id)"
+        >
+          <span
+            class="text-[11.5px] shrink-0"
+            :class="[option.icon, option.iconClass, subjectType === option.id ? '' : 'opacity-80']"
+            aria-hidden="true"
+          />
+          <span
+            class="hidden truncate"
+            :class="subjectType === option.id ? '@[300px]:inline' : '@[420px]:inline'"
+          >
+            {{ option.label }}
+          </span>
+          <span
+            v-if="subjectTypeCounts[option.id] > 0"
+            class="text-[10px] shrink-0 tabular-nums"
+            :class="subjectType === option.id ? 'text-neutral-500 dark:text-neutral-400' : 'opacity-65'"
+          >
+            {{ subjectTypeCounts[option.id] }}
           </span>
         </button>
       </div>

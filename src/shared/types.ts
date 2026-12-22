@@ -40,9 +40,20 @@ export type ThemeMode = 'system' | 'light' | 'dark'
 
 type GroupingMode = 'flat' | 'repo'
 
-export type FilterTab = 'inbox' | 'unread' | 'participating' | 'mentions' | 'pinned' | 'dismissed'
+export type FilterTab = 'repos' | 'inbox' | 'unread' | 'participating' | 'mentions' | 'pinned' | 'dismissed'
 
-export type SubjectTypeFilter = 'all' | 'issues' | 'prs' | 'others'
+export type NotificationCategory
+  = | 'prs'
+    | 'issues'
+    | 'discussions'
+    | 'releases'
+    | 'security'
+    | 'ci'
+    | 'others'
+
+export type SubjectTypeFilter = 'all' | NotificationCategory
+
+export type CategoryCounts = Record<NotificationCategory, number>
 
 export interface ReactionCounts {
   thumbsUp: number
@@ -217,9 +228,7 @@ export interface RepoGroup {
   repoOwnerAvatarUrl?: string
   items: NotificationItem[]
   unreadCount: number
-  prCount: number
-  issueCount: number
-  otherCount: number
+  categoryCounts: CategoryCounts
 }
 
 export interface InitialStatePayload {

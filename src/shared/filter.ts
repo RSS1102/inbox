@@ -1,10 +1,19 @@
-import type { FilterTab, NotificationItem, RepoGroup, SubjectKind, SubjectTypeFilter } from './types'
+import type {
+  CategoryCounts,
+  FilterTab,
+  NotificationCategory,
+  NotificationItem,
+  NotificationReason,
+  RepoGroup,
+  SubjectTypeFilter,
+} from './types'
 import { MENTION_REVIEW_REASONS, PARTICIPATING_REASONS } from './constants'
 
 const updatedAtMsCache = new WeakMap<NotificationItem, number>()
 const searchHaystackCache = new WeakMap<NotificationItem, string>()
 
 export interface NotificationTabCounts {
+  repos: number
   inbox: number
   unread: number
   participating: number
@@ -12,11 +21,24 @@ export interface NotificationTabCounts {
   pinned: number
 }
 
-export interface SubjectTypeCounts {
+export interface SubjectTypeCounts extends CategoryCounts {
   all: number
-  issues: number
-  prs: number
-  others: number
+}
+
+type CategoryClassifiable = Pick<NotificationItem, 'subjectKind'> & {
+  reason?: NotificationReason
+}
+
+export function createEmptyCategoryCounts(): CategoryCounts {
+  return {
+    prs: 0,
+    issues: 0,
+    discussions: 0,
+    releases: 0,
+    security: 0,
+    ci: 0,
+    others: 0,
+  }
 }
 
 export function getUpdatedAtMs(item: NotificationItem): number {
@@ -43,25 +65,33 @@ function getSearchHaystack(item: NotificationItem): string {
   return haystack
 }
 
-function resolveSubjectType(kind: SubjectKind): Exclude<SubjectTypeFilter, 'all'> {
-  if (kind === 'issue')
-    return 'issues'
-  if (kind === 'pull_request')
+export function classifyNotificationCategory(item: CategoryClassifiable): NotificationCategory {
+  if (item.subjectKind === 'security_alert' || item.reason === 'security_alert')
+    return 'security'
+  if (item.subjectKind === 'check_suite' || item.reason === 'ci_activity')
+    return 'ci'
+  if (item.subjectKind === 'pull_request')
     return 'prs'
+  if (item.subjectKind === 'issue')
+    return 'issues'
+  if (item.subjectKind === 'discussion')
+    return 'discussions'
+  if (item.subjectKind === 'release')
+    return 'releases'
   return 'others'
 }
 
 export function matchesSubjectType(
-  item: Pick<NotificationItem, 'subjectKind'>,
+  item: CategoryClassifiable,
   subjectType: SubjectTypeFilter,
 ): boolean {
   if (subjectType === 'all')
     return true
-  return resolveSubjectType(item.subjectKind) === subjectType
+  return classifyNotificationCategory(item) === subjectType
 }
 
 function matchesTab(item: NotificationItem, tab: Exclude<FilterTab, 'dismissed'>): boolean {
-  if (tab === 'inbox')
+  if (tab === 'repos' || tab === 'inbox')
     return true
   if (tab === 'unread')
     return item.unread
@@ -87,7 +117,7 @@ export function filterNotifications(
   subjectType: SubjectTypeFilter = 'all',
 ): NotificationItem[] {
   const normalizedQuery = query.trim().toLowerCase()
-  if (tab === 'inbox' && subjectType === 'all' && !normalizedQuery)
+  if ((tab === 'repos' || tab === 'inbox') && subjectType === 'all' && !normalizedQuery)
     return items.slice()
 
   const tokens = normalizedQuery
@@ -109,10 +139,23 @@ export function filterNotifications(
   return result
 }
 
+export function filterNotificationsByRepo(
+  items: NotificationItem[],
+  repoFullName: string,
+): NotificationItem[] {
+  const result: NotificationItem[] = []
+  for (let i = 0; i < items.length; i++) {
+    if (items[i].repoFullName === repoFullName)
+      result.push(items[i])
+  }
+  return result
+}
+
 export function countNotificationTabs(
   items: NotificationItem[],
   subjectType: SubjectTypeFilter = 'all',
 ): NotificationTabCounts {
+  const repos = new Set<string>()
   let inbox = 0
   let unread = 0
   let participating = 0
@@ -123,6 +166,7 @@ export function countNotificationTabs(
     const item = items[i]
     if (!matchesSubjectType(item, subjectType))
       continue
+    repos.add(item.repoFullName)
     inbox++
     if (item.unread)
       unread++
@@ -135,6 +179,7 @@ export function countNotificationTabs(
   }
 
   return {
+    repos: repos.size,
     inbox,
     unread,
     participating,
@@ -144,27 +189,17 @@ export function countNotificationTabs(
 }
 
 export function countSubjectTypes(
-  items: ReadonlyArray<Pick<NotificationItem, 'subjectKind'>>,
+  items: ReadonlyArray<CategoryClassifiable>,
 ): SubjectTypeCounts {
-  let issues = 0
-  let prs = 0
-  let others = 0
+  const counts = createEmptyCategoryCounts()
 
   for (let i = 0; i < items.length; i++) {
-    const bucket = resolveSubjectType(items[i].subjectKind)
-    if (bucket === 'issues')
-      issues++
-    else if (bucket === 'prs')
-      prs++
-    else
-      others++
+    counts[classifyNotificationCategory(items[i])]++
   }
 
   return {
     all: items.length,
-    issues,
-    prs,
-    others,
+    ...counts,
   }
 }
 
@@ -190,12 +225,7 @@ export function resolveRepoAvatarUrl(repoOwner: string, avatarUrl?: string): str
 function incrementGroupCounts(group: RepoGroup, item: NotificationItem): void {
   if (item.unread)
     group.unreadCount++
-  if (item.subjectKind === 'pull_request')
-    group.prCount++
-  else if (item.subjectKind === 'issue')
-    group.issueCount++
-  else
-    group.otherCount++
+  group.categoryCounts[classifyNotificationCategory(item)]++
 }
 
 export function groupNotificationsByRepo(items: NotificationItem[]): RepoGroup[] {
@@ -213,9 +243,7 @@ export function groupNotificationsByRepo(items: NotificationItem[]): RepoGroup[]
           repoOwnerAvatarUrl: item.repoOwnerAvatarUrl,
           items: [],
           unreadCount: 0,
-          prCount: 0,
-          issueCount: 0,
-          otherCount: 0,
+          categoryCounts: createEmptyCategoryCounts(),
         },
         latestUpdatedAt: Number.NEGATIVE_INFINITY,
       }

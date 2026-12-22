@@ -16,7 +16,9 @@ import { DEFAULT_SETTINGS } from '../../shared/constants'
 import {
   countNotificationTabs,
   countSubjectTypes,
+  createEmptyCategoryCounts,
   filterNotifications,
+  filterNotificationsByRepo,
   groupNotificationsByRepo,
   matchesSubjectType,
   resolveRepoAvatarUrl,
@@ -59,7 +61,7 @@ export function useNotifications() {
   const defaultHasTrafficLights = detectMacPlatform()
   const hasTrafficLights = shallowRef(defaultHasTrafficLights)
 
-  const activeTab = shallowRef<FilterTab>('inbox')
+  const activeTab = shallowRef<FilterTab>('repos')
   const subjectType = shallowRef<SubjectTypeFilter>('all')
   const searchQuery = shallowRef('')
   const selectedId = shallowRef<string | null>(null)
@@ -112,21 +114,25 @@ export function useNotifications() {
     return dismissed.value.filter(entry => matchesSubjectType(entry, subjectType.value))
   })
 
+  const selectedRepoItems = computed<NotificationItem[]>(() => {
+    if (activeTab.value !== 'repos' || !selectedRepo.value)
+      return []
+    return filterNotificationsByRepo(tabOnlyItems.value, selectedRepo.value)
+  })
+
   const repoGroups = computed<RepoGroup[]>(() => {
-    if (settings.value.grouping !== 'repo' || activeTab.value === 'dismissed')
+    if (activeTab.value !== 'repos')
       return []
     return groupNotificationsByRepo(filteredItems.value)
   })
 
   const activeRepoGroup = computed<RepoGroup | null>(() => {
-    if (settings.value.grouping !== 'repo' || !selectedRepo.value || activeTab.value === 'dismissed')
+    if (activeTab.value !== 'repos' || !selectedRepo.value)
       return null
     const existing = repoGroups.value.find(group => group.repoFullName === selectedRepo.value)
     if (existing)
       return existing
-    if (!searchQuery.value.trim())
-      return null
-    const fallbackItem = scopedItems.value.find(item => item.repoFullName === selectedRepo.value)
+    const fallbackItem = selectedRepoItems.value[0]
     if (!fallbackItem)
       return null
     return {
@@ -136,24 +142,21 @@ export function useNotifications() {
       repoOwnerAvatarUrl: resolveRepoAvatarUrl(fallbackItem.repoOwner, fallbackItem.repoOwnerAvatarUrl),
       items: [],
       unreadCount: 0,
-      prCount: 0,
-      issueCount: 0,
-      otherCount: 0,
+      categoryCounts: createEmptyCategoryCounts(),
     }
   })
 
   const isRepoListView = computed<boolean>(() => {
-    return activeTab.value !== 'dismissed'
-      && settings.value.grouping === 'repo'
+    return activeTab.value === 'repos'
       && activeRepoGroup.value === null
   })
 
   const visibleItems = computed<NotificationItem[]>(() => {
     if (activeTab.value === 'dismissed')
       return []
-    if (settings.value.grouping === 'flat')
-      return filteredItems.value
-    return activeRepoGroup.value?.items ?? []
+    if (activeTab.value === 'repos')
+      return activeRepoGroup.value?.items ?? []
+    return filteredItems.value
   })
 
   const selectedNotification = computed<NotificationItem | null>(() => {
@@ -208,8 +211,8 @@ export function useNotifications() {
     return null
   })
 
-  watch(() => settings.value.grouping, (mode) => {
-    if (mode === 'flat')
+  watch(activeTab, (tab) => {
+    if (tab !== 'repos')
       selectedRepo.value = null
   })
 
@@ -223,12 +226,12 @@ export function useNotifications() {
   })
 
   watch([
-    scopedItems,
+    tabOnlyItems,
     () => syncStatus.value.syncing,
   ], () => {
-    if (!selectedRepo.value || activeTab.value === 'dismissed' || syncStatus.value.syncing)
+    if (!selectedRepo.value || activeTab.value !== 'repos' || syncStatus.value.syncing)
       return
-    if (!scopedItems.value.some(item => item.repoFullName === selectedRepo.value))
+    if (!tabOnlyItems.value.some(item => item.repoFullName === selectedRepo.value))
       selectedRepo.value = null
   })
 
@@ -241,14 +244,24 @@ export function useNotifications() {
   })
 
   const subjectTypeCounts = computed(() => {
-    return activeTab.value === 'dismissed'
-      ? countSubjectTypes(dismissed.value)
-      : countSubjectTypes(tabOnlyItems.value)
+    if (activeTab.value === 'dismissed')
+      return countSubjectTypes(dismissed.value)
+    if (activeTab.value === 'repos' && selectedRepo.value)
+      return countSubjectTypes(selectedRepoItems.value)
+    return countSubjectTypes(tabOnlyItems.value)
   })
 
   function applyDocumentTheme(theme: 'light' | 'dark'): void {
     resolvedTheme.value = theme
     document.documentElement.classList.toggle('dark', theme === 'dark')
+  }
+
+  function selectTab(tab: FilterTab): void {
+    if (tab === 'repos' && activeTab.value === 'repos' && selectedRepo.value) {
+      closeRepo()
+      return
+    }
+    activeTab.value = tab
   }
 
   function focusRepo(repoFullName: string): void {
@@ -334,7 +347,7 @@ export function useNotifications() {
   function clearSelectedRepoIfEmpty(repoFullName: string | undefined): void {
     if (!repoFullName || selectedRepo.value !== repoFullName)
       return
-    if (!scopedItems.value.some(item => item.repoFullName === repoFullName))
+    if (!tabOnlyItems.value.some(item => item.repoFullName === repoFullName))
       selectedRepo.value = null
   }
 
@@ -368,23 +381,12 @@ export function useNotifications() {
     leaveTracker.cancelItems(ids)
     const idSet = new Set(ids)
     const clearingSelected = selectedId.value !== null && idSet.has(selectedId.value)
-    const wasDrilledIn = selectedRepo.value === repoFullName
     notifications.value = notifications.value.filter(n => !idSet.has(n.id))
-    if (wasDrilledIn)
-      selectedRepo.value = null
+    clearSelectedRepoIfEmpty(repoFullName)
     await window.api.markManyDone(ids)
 
     if (clearingSelected) {
-      if (settings.value.grouping === 'flat') {
-        const next = filteredItems.value[0] ?? null
-        if (next)
-          await selectNotification(next)
-        else
-          selectedId.value = null
-      }
-      else {
-        selectedId.value = null
-      }
+      selectedId.value = null
     }
   }
 
@@ -542,6 +544,7 @@ export function useNotifications() {
     highlightedRepo,
     counts,
     subjectTypeCounts,
+    selectTab,
     focusRepo,
     openRepo,
     openRepoHomepage,
