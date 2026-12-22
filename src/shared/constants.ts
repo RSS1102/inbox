@@ -2,6 +2,8 @@ import type { AppSettings, NotificationReason, ReactionCounts } from './types'
 import { DEFAULT_REFINED_GITHUB_USERSCRIPT_SETTINGS } from './refined-github-userscript'
 
 export const APP_TITLE = 'Inbox'
+export const APP_IDENTIFIER = 'antfu-inbox'
+export const APP_DATA_DIR_NAME = '.antfu-inbox'
 export const APP_REPO_OWNER = 'antfu'
 export const APP_REPO_NAME = 'inbox'
 

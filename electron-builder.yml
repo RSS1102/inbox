@@ -27,6 +27,7 @@ win:
   icon: build/icon.ico
 linux:
   icon: build/icon.png
+  executableName: antfu-inbox
 dmg:
   title: Inbox
 publish:

@@ -22,7 +22,7 @@ import {
 } from 'forges'
 import { github } from 'forges/github'
 import { getBranchHeadCacheKey } from '../shared/ci-runs'
-import { GRAPHQL_BATCH_SIZE, RATE_LIMIT_CRITICAL_THRESHOLD } from '../shared/constants'
+import { APP_IDENTIFIER, GRAPHQL_BATCH_SIZE, RATE_LIMIT_CRITICAL_THRESHOLD } from '../shared/constants'
 import { resolveRepoAvatarUrl } from '../shared/filter'
 import { extractRateLimitResetAt, isRateLimitError } from '../shared/rate-limit'
 import { extractWorkflowRunRef, resolveNotificationWebUrl } from '../shared/url'
@@ -824,6 +824,7 @@ export class ForgesGitHubClient implements GitHubGateway {
         type: 'token',
         token,
       },
+      userAgent: APP_IDENTIFIER,
       fetch: options?.fetch,
       onRateLimit: ({ rateLimit }) => {
         this.recordRateLimit(rateLimit)

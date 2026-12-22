@@ -1,11 +1,10 @@
 // @env node
 import type { AuthStatus } from '../shared/types'
-import { mkdirSync } from 'node:fs'
-import { join } from 'node:path'
 import process from 'node:process'
 import { app, BrowserWindow, Menu } from 'electron'
 import { APP_TITLE, IPC_CHANNELS } from '../shared/constants'
 import { loadAppIcon } from './app-icon'
+import { configureAppDataDir, migrateLegacyDatabaseIfNeeded } from './app-paths'
 import { AuthManager, maskToken } from './auth'
 import { AppDatabase } from './database'
 import { createApplicationMenuTemplate } from './devtools'
@@ -15,6 +14,9 @@ import { SummaryService } from './summary-service'
 import { SyncService } from './sync-service'
 import { UpdateService } from './updater'
 import { WindowManager } from './window-manager'
+
+app.setName(APP_TITLE)
+const appDataPaths = configureAppDataDir(app)
 
 let db: AppDatabase | null = null
 let windowManager: WindowManager | null = null
@@ -73,9 +75,8 @@ function createWindow(database: AppDatabase, service: SyncService): WindowManage
 
 async function bootstrap(): Promise<void> {
   if (!db) {
-    const userDataDir = app.getPath('userData')
-    mkdirSync(userDataDir, { recursive: true })
-    db = new AppDatabase(join(userDataDir, 'inbox.sqlite'))
+    migrateLegacyDatabaseIfNeeded(appDataPaths)
+    db = new AppDatabase(appDataPaths.databasePath)
   }
 
   const database = db
@@ -204,8 +205,6 @@ async function bootstrap(): Promise<void> {
   if (currentAuthStatus.configured)
     void service.sync(false)
 }
-
-app.setName(APP_TITLE)
 
 const gotSingleInstanceLock = app.requestSingleInstanceLock()
 

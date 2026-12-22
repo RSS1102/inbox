@@ -33,6 +33,10 @@ GitHub's Notifications API requires a **classic token** (`gho_` or `ghp_` with `
 2. `FORGES_GITHUB_TOKEN` or `GITHUB_TOKEN` environment variable
 3. Automatic detection from `gh auth token` (GitHub CLI)
 
+## Local Data & Cache
+
+Both `pnpm dev` and packaged builds share the same local data and cache directory at `~/.antfu-inbox` (SQLite database `antfu-inbox.sqlite`, settings, custom rules, pins, enrichment cache, and embedded GitHub browser session/cookies). Set `ANTFU_INBOX_DATA_DIR` to override this location.
+
 ## Development
 
 ```bash

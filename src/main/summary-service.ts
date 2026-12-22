@@ -11,6 +11,7 @@ import type {
 } from '../shared/types'
 import type { RateLimitSnapshot } from './github-client'
 import {
+  APP_IDENTIFIER,
   RATE_LIMIT_CRITICAL_THRESHOLD,
   SUMMARY_INACCESSIBLE_TTL_MS,
   SUMMARY_MEMORY_CACHE_MAX,
@@ -479,7 +480,7 @@ export class SummaryService {
           'Authorization': `Bearer ${token}`,
           'Accept': 'application/vnd.github+json',
           'Content-Type': 'application/json',
-          'User-Agent': 'antfu-inbox',
+          'User-Agent': APP_IDENTIFIER,
         },
         body: JSON.stringify(request),
         signal: AbortSignal.timeout(SUMMARY_FETCH_TIMEOUT_MS),

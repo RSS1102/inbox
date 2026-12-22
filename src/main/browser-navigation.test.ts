@@ -49,7 +49,7 @@ describe('isGitHubAuthUrl', () => {
 
 describe('sanitizeBrowserUserAgent', () => {
   it('removes Electron and app tokens while keeping Chrome/Safari tokens intact', () => {
-    const devUa = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) inbox/0.1.0 Chrome/142.0.0.0 Electron/45.8.2 Safari/537.36'
+    const devUa = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) antfu-inbox/0.1.0 Chrome/142.0.0.0 Electron/45.8.2 Safari/537.36'
     expect(sanitizeBrowserUserAgent(devUa)).toBe(
       'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/142.0.0.0 Safari/537.36',
     )
