@@ -383,6 +383,7 @@ onBeforeUnmount(() => {
       @save-custom-rules="saveCustomRules"
       @set-manual-token="setManualToken"
       @refresh-auth="refreshAuth"
+      @open-external="onOpenExternal"
     />
 
     <UnsubscribeConfirmModal

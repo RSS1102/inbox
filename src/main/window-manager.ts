@@ -1,5 +1,5 @@
 // @env node
-import type { BrowserBounds, BrowserPaneState, HoverPreviewAnchor, NotificationItem, ThemeMode, ThreadSummary, WindowLayoutState } from '../shared/types'
+import type { BrowserBounds, BrowserPaneState, HoverPreviewAnchor, NotificationItem, RefinedGitHubUserscriptSettings, ThemeMode, ThreadSummary, WindowLayoutState } from '../shared/types'
 import { join } from 'node:path'
 import process from 'node:process'
 import { BrowserWindow, clipboard, Menu, nativeTheme, session, shell, WebContentsView } from 'electron'
@@ -19,6 +19,7 @@ import {
 import { BrowserTransitionController, computeBrowserViewVisible } from './browser-transition'
 import { createContextMenuTemplate, matchDevToolsShortcut } from './devtools'
 import { PreviewOverlay } from './preview-overlay'
+import { RefinedGitHubUserscriptController } from './refined-github-userscript'
 
 const BROWSER_DEVTOOLS_TITLE = 'DevTools - GitHub Pane'
 
@@ -36,6 +37,7 @@ export class WindowManager {
   readonly mainWindow: BrowserWindow
   readonly browserView: WebContentsView
   private readonly previewOverlay: PreviewOverlay
+  private readonly userscriptController: RefinedGitHubUserscriptController
   private injectMinimalCss: boolean
   private injectedCssKey: string | null = null
   private readonly transition = new BrowserTransitionController()
@@ -64,9 +66,11 @@ export class WindowManager {
     layout: WindowLayoutState,
     themeMode: ThemeMode,
     injectMinimalCss: boolean,
+    refinedGitHubUserscript: RefinedGitHubUserscriptSettings,
     private readonly callbacks: WindowManagerCallbacks,
   ) {
     this.injectMinimalCss = injectMinimalCss
+    this.userscriptController = new RefinedGitHubUserscriptController(refinedGitHubUserscript)
     this.state.collapsed = layout.browserCollapsed
     nativeTheme.themeSource = themeMode
 
@@ -286,11 +290,15 @@ export class WindowManager {
         canGoBack: wc.navigationHistory.canGoBack(),
         canGoForward: wc.navigationHistory.canGoForward(),
       })
+      void this.applyRefinedGitHubUserscript()
     })
 
     wc.on('dom-ready', () => {
       const revealGeneration = this.transition.canRevealOnDomReady()
-      void this.applyMinimalCssIfEnabled().finally(() => {
+      void Promise.all([
+        this.applyMinimalCssIfEnabled(),
+        this.applyRefinedGitHubUserscript(),
+      ]).finally(() => {
         if (revealGeneration !== null)
           this.completeTransitionForGeneration(revealGeneration)
       })
@@ -465,6 +473,10 @@ export class WindowManager {
     }
   }
 
+  private async applyRefinedGitHubUserscript(): Promise<void> {
+    await this.userscriptController.apply(this.browserView.webContents)
+  }
+
   private updateBrowserState(patch: Partial<BrowserPaneState>): void {
     this.state = {
       ...this.state,
@@ -492,6 +504,11 @@ export class WindowManager {
   setInjectMinimalCss(enabled: boolean): void {
     this.injectMinimalCss = enabled
     void this.applyMinimalCssIfEnabled()
+  }
+
+  setRefinedGitHubUserscript(next: RefinedGitHubUserscriptSettings): void {
+    this.userscriptController.setSettings(next)
+    void this.applyRefinedGitHubUserscript()
   }
 
   async loadRenderer(): Promise<void> {

@@ -37,6 +37,7 @@ export function useNotifications() {
   const settings = shallowRef<AppSettings>({
     ...DEFAULT_SETTINGS,
     presets: { ...DEFAULT_SETTINGS.presets },
+    refinedGitHubUserscript: { ...DEFAULT_SETTINGS.refinedGitHubUserscript },
   })
   const customRules = shallowRef<CustomRule[]>([])
   const authStatus = shallowRef<AuthStatus>({ configured: false, source: 'none', ghCliAvailable: false })

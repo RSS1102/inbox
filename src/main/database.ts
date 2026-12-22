@@ -12,6 +12,7 @@ import type {
 } from '../shared/types'
 import { DatabaseSync } from 'node:sqlite'
 import { DEFAULT_SETTINGS } from '../shared/constants'
+import { mergeRefinedGitHubUserscriptSettings } from '../shared/refined-github-userscript'
 
 const MAX_DISMISSED_LOG = 500
 
@@ -35,6 +36,9 @@ function cloneSettings(settings: AppSettings): AppSettings {
     presets: {
       ...settings.presets,
       dependencyBotLogins: [...settings.presets.dependencyBotLogins],
+    },
+    refinedGitHubUserscript: {
+      ...settings.refinedGitHubUserscript,
     },
   }
 }
@@ -239,6 +243,7 @@ export class AppDatabase {
               ? [...parsed.presets.dependencyBotLogins]
               : [...DEFAULT_SETTINGS.presets.dependencyBotLogins],
           },
+          refinedGitHubUserscript: mergeRefinedGitHubUserscriptSettings(parsed.refinedGitHubUserscript),
         }
       }
       catch {

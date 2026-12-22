@@ -1,4 +1,5 @@
 import type { AppSettings, NotificationReason, ReactionCounts } from './types'
+import { DEFAULT_REFINED_GITHUB_USERSCRIPT_SETTINGS } from './refined-github-userscript'
 
 export const APP_TITLE = 'Refined Notifications'
 
@@ -30,6 +31,9 @@ export const DEFAULT_SETTINGS: AppSettings = {
     staleDays: 2,
     olderReleases: true,
     staleOrResolvedApprovals: true,
+  },
+  refinedGitHubUserscript: {
+    ...DEFAULT_REFINED_GITHUB_USERSCRIPT_SETTINGS,
   },
 }
 

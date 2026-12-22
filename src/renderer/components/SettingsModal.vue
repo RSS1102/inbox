@@ -5,10 +5,18 @@ import type {
   CustomRule,
   EnrichedState,
   NotificationReason,
+  RefinedGitHubUserscriptSettings,
   RuleAction,
   ThemeMode,
 } from '../../shared/types'
-import { ref, shallowRef } from 'vue'
+import { computed, ref, shallowRef } from 'vue'
+import {
+  areAllUserscriptFeaturesEnabled,
+  isAnyUserscriptFeatureEnabled,
+  REFINED_GITHUB_USERSCRIPT_FEATURES,
+  REFINED_GITHUB_USERSCRIPT_REPO_URL,
+  setAllUserscriptFeatures,
+} from '../../shared/refined-github-userscript'
 
 interface Props {
   settings: AppSettings
@@ -22,14 +30,23 @@ interface Emits {
   (e: 'saveCustomRules', rules: CustomRule[]): void
   (e: 'setManualToken', token: string | null): void
   (e: 'refreshAuth'): void
+  (e: 'openExternal', url: string): void
 }
 
 const props = defineProps<Props>()
 const emit = defineEmits<Emits>()
 
-const activeSection = shallowRef<'general' | 'presets' | 'custom'>('general')
+const activeSection = shallowRef<'general' | 'userscript' | 'presets' | 'custom'>('general')
 const tokenInput = shallowRef('')
 const botLoginsDraft = shallowRef(props.settings.presets.dependencyBotLogins.join(', '))
+
+const allUserscriptFeaturesEnabled = computed(() => {
+  return areAllUserscriptFeaturesEnabled(props.settings.refinedGitHubUserscript)
+})
+
+const anyUserscriptFeatureEnabled = computed(() => {
+  return isAnyUserscriptFeatureEnabled(props.settings.refinedGitHubUserscript)
+})
 
 const newRule = ref<{
   name: string
@@ -89,6 +106,24 @@ function updatePreset<K extends keyof AppSettings['presets']>(key: K, value: App
       ...props.settings.presets,
       [key]: value,
     },
+  })
+}
+
+function updateUserscriptSetting<K extends keyof RefinedGitHubUserscriptSettings>(
+  key: K,
+  value: RefinedGitHubUserscriptSettings[K],
+): void {
+  emit('updateSettings', {
+    refinedGitHubUserscript: {
+      ...props.settings.refinedGitHubUserscript,
+      [key]: value,
+    },
+  })
+}
+
+function toggleAllUserscriptFeatures(enabled: boolean): void {
+  emit('updateSettings', {
+    refinedGitHubUserscript: setAllUserscriptFeatures(props.settings.refinedGitHubUserscript, enabled),
   })
 }
 
@@ -201,6 +236,7 @@ function formatRuleSummary(rule: CustomRule): string {
         <button
           v-for="tab in [
             { id: 'general', label: 'General & Auth' },
+            { id: 'userscript', label: 'Userscript' },
             { id: 'presets', label: 'Default Rules' },
             { id: 'custom', label: `Custom Rules (${customRules.length})` },
           ] as const"
@@ -374,6 +410,96 @@ function formatRuleSummary(rule: CustomRule): string {
               </select>
             </div>
           </section>
+        </div>
+
+        <div v-else-if="activeSection === 'userscript'" class="space-y-3">
+          <div class="flex gap-3 items-start justify-between">
+            <p class="text-xs text-neutral-500 m-0">
+              Built-in webview enhancements ported from
+              <button
+                type="button"
+                class="text-xs text-sky-600 font-medium p-0 border-0 bg-transparent inline-flex gap-0.5 cursor-pointer items-center dark:text-sky-400 hover:underline"
+                @click="emit('openExternal', REFINED_GITHUB_USERSCRIPT_REPO_URL)"
+              >
+                <span>antfu/refined-github-userscript</span>
+                <span class="i-lucide-external-link text-[11px]" />
+              </button>.
+              Toggles apply live to the GitHub pane.
+            </p>
+            <div class="flex shrink-0 gap-1.5 items-center">
+              <button
+                type="button"
+                class="text-[11px] px-2 py-0.75 border panel-border rounded bg-white cursor-pointer dark:bg-neutral-800 disabled:opacity-40 disabled:cursor-default"
+                :disabled="allUserscriptFeaturesEnabled"
+                @click="toggleAllUserscriptFeatures(true)"
+              >
+                Enable all
+              </button>
+              <button
+                type="button"
+                class="text-[11px] px-2 py-0.75 border panel-border rounded bg-white cursor-pointer dark:bg-neutral-800 disabled:opacity-40 disabled:cursor-default"
+                :disabled="!anyUserscriptFeatureEnabled"
+                @click="toggleAllUserscriptFeatures(false)"
+              >
+                Disable all
+              </button>
+            </div>
+          </div>
+
+          <div
+            v-for="feature in REFINED_GITHUB_USERSCRIPT_FEATURES"
+            :key="feature.id"
+            class="p-3.5 border panel-border rounded-lg"
+          >
+            <label class="flex gap-4 cursor-pointer items-start justify-between">
+              <div class="min-w-0">
+                <div class="flex flex-wrap gap-2 items-center">
+                  <span class="text-xs font-medium">{{ feature.name }}</span>
+                  <span class="text-[10.5px] text-neutral-500 px-1.5 py-0.25 rounded bg-neutral-100 dark:text-neutral-400 dark:bg-neutral-800">
+                    {{ feature.appliesTo }}
+                  </span>
+                </div>
+                <div class="text-[11px] text-neutral-500 mt-0.5">
+                  {{ feature.description }}
+                </div>
+              </div>
+              <input
+                type="checkbox"
+                class="mt-0.5 shrink-0"
+                :checked="settings.refinedGitHubUserscript[feature.key]"
+                @change="updateUserscriptSetting(feature.key, ($event.target as HTMLInputElement).checked)"
+              >
+            </label>
+
+            <div
+              v-if="feature.options.length > 0"
+              class="mt-3 pt-2.5 border-t panel-border space-y-2.5"
+              :class="settings.refinedGitHubUserscript[feature.key] ? '' : 'opacity-50'"
+            >
+              <label
+                v-for="option in feature.options"
+                :key="option.key"
+                class="pl-2 flex gap-4 items-center justify-between"
+                :class="settings.refinedGitHubUserscript[feature.key] ? 'cursor-pointer' : 'cursor-not-allowed'"
+              >
+                <div class="min-w-0">
+                  <div class="text-[11.5px] font-medium">
+                    {{ option.label }}
+                  </div>
+                  <div class="text-[11px] text-neutral-500">
+                    {{ option.description }}
+                  </div>
+                </div>
+                <input
+                  type="checkbox"
+                  class="shrink-0"
+                  :disabled="!settings.refinedGitHubUserscript[feature.key]"
+                  :checked="settings.refinedGitHubUserscript[option.key]"
+                  @change="updateUserscriptSetting(option.key, ($event.target as HTMLInputElement).checked)"
+                >
+              </label>
+            </div>
+          </div>
         </div>
 
         <div v-else-if="activeSection === 'presets'" class="space-y-3">

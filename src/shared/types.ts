@@ -160,6 +160,20 @@ export interface DismissedEntry {
   dryRun: boolean
 }
 
+export interface RefinedGitHubUserscriptSettings {
+  imageLightbox: boolean
+  lastRead: boolean
+  lastReadAutoScroll: boolean
+  notifications: boolean
+  notificationsAutoMarkDone: boolean
+  notificationsHideCheckbox: boolean
+  notificationsHideIssueNumber: boolean
+  notificationsHideEmptyInboxImage: boolean
+  notificationsEnhanceShelf: boolean
+  notificationsShowDetails: boolean
+  notificationsShowReactions: boolean
+}
+
 export interface AppSettings {
   autoDismissEnabled: boolean
   dryRun: boolean
@@ -169,6 +183,7 @@ export interface AppSettings {
   injectMinimalCss: boolean
   showReactions: boolean
   presets: PresetRulesConfig
+  refinedGitHubUserscript: RefinedGitHubUserscriptSettings
 }
 
 export interface AuthStatus {

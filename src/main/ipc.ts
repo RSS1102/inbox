@@ -17,6 +17,7 @@ import type { WindowManager } from './window-manager'
 import { ipcMain, shell } from 'electron'
 import { IPC_CHANNELS } from '../shared/constants'
 import { getSummaryCacheKey } from '../shared/hover-preview'
+import { mergeRefinedGitHubUserscriptSettings } from '../shared/refined-github-userscript'
 
 export interface IpcDependencies {
   db: AppDatabase
@@ -131,6 +132,12 @@ export function registerIpcHandlers(deps: IpcDependencies): void {
             ...partial.presets,
           }
         : current.presets,
+      refinedGitHubUserscript: partial.refinedGitHubUserscript
+        ? mergeRefinedGitHubUserscriptSettings({
+            ...current.refinedGitHubUserscript,
+            ...partial.refinedGitHubUserscript,
+          })
+        : current.refinedGitHubUserscript,
     }
     db.saveSettings(next)
 
@@ -139,6 +146,8 @@ export function registerIpcHandlers(deps: IpcDependencies): void {
       windowManager.setThemeMode(next.theme)
     if (partial.injectMinimalCss !== undefined)
       windowManager.setInjectMinimalCss(next.injectMinimalCss)
+    if (partial.refinedGitHubUserscript !== undefined)
+      windowManager.setRefinedGitHubUserscript(next.refinedGitHubUserscript)
 
     if (partial.autoDismissEnabled !== undefined || partial.dryRun !== undefined || partial.presets !== undefined)
       syncService.reEvaluateDryRunBadges()
