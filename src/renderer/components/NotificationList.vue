@@ -181,49 +181,52 @@ onBeforeUnmount(() => {
           <div class="flex gap-2 items-center justify-between">
             <button
               type="button"
-              class="text-[11px] text-neutral-500 font-medium p-0 border-0 bg-transparent inline-flex gap-1 cursor-pointer transition-colors items-center dark:text-neutral-400 hover:text-neutral-900 dark:hover:text-neutral-100"
+              class="text-[11px] text-neutral-600 font-medium p-0 border-0 rounded bg-transparent inline-flex gap-1 cursor-pointer transition-colors items-center dark:text-neutral-400 hover:text-neutral-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500/70 dark:hover:text-neutral-100"
               title="Back to Repositories (Esc)"
               @click="emit('closeRepo')"
             >
-              <span class="i-lucide-arrow-left text-xs" />
+              <span class="i-lucide-arrow-left text-xs" aria-hidden="true" />
               <span>Repositories</span>
             </button>
 
             <button
               type="button"
-              class="icon-btn text-[11px] -mr-1 p-1! hover:text-emerald-600! dark:hover:text-emerald-400!"
+              class="icon-btn text-[11px] -mr-1 p-1! hover:text-emerald-700! dark:hover:text-emerald-400!"
               :disabled="activeRepoGroup.items.length === 0"
               :title="`Mark all ${activeRepoGroup.items.length} in ${activeRepoGroup.repoFullName} done`"
+              :aria-label="`Mark all ${activeRepoGroup.items.length} in ${activeRepoGroup.repoFullName} done`"
               @click="emit('markRepoDone', activeRepoGroup.repoFullName)"
             >
-              <span class="i-lucide-check-check text-xs" />
+              <span class="i-lucide-check-check text-xs" aria-hidden="true" />
             </button>
           </div>
 
           <div class="mt-1.5 flex gap-2 items-center justify-between">
             <button
               type="button"
-              class="group p-0 text-left border-0 bg-transparent flex gap-2 min-w-0 cursor-pointer items-center focus-visible:outline-none"
+              class="group p-0 text-left border-0 rounded bg-transparent flex gap-2 min-w-0 cursor-pointer items-center focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500/70"
               :title="`Open ${activeRepoGroup.repoFullName} in browser`"
               @click="emit('openRepoHomepage', activeRepoGroup.repoFullName)"
             >
               <img
                 v-if="activeRepoGroup.repoOwnerAvatarUrl && !headerAvatarFailed"
                 :src="activeRepoGroup.repoOwnerAvatarUrl"
-                :alt="activeRepoGroup.repoOwner"
+                alt=""
+                aria-hidden="true"
                 class="rounded-full bg-neutral-100 shrink-0 h-4.5 w-4.5 ring-1 ring-black/8 object-cover dark:bg-neutral-800 dark:ring-white/10"
                 @error="headerAvatarFailed = true"
               >
               <span
                 v-else
-                class="text-neutral-400 rounded-full bg-neutral-100 flex shrink-0 h-4.5 w-4.5 items-center justify-center dark:bg-neutral-800"
+                aria-hidden="true"
+                class="text-neutral-500 rounded-full bg-neutral-100 flex shrink-0 h-4.5 w-4.5 items-center justify-center dark:text-neutral-400 dark:bg-neutral-800"
               >
                 <span class="i-octicon-repo-16 text-[11px]" />
               </span>
 
               <span class="text-[12.5px] text-neutral-900 font-semibold truncate dark:text-neutral-100 group-focus-visible:underline group-hover:underline">
                 <template v-if="activeRepoNameParts">
-                  <span class="text-neutral-400 font-normal dark:text-neutral-500">{{ activeRepoNameParts.owner }}/</span>{{ activeRepoNameParts.name }}
+                  <span class="text-neutral-500 font-normal dark:text-neutral-400">{{ activeRepoNameParts.owner }}/</span>{{ activeRepoNameParts.name }}
                 </template>
                 <template v-else>
                   {{ activeRepoGroup.repoFullName }}
@@ -237,10 +240,10 @@ onBeforeUnmount(() => {
 
         <div
           v-if="activeRepoGroup.items.length === 0"
-          class="text-neutral-400 px-6 py-16 text-center flex flex-col items-center justify-center"
+          class="text-neutral-500 px-6 py-16 text-center flex flex-col items-center justify-center dark:text-neutral-400"
         >
-          <span class="i-lucide-inbox text-2xl mb-2 opacity-60" />
-          <p class="text-xs text-neutral-600 font-medium m-0 dark:text-neutral-300">
+          <span class="i-lucide-inbox text-2xl mb-2 opacity-60" aria-hidden="true" />
+          <p class="text-xs text-neutral-700 font-medium m-0 dark:text-neutral-200">
             All clear
           </p>
           <p class="text-[11px] mt-1">
@@ -272,20 +275,22 @@ onBeforeUnmount(() => {
 
       <div
         v-else-if="items.length === 0 && syncing"
-        class="text-neutral-400 px-6 py-16 text-center flex flex-col items-center justify-center"
+        role="status"
+        aria-live="polite"
+        class="text-neutral-500 px-6 py-16 text-center flex flex-col items-center justify-center dark:text-neutral-400"
       >
-        <span class="i-lucide-loader-2 text-xl mb-2 opacity-60 animate-spin" />
-        <p class="text-xs text-neutral-600 font-medium m-0 dark:text-neutral-300">
+        <span class="i-lucide-loader-2 text-xl mb-2 opacity-60 animate-spin" aria-hidden="true" />
+        <p class="text-xs text-neutral-700 font-medium m-0 dark:text-neutral-200">
           {{ enriching ? 'Auto-dismissing notifications…' : 'Loading notifications…' }}
         </p>
       </div>
 
       <div
         v-else-if="items.length === 0"
-        class="text-neutral-400 px-6 py-16 text-center flex flex-col items-center justify-center"
+        class="text-neutral-500 px-6 py-16 text-center flex flex-col items-center justify-center dark:text-neutral-400"
       >
-        <span class="i-lucide-inbox text-2xl mb-2 opacity-60" />
-        <p class="text-xs text-neutral-600 font-medium m-0 dark:text-neutral-300">
+        <span class="i-lucide-inbox text-2xl mb-2 opacity-60" aria-hidden="true" />
+        <p class="text-xs text-neutral-700 font-medium m-0 dark:text-neutral-200">
           All clear
         </p>
         <p class="text-[11px] mt-1">

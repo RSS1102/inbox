@@ -70,7 +70,7 @@ onMounted(() => {
 <template>
   <div ref="listRef" class="@container">
     <div class="px-2 py-2.5">
-      <h2 class="text-xs text-neutral-500 font-semibold m-0 px-2 pb-1.5 dark:text-neutral-400">
+      <h2 class="text-xs text-neutral-600 font-semibold m-0 px-2 pb-1.5 dark:text-neutral-400">
         Repositories
       </h2>
 
@@ -80,7 +80,8 @@ onMounted(() => {
           :key="group.repoFullName"
           :data-repo="group.repoFullName"
           type="button"
-          class="group px-2 py-1.75 text-left border-0 rounded-md flex gap-2 w-full cursor-pointer transition-colors items-center justify-between relative"
+          :aria-current="highlightedRepo === group.repoFullName ? 'true' : undefined"
+          class="group px-2 py-1.75 text-left border-0 rounded-md flex gap-2 w-full cursor-pointer transition-colors items-center justify-between relative focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500/70"
           :class="highlightedRepo === group.repoFullName
             ? 'bg-neutral-200/70 text-neutral-900 font-semibold dark:bg-neutral-800/85 dark:text-neutral-50'
             : 'bg-transparent text-neutral-800 font-normal hover:bg-neutral-100/90 dark:text-neutral-200 dark:hover:bg-neutral-800/50'"
@@ -88,6 +89,7 @@ onMounted(() => {
         >
           <span
             v-if="highlightedRepo === group.repoFullName"
+            aria-hidden="true"
             class="rounded-full bg-blue-600 w-0.75 bottom-1.5 top-1.5 absolute dark:bg-blue-500 -left-1.5"
           />
 
@@ -95,21 +97,28 @@ onMounted(() => {
             <img
               v-if="group.repoOwnerAvatarUrl && !failedAvatars.has(group.repoOwnerAvatarUrl)"
               :src="group.repoOwnerAvatarUrl"
-              :alt="group.repoOwner"
+              alt=""
+              aria-hidden="true"
               class="rounded-full bg-neutral-100 shrink-0 h-4.5 w-4.5 ring-1 ring-black/8 object-cover dark:bg-neutral-800 dark:ring-white/10"
               loading="lazy"
               @error="onAvatarError(group.repoOwnerAvatarUrl)"
             >
             <span
               v-else
-              class="text-neutral-400 rounded-full bg-neutral-100 flex shrink-0 h-4.5 w-4.5 items-center justify-center dark:bg-neutral-800"
+              aria-hidden="true"
+              class="text-neutral-500 rounded-full bg-neutral-100 flex shrink-0 h-4.5 w-4.5 items-center justify-center dark:text-neutral-400 dark:bg-neutral-800"
             >
               <span class="i-octicon-repo-16 text-[11px]" />
             </span>
 
             <span class="text-[13px] leading-snug truncate">
               <template v-if="nameParts">
-                <span class="text-neutral-400 font-normal dark:text-neutral-500">{{ nameParts.owner }}/</span>{{ nameParts.name }}
+                <span
+                  class="font-normal"
+                  :class="highlightedRepo === group.repoFullName
+                    ? 'text-neutral-600 dark:text-neutral-300'
+                    : 'text-neutral-500 dark:text-neutral-400'"
+                >{{ nameParts.owner }}/</span>{{ nameParts.name }}
               </template>
               <template v-else>
                 {{ group.repoFullName }}

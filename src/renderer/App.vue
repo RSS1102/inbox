@@ -340,40 +340,40 @@ onBeforeUnmount(() => {
 
         <div
           v-else-if="!browserState.url"
-          class="text-neutral-400 px-8 text-center flex flex-col h-full items-center justify-center"
+          class="text-neutral-600 px-8 text-center flex flex-col h-full items-center justify-center dark:text-neutral-400"
         >
-          <span class="i-octicon-mark-github-16 text-3xl mb-3 opacity-35" />
-          <p class="text-sm text-neutral-600 font-medium m-0 dark:text-neutral-300">
+          <span class="i-octicon-mark-github-16 text-3xl text-neutral-500 mb-3 opacity-50 dark:text-neutral-400" aria-hidden="true" />
+          <p class="text-sm text-neutral-700 font-medium m-0 dark:text-neutral-200">
             Select a notification to open GitHub side-by-side
           </p>
-          <p class="text-xs text-neutral-500 mt-1 max-w-md">
+          <p class="text-xs text-neutral-600 mt-1 max-w-md dark:text-neutral-400">
             GitHub loads directly in this embedded Chromium pane with persistent login, with no CSP issues and the full GitHub UI intact.
           </p>
 
-          <div class="text-[11.5px] text-neutral-500 mt-6 text-left gap-x-6 gap-y-2 grid grid-cols-2">
+          <div class="text-[11.5px] text-neutral-600 mt-6 text-left gap-x-6 gap-y-2 grid grid-cols-2 dark:text-neutral-400">
             <div class="flex gap-2 items-center">
-              <kbd class="text-[10px] font-mono px-1.5 py-0.5 border panel-border rounded bg-white dark:bg-neutral-900">j</kbd>
-              <kbd class="text-[10px] font-mono px-1.5 py-0.5 border panel-border rounded bg-white dark:bg-neutral-900">k</kbd>
+              <kbd class="text-[10px] text-neutral-700 font-mono px-1.5 py-0.5 border panel-border rounded bg-white dark:text-neutral-300 dark:bg-neutral-900">j</kbd>
+              <kbd class="text-[10px] text-neutral-700 font-mono px-1.5 py-0.5 border panel-border rounded bg-white dark:text-neutral-300 dark:bg-neutral-900">k</kbd>
               <span>Navigate list</span>
             </div>
             <div class="flex gap-2 items-center">
-              <kbd class="text-[10px] font-mono px-1.5 py-0.5 border panel-border rounded bg-white dark:bg-neutral-900">⌥X</kbd>
+              <kbd class="text-[10px] text-neutral-700 font-mono px-1.5 py-0.5 border panel-border rounded bg-white dark:text-neutral-300 dark:bg-neutral-900">⌥X</kbd>
               <span>Mark Done & next</span>
             </div>
             <div class="flex gap-2 items-center">
-              <kbd class="text-[10px] font-mono px-1.5 py-0.5 border panel-border rounded bg-white dark:bg-neutral-900">m</kbd>
+              <kbd class="text-[10px] text-neutral-700 font-mono px-1.5 py-0.5 border panel-border rounded bg-white dark:text-neutral-300 dark:bg-neutral-900">m</kbd>
               <span>Unsubscribe & done</span>
             </div>
             <div class="flex gap-2 items-center">
-              <kbd class="text-[10px] font-mono px-1.5 py-0.5 border panel-border rounded bg-white dark:bg-neutral-900">s</kbd>
+              <kbd class="text-[10px] text-neutral-700 font-mono px-1.5 py-0.5 border panel-border rounded bg-white dark:text-neutral-300 dark:bg-neutral-900">s</kbd>
               <span>Pin / bypass rules</span>
             </div>
             <div class="flex gap-2 items-center">
-              <kbd class="text-[10px] font-mono px-1.5 py-0.5 border panel-border rounded bg-white dark:bg-neutral-900">r</kbd>
+              <kbd class="text-[10px] text-neutral-700 font-mono px-1.5 py-0.5 border panel-border rounded bg-white dark:text-neutral-300 dark:bg-neutral-900">r</kbd>
               <span>Refresh</span>
             </div>
             <div class="flex gap-2 items-center">
-              <kbd class="text-[10px] font-mono px-1.5 py-0.5 border panel-border rounded bg-white dark:bg-neutral-900">/</kbd>
+              <kbd class="text-[10px] text-neutral-700 font-mono px-1.5 py-0.5 border panel-border rounded bg-white dark:text-neutral-300 dark:bg-neutral-900">/</kbd>
               <span>Filter notifications</span>
             </div>
           </div>

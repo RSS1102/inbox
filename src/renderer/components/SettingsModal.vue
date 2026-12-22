@@ -86,24 +86,24 @@ const updateBadge = computed<{ label: string, className: string } | null>(() => 
     case 'checking':
       return {
         label: 'Checking…',
-        className: 'bg-sky-500/15 text-sky-600 dark:text-sky-400',
+        className: 'bg-sky-500/15 text-sky-700 dark:text-sky-300',
       }
     case 'available':
       return {
         label: props.updateState.latestVersion
           ? `v${props.updateState.latestVersion} available`
           : 'Update available',
-        className: 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400',
+        className: 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300',
       }
     case 'downloading':
       return {
         label: `Downloading ${props.updateState.progress?.percent ?? 0}%`,
-        className: 'bg-sky-500/15 text-sky-600 dark:text-sky-400 tabular-nums',
+        className: 'bg-sky-500/15 text-sky-700 dark:text-sky-300 tabular-nums',
       }
     case 'downloaded':
       return {
         label: 'Ready to install',
-        className: 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400',
+        className: 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300',
       }
     case 'up-to-date':
       return {
@@ -113,7 +113,7 @@ const updateBadge = computed<{ label: string, className: string } | null>(() => 
     case 'error':
       return {
         label: 'Check failed',
-        className: 'bg-red-500/15 text-red-600 dark:text-red-400',
+        className: 'bg-red-500/15 text-red-700 dark:text-red-300',
       }
     default:
       return null
@@ -298,14 +298,17 @@ function formatRuleSummary(rule: CustomRule): string {
 
 <template>
   <div
+    role="dialog"
+    aria-modal="true"
+    aria-labelledby="settings-modal-title"
     class="p-6 bg-black/45 flex items-center inset-0 justify-center fixed z-50 backdrop-blur-xs"
     @click.self="emit('close')"
   >
     <div class="border panel-border rounded-xl bg-white flex flex-col h-[min(640px,85vh)] max-h-full max-w-2xl w-full shadow-2xl overflow-hidden dark:bg-[#161b22]">
       <div class="px-5 py-3.5 border-b panel-border flex shrink-0 items-center justify-between">
         <div class="flex gap-2 items-center">
-          <span class="i-lucide-sliders-horizontal text-sm text-neutral-500" />
-          <h2 class="text-sm font-semibold m-0">
+          <span class="i-lucide-sliders-horizontal text-sm text-neutral-600 dark:text-neutral-400" aria-hidden="true" />
+          <h2 id="settings-modal-title" class="text-sm font-semibold m-0">
             Settings & Auto-Dismiss Rules
           </h2>
         </div>
@@ -313,13 +316,18 @@ function formatRuleSummary(rule: CustomRule): string {
           type="button"
           class="icon-btn"
           title="Close (Esc)"
+          aria-label="Close settings"
           @click="emit('close')"
         >
-          <span class="i-lucide-x text-sm" />
+          <span class="i-lucide-x text-sm" aria-hidden="true" />
         </button>
       </div>
 
-      <div class="px-5 py-2 border-b panel-border bg-neutral-50/70 flex shrink-0 gap-1 dark:bg-[#0d1117]">
+      <div
+        role="tablist"
+        aria-label="Settings sections"
+        class="px-5 py-2 border-b panel-border bg-neutral-50/70 flex shrink-0 gap-1 dark:bg-[#0d1117]"
+      >
         <button
           v-for="tab in [
             { id: 'general', label: 'General & Auth' },
@@ -329,7 +337,9 @@ function formatRuleSummary(rule: CustomRule): string {
           ] as const"
           :key="tab.id"
           type="button"
-          class="text-xs font-medium px-3 py-1.25 border-0 rounded-md cursor-pointer transition-colors"
+          role="tab"
+          :aria-selected="activeSection === tab.id"
+          class="text-xs font-medium px-3 py-1.25 border-0 rounded-md cursor-pointer transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500/70"
           :class="activeSection === tab.id
             ? 'bg-neutral-900 text-white dark:bg-neutral-100 dark:text-neutral-900'
             : 'bg-transparent text-neutral-600 hover:bg-neutral-200/70 dark:text-neutral-400 dark:hover:bg-neutral-800'"
@@ -343,14 +353,14 @@ function formatRuleSummary(rule: CustomRule): string {
         <div v-if="activeSection === 'general'" class="space-y-5">
           <section class="p-4 border panel-border rounded-lg">
             <div class="flex items-center justify-between">
-              <h3 class="text-xs text-neutral-500 tracking-wide font-semibold m-0 uppercase">
+              <h3 class="text-xs text-neutral-600 tracking-wide font-semibold m-0 uppercase dark:text-neutral-400">
                 GitHub Authentication
               </h3>
               <span
                 class="text-[11px] font-medium px-2 py-0.5 rounded-full"
                 :class="authStatus.configured
-                  ? 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400'
-                  : 'bg-amber-500/15 text-amber-600 dark:text-amber-400'"
+                  ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                  : 'bg-amber-500/15 text-amber-700 dark:text-amber-300'"
               >
                 {{ authStatus.configured ? `Connected (${authStatus.source})` : 'Not connected' }}
               </span>
@@ -368,23 +378,25 @@ function formatRuleSummary(rule: CustomRule): string {
                 <img
                   v-if="authStatus.avatarUrl"
                   :src="authStatus.avatarUrl"
+                  alt=""
+                  aria-hidden="true"
                   class="rounded-full h-5 w-5"
                 >
                 <span class="font-medium">@{{ authStatus.login }}</span>
-                <span class="text-[11px] text-neutral-400 font-mono">{{ authStatus.maskedToken }}</span>
+                <span class="text-[11px] text-neutral-600 font-mono dark:text-neutral-400">{{ authStatus.maskedToken }}</span>
               </div>
               <div class="flex gap-2 items-center">
                 <button
                   v-if="authStatus.source === 'manual'"
                   type="button"
-                  class="text-xs text-red-500 border-0 bg-transparent cursor-pointer hover:underline"
+                  class="text-xs text-red-600 border-0 rounded bg-transparent cursor-pointer dark:text-red-400 focus-visible:outline-none hover:underline focus-visible:ring-2 focus-visible:ring-sky-500/70"
                   @click="clearManualToken"
                 >
                   Remove manual token
                 </button>
                 <button
                   type="button"
-                  class="text-[11px] px-2 py-0.75 border panel-border rounded bg-white cursor-pointer dark:bg-neutral-800"
+                  class="text-[11px] text-neutral-700 px-2 py-0.75 border panel-border rounded bg-white cursor-pointer dark:text-neutral-200 focus-visible:outline-none dark:bg-neutral-800 focus-visible:ring-2 focus-visible:ring-sky-500/70"
                   @click="emit('refreshAuth')"
                 >
                   Re-check
@@ -396,13 +408,14 @@ function formatRuleSummary(rule: CustomRule): string {
               <input
                 v-model="tokenInput"
                 type="password"
+                aria-label="Optional manual classic token"
                 placeholder="Optional manual classic token (ghp_…)"
-                class="text-xs px-2.5 py-1.5 outline-none border panel-border rounded-md bg-white flex-1 focus:border-sky-500 dark:bg-neutral-900"
+                class="text-xs text-neutral-800 px-2.5 py-1.5 outline-none border panel-border rounded-md bg-white flex-1 dark:text-neutral-100 placeholder:text-neutral-500 focus:border-sky-500 dark:bg-neutral-900 focus-visible:ring-2 focus-visible:ring-sky-500/70 dark:placeholder:text-neutral-400"
                 @keydown.enter="saveToken"
               >
               <button
                 type="button"
-                class="text-xs text-white font-medium px-3 py-1.5 border-0 rounded-md bg-neutral-900 cursor-pointer dark:text-neutral-900 dark:bg-neutral-100 disabled:opacity-40 hover:opacity-90"
+                class="text-xs text-white font-medium px-3 py-1.5 border-0 rounded-md bg-neutral-900 cursor-pointer dark:text-neutral-900 focus-visible:outline-none dark:bg-neutral-100 disabled:opacity-40 hover:opacity-90 focus-visible:ring-2 focus-visible:ring-sky-500/70 focus-visible:ring-offset-1 dark:focus-visible:ring-offset-[#161b22]"
                 :disabled="!tokenInput.trim()"
                 @click="saveToken"
               >
@@ -414,18 +427,20 @@ function formatRuleSummary(rule: CustomRule): string {
           <section class="p-4 border panel-border rounded-lg space-y-3">
             <div class="flex gap-2 items-center justify-between">
               <div class="flex gap-2 items-center">
-                <h3 class="text-xs text-neutral-500 tracking-wide font-semibold m-0 uppercase">
+                <h3 class="text-xs text-neutral-600 tracking-wide font-semibold m-0 uppercase dark:text-neutral-400">
                   Updates
                 </h3>
                 <span
                   v-if="updateState.currentVersion"
-                  class="text-[11px] text-neutral-500 font-mono px-1.5 py-0.25 rounded bg-neutral-100 dark:text-neutral-400 dark:bg-neutral-800"
+                  class="text-[11px] text-neutral-600 font-mono px-1.5 py-0.25 rounded bg-neutral-100 dark:text-neutral-300 dark:bg-neutral-800"
                 >
                   v{{ updateState.currentVersion }}
                 </span>
               </div>
               <span
                 v-if="updateBadge"
+                role="status"
+                aria-live="polite"
                 class="text-[11px] font-medium px-2 py-0.5 rounded-full"
                 :class="updateBadge.className"
               >
@@ -436,11 +451,11 @@ function formatRuleSummary(rule: CustomRule): string {
             <div v-if="updateState.status === 'downloading'" class="space-y-1.5">
               <div class="rounded-full bg-neutral-200 h-1.5 w-full overflow-hidden dark:bg-neutral-800">
                 <div
-                  class="rounded-full bg-sky-500 h-full transition-all duration-150"
+                  class="rounded-full bg-sky-600 h-full transition-all duration-150 dark:bg-sky-500"
                   :style="{ width: `${updateState.progress?.percent ?? 0}%` }"
                 />
               </div>
-              <div class="text-[11px] text-neutral-500 flex items-center justify-between tabular-nums">
+              <div class="text-[11px] text-neutral-600 flex items-center justify-between tabular-nums dark:text-neutral-400">
                 <span>Downloading v{{ updateState.latestVersion }}…</span>
                 <span>{{ downloadProgressLabel || `${updateState.progress?.percent ?? 0}%` }}</span>
               </div>
@@ -454,7 +469,7 @@ function formatRuleSummary(rule: CustomRule): string {
               <p class="text-xs text-neutral-600 m-0 dark:text-neutral-400">
                 Version <strong class="font-mono">v{{ updateState.latestVersion }}</strong> is available on GitHub Releases.
               </p>
-              <p v-if="updateState.error" class="text-[11px] text-amber-600 m-0 dark:text-amber-400">
+              <p v-if="updateState.error" class="text-[11px] text-amber-700 m-0 dark:text-amber-300">
                 {{ updateState.error }}
               </p>
             </div>
@@ -467,7 +482,7 @@ function formatRuleSummary(rule: CustomRule): string {
               Checking GitHub Releases for updates…
             </p>
 
-            <p v-else-if="updateState.status === 'error'" class="text-xs text-red-600 m-0 dark:text-red-400">
+            <p v-else-if="updateState.status === 'error'" role="alert" class="text-xs text-red-600 m-0 dark:text-red-400">
               {{ updateState.error || 'Could not check for updates.' }}
             </p>
 
@@ -478,13 +493,14 @@ function formatRuleSummary(rule: CustomRule): string {
             <div class="flex flex-wrap gap-2 items-center">
               <button
                 type="button"
-                class="text-xs font-medium px-2.5 py-1.25 border panel-border rounded-md bg-white inline-flex gap-1.5 cursor-pointer items-center dark:bg-neutral-800 hover:bg-neutral-100 disabled:opacity-45 disabled:cursor-default dark:hover:bg-neutral-700"
+                class="text-xs text-neutral-700 font-medium px-2.5 py-1.25 border panel-border rounded-md bg-white inline-flex gap-1.5 cursor-pointer items-center dark:text-neutral-200 focus-visible:outline-none dark:bg-neutral-800 hover:bg-neutral-100 disabled:opacity-45 disabled:cursor-default focus-visible:ring-2 focus-visible:ring-sky-500/70 dark:hover:bg-neutral-700"
                 :disabled="updateState.status === 'checking' || updateState.status === 'downloading'"
                 @click="emit('checkForUpdates')"
               >
                 <span
                   class="i-lucide-refresh-cw text-xs"
                   :class="updateState.status === 'checking' ? 'animate-spin' : ''"
+                  aria-hidden="true"
                 />
                 <span>Check for updates</span>
               </button>
@@ -492,10 +508,10 @@ function formatRuleSummary(rule: CustomRule): string {
               <button
                 v-if="updateState.status === 'downloaded'"
                 type="button"
-                class="text-xs text-white font-medium px-3 py-1.25 border-0 rounded-md bg-emerald-600 inline-flex gap-1.5 cursor-pointer items-center hover:bg-emerald-500"
+                class="text-xs text-white font-medium px-3 py-1.25 border-0 rounded-md bg-emerald-700 inline-flex gap-1.5 cursor-pointer items-center focus-visible:outline-none dark:bg-emerald-600 hover:bg-emerald-600 focus-visible:ring-2 focus-visible:ring-sky-500/70 focus-visible:ring-offset-1 dark:hover:bg-emerald-500 dark:focus-visible:ring-offset-[#161b22]"
                 @click="emit('installUpdate')"
               >
-                <span class="i-lucide-rotate-ccw text-xs" />
+                <span class="i-lucide-rotate-ccw text-xs" aria-hidden="true" />
                 <span>Restart to update</span>
               </button>
 
@@ -503,45 +519,45 @@ function formatRuleSummary(rule: CustomRule): string {
                 <button
                   v-if="updateState.canAutoInstall"
                   type="button"
-                  class="text-xs text-white font-medium px-3 py-1.25 border-0 rounded-md bg-neutral-900 inline-flex gap-1.5 cursor-pointer items-center dark:text-neutral-900 dark:bg-neutral-100 hover:opacity-90"
+                  class="text-xs text-white font-medium px-3 py-1.25 border-0 rounded-md bg-neutral-900 inline-flex gap-1.5 cursor-pointer items-center dark:text-neutral-900 focus-visible:outline-none dark:bg-neutral-100 hover:opacity-90 focus-visible:ring-2 focus-visible:ring-sky-500/70 focus-visible:ring-offset-1 dark:focus-visible:ring-offset-[#161b22]"
                   @click="emit('downloadUpdate')"
                 >
-                  <span class="i-lucide-download text-xs" />
+                  <span class="i-lucide-download text-xs" aria-hidden="true" />
                   <span>Download &amp; Install</span>
                 </button>
 
                 <button
                   v-else-if="updateState.downloadUrl"
                   type="button"
-                  class="text-xs text-white font-medium px-3 py-1.25 border-0 rounded-md bg-neutral-900 inline-flex gap-1.5 cursor-pointer items-center dark:text-neutral-900 dark:bg-neutral-100 hover:opacity-90"
+                  class="text-xs text-white font-medium px-3 py-1.25 border-0 rounded-md bg-neutral-900 inline-flex gap-1.5 cursor-pointer items-center dark:text-neutral-900 focus-visible:outline-none dark:bg-neutral-100 hover:opacity-90 focus-visible:ring-2 focus-visible:ring-sky-500/70 focus-visible:ring-offset-1 dark:focus-visible:ring-offset-[#161b22]"
                   @click="emit('openExternal', updateState.downloadUrl)"
                 >
-                  <span class="i-lucide-download text-xs" />
+                  <span class="i-lucide-download text-xs" aria-hidden="true" />
                   <span>Download DMG</span>
                 </button>
 
                 <button
                   v-if="updateState.releaseUrl"
                   type="button"
-                  class="text-xs text-sky-600 font-medium px-2 py-1.25 border-0 bg-transparent inline-flex gap-1 cursor-pointer items-center dark:text-sky-400 hover:underline"
+                  class="text-xs text-sky-700 font-medium px-2 py-1.25 border-0 rounded bg-transparent inline-flex gap-1 cursor-pointer items-center dark:text-sky-400 focus-visible:outline-none hover:underline focus-visible:ring-2 focus-visible:ring-sky-500/70"
                   @click="emit('openExternal', updateState.releaseUrl)"
                 >
                   <span>View release</span>
-                  <span class="i-lucide-external-link text-[11px]" />
+                  <span class="i-lucide-external-link text-[11px]" aria-hidden="true" />
                 </button>
               </template>
             </div>
           </section>
 
           <section class="p-4 border panel-border rounded-lg space-y-3">
-            <h3 class="text-xs text-neutral-500 tracking-wide font-semibold m-0 uppercase">
+            <h3 class="text-xs text-neutral-600 tracking-wide font-semibold m-0 uppercase dark:text-neutral-400">
               Behavior & Display
             </h3>
 
             <label class="flex gap-4 cursor-pointer items-center justify-between">
               <div>
                 <div class="text-xs font-medium">Auto-dismiss matching noise on sync</div>
-                <div class="text-[11px] text-neutral-500">Automatically run default & custom rules via GitHub API</div>
+                <div class="text-[11px] text-neutral-600 dark:text-neutral-400">Automatically run default & custom rules via GitHub API</div>
               </div>
               <input
                 type="checkbox"
@@ -553,7 +569,7 @@ function formatRuleSummary(rule: CustomRule): string {
             <label class="flex gap-4 cursor-pointer items-center justify-between">
               <div>
                 <div class="text-xs font-medium">Dry-Run mode</div>
-                <div class="text-[11px] text-neutral-500">Tag matching noise items with a badge instead of calling markDone on GitHub</div>
+                <div class="text-[11px] text-neutral-600 dark:text-neutral-400">Tag matching noise items with a badge instead of calling markDone on GitHub</div>
               </div>
               <input
                 type="checkbox"
@@ -565,7 +581,7 @@ function formatRuleSummary(rule: CustomRule): string {
             <label class="flex gap-4 cursor-pointer items-center justify-between">
               <div>
                 <div class="text-xs font-medium">Hide issue / PR numbers</div>
-                <div class="text-[11px] text-neutral-500">Cleaner titles like Refined GitHub Notifications</div>
+                <div class="text-[11px] text-neutral-600 dark:text-neutral-400">Cleaner titles like Refined GitHub Notifications</div>
               </div>
               <input
                 type="checkbox"
@@ -577,7 +593,7 @@ function formatRuleSummary(rule: CustomRule): string {
             <label class="flex gap-4 cursor-pointer items-center justify-between">
               <div>
                 <div class="text-xs font-medium">Show notable reactions (≥3)</div>
-                <div class="text-[11px] text-neutral-500">Display emoji reaction badges from GraphQL enrichment</div>
+                <div class="text-[11px] text-neutral-600 dark:text-neutral-400">Display emoji reaction badges from GraphQL enrichment</div>
               </div>
               <input
                 type="checkbox"
@@ -589,7 +605,7 @@ function formatRuleSummary(rule: CustomRule): string {
             <label class="flex gap-4 cursor-pointer items-center justify-between">
               <div>
                 <div class="text-xs font-medium">Inject minimal CSS into GitHub pane</div>
-                <div class="text-[11px] text-neutral-500">Hide GitHub's redundant notification shelf and header unread blue dot</div>
+                <div class="text-[11px] text-neutral-600 dark:text-neutral-400">Hide GitHub's redundant notification shelf and header unread blue dot</div>
               </div>
               <input
                 type="checkbox"
@@ -603,8 +619,9 @@ function formatRuleSummary(rule: CustomRule): string {
                 Theme (synced with GitHub pane)
               </div>
               <select
+                aria-label="Theme"
                 :value="settings.theme"
-                class="text-xs px-2.5 py-1 border panel-border rounded-md bg-white dark:bg-neutral-900"
+                class="text-xs text-neutral-800 px-2.5 py-1 outline-none border panel-border rounded-md bg-white dark:text-neutral-100 focus:border-sky-500 dark:bg-neutral-900 focus-visible:ring-2 focus-visible:ring-sky-500/70"
                 @change="emit('updateSettings', { theme: ($event.target as HTMLSelectElement).value as ThemeMode })"
               >
                 <option value="system">
@@ -623,22 +640,22 @@ function formatRuleSummary(rule: CustomRule): string {
 
         <div v-else-if="activeSection === 'userscript'" class="space-y-3">
           <div class="flex gap-3 items-start justify-between">
-            <p class="text-xs text-neutral-500 m-0">
+            <p class="text-xs text-neutral-600 m-0 dark:text-neutral-400">
               Built-in webview enhancements ported from
               <button
                 type="button"
-                class="text-xs text-sky-600 font-medium p-0 border-0 bg-transparent inline-flex gap-0.5 cursor-pointer items-center dark:text-sky-400 hover:underline"
+                class="text-xs text-sky-700 font-medium p-0 border-0 rounded bg-transparent inline-flex gap-0.5 cursor-pointer items-center dark:text-sky-400 focus-visible:outline-none hover:underline focus-visible:ring-2 focus-visible:ring-sky-500/70"
                 @click="emit('openExternal', REFINED_GITHUB_USERSCRIPT_REPO_URL)"
               >
                 <span>antfu/refined-github-userscript</span>
-                <span class="i-lucide-external-link text-[11px]" />
+                <span class="i-lucide-external-link text-[11px]" aria-hidden="true" />
               </button>.
               Toggles apply live to the GitHub pane.
             </p>
             <div class="flex shrink-0 gap-1.5 items-center">
               <button
                 type="button"
-                class="text-[11px] px-2 py-0.75 border panel-border rounded bg-white cursor-pointer dark:bg-neutral-800 disabled:opacity-40 disabled:cursor-default"
+                class="text-[11px] text-neutral-700 px-2 py-0.75 border panel-border rounded bg-white cursor-pointer dark:text-neutral-200 focus-visible:outline-none dark:bg-neutral-800 disabled:opacity-40 disabled:cursor-default focus-visible:ring-2 focus-visible:ring-sky-500/70"
                 :disabled="allUserscriptFeaturesEnabled"
                 @click="toggleAllUserscriptFeatures(true)"
               >
@@ -646,7 +663,7 @@ function formatRuleSummary(rule: CustomRule): string {
               </button>
               <button
                 type="button"
-                class="text-[11px] px-2 py-0.75 border panel-border rounded bg-white cursor-pointer dark:bg-neutral-800 disabled:opacity-40 disabled:cursor-default"
+                class="text-[11px] text-neutral-700 px-2 py-0.75 border panel-border rounded bg-white cursor-pointer dark:text-neutral-200 focus-visible:outline-none dark:bg-neutral-800 disabled:opacity-40 disabled:cursor-default focus-visible:ring-2 focus-visible:ring-sky-500/70"
                 :disabled="!anyUserscriptFeatureEnabled"
                 @click="toggleAllUserscriptFeatures(false)"
               >
@@ -664,11 +681,11 @@ function formatRuleSummary(rule: CustomRule): string {
               <div class="min-w-0">
                 <div class="flex flex-wrap gap-2 items-center">
                   <span class="text-xs font-medium">{{ feature.name }}</span>
-                  <span class="text-[10.5px] text-neutral-500 px-1.5 py-0.25 rounded bg-neutral-100 dark:text-neutral-400 dark:bg-neutral-800">
+                  <span class="text-[10.5px] text-neutral-600 px-1.5 py-0.25 rounded bg-neutral-100 dark:text-neutral-300 dark:bg-neutral-800">
                     {{ feature.appliesTo }}
                   </span>
                 </div>
-                <div class="text-[11px] text-neutral-500 mt-0.5">
+                <div class="text-[11px] text-neutral-600 mt-0.5 dark:text-neutral-400">
                   {{ feature.description }}
                 </div>
               </div>
@@ -695,7 +712,7 @@ function formatRuleSummary(rule: CustomRule): string {
                   <div class="text-[11.5px] font-medium">
                     {{ option.label }}
                   </div>
-                  <div class="text-[11px] text-neutral-500">
+                  <div class="text-[11px] text-neutral-600 dark:text-neutral-400">
                     {{ option.description }}
                   </div>
                 </div>
@@ -713,7 +730,7 @@ function formatRuleSummary(rule: CustomRule): string {
 
         <div v-else-if="activeSection === 'presets'" class="space-y-4">
           <div class="px-3 py-2 border panel-border rounded-lg bg-neutral-50/80 flex gap-2 items-center dark:bg-[#0d1117]">
-            <span class="i-lucide-pin text-xs text-amber-500 shrink-0 dark:text-amber-400" />
+            <span class="i-lucide-pin text-xs text-amber-600 shrink-0 dark:text-amber-400" aria-hidden="true" />
             <span class="text-xs text-neutral-600 dark:text-neutral-400">
               Pinned notifications always bypass all rules.
             </span>
@@ -721,8 +738,8 @@ function formatRuleSummary(rule: CustomRule): string {
 
           <section class="space-y-1.5">
             <div class="px-1 flex gap-1.5 items-center">
-              <span class="i-lucide-git-pull-request text-xs text-neutral-400 dark:text-neutral-500" />
-              <h3 class="text-[11px] text-neutral-500 tracking-wide font-semibold m-0 uppercase dark:text-neutral-400">
+              <span class="i-lucide-git-pull-request text-xs text-neutral-500 dark:text-neutral-400" aria-hidden="true" />
+              <h3 class="text-[11px] text-neutral-600 tracking-wide font-semibold m-0 uppercase dark:text-neutral-400">
                 Issues & Pull Requests
               </h3>
             </div>
@@ -776,9 +793,11 @@ function formatRuleSummary(rule: CustomRule): string {
                     </label>
                     <span
                       v-if="botLoginsSaved && !botLoginsDirty"
-                      class="text-[11px] text-emerald-600 font-medium inline-flex gap-1 items-center dark:text-emerald-400"
+                      role="status"
+                      aria-live="polite"
+                      class="text-[11px] text-emerald-700 font-medium inline-flex gap-1 items-center dark:text-emerald-400"
                     >
-                      <span class="i-lucide-check text-xs" />
+                      <span class="i-lucide-check text-xs" aria-hidden="true" />
                       <span>Saved</span>
                     </span>
                   </div>
@@ -788,16 +807,16 @@ function formatRuleSummary(rule: CustomRule): string {
                       v-model="botLoginsDraft"
                       type="text"
                       placeholder="renovate, dependabot, …"
-                      class="text-[11.5px] text-neutral-800 px-2.5 py-1.25 outline-none border panel-border rounded-md bg-white flex-1 min-w-0 transition-colors dark:text-neutral-200 focus:border-sky-500 dark:bg-neutral-900"
+                      class="text-[11.5px] text-neutral-800 px-2.5 py-1.25 outline-none border panel-border rounded-md bg-white flex-1 min-w-0 transition-colors dark:text-neutral-200 placeholder:text-neutral-500 focus:border-sky-500 dark:bg-neutral-900 focus-visible:ring-2 focus-visible:ring-sky-500/70 dark:placeholder:text-neutral-400"
                       @blur="saveBotLogins"
                       @keydown.enter="saveBotLogins"
                     >
                     <button
                       type="button"
-                      class="text-[11px] font-medium px-2.5 py-1.25 border rounded-md shrink-0 transition-colors"
+                      class="text-[11px] font-medium px-2.5 py-1.25 border rounded-md shrink-0 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500/70"
                       :class="botLoginsDirty
                         ? 'border-transparent bg-neutral-900 text-white cursor-pointer hover:opacity-90 dark:bg-neutral-100 dark:text-neutral-900'
-                        : 'panel-border bg-white text-neutral-400 cursor-default dark:bg-neutral-900 dark:text-neutral-500'"
+                        : 'panel-border bg-white text-neutral-500 cursor-default dark:bg-neutral-900 dark:text-neutral-400'"
                       :disabled="!botLoginsDirty"
                       @click="saveBotLogins"
                     >
@@ -828,8 +847,8 @@ function formatRuleSummary(rule: CustomRule): string {
 
           <section class="space-y-1.5">
             <div class="px-1 flex gap-1.5 items-center">
-              <span class="i-lucide-workflow text-xs text-neutral-400 dark:text-neutral-500" />
-              <h3 class="text-[11px] text-neutral-500 tracking-wide font-semibold m-0 uppercase dark:text-neutral-400">
+              <span class="i-lucide-workflow text-xs text-neutral-500 dark:text-neutral-400" aria-hidden="true" />
+              <h3 class="text-[11px] text-neutral-600 tracking-wide font-semibold m-0 uppercase dark:text-neutral-400">
                 CI & Deployments
               </h3>
             </div>
@@ -928,8 +947,8 @@ function formatRuleSummary(rule: CustomRule): string {
 
           <section class="space-y-1.5">
             <div class="px-1 flex gap-1.5 items-center">
-              <span class="i-lucide-clock text-xs text-neutral-400 dark:text-neutral-500" />
-              <h3 class="text-[11px] text-neutral-500 tracking-wide font-semibold m-0 uppercase dark:text-neutral-400">
+              <span class="i-lucide-clock text-xs text-neutral-500 dark:text-neutral-400" aria-hidden="true" />
+              <h3 class="text-[11px] text-neutral-600 tracking-wide font-semibold m-0 uppercase dark:text-neutral-400">
                 Stale & Releases
               </h3>
             </div>
@@ -956,7 +975,7 @@ function formatRuleSummary(rule: CustomRule): string {
                       aria-label="Stale threshold in days"
                       :disabled="!settings.presets.staleReviewOrCi"
                       :value="settings.presets.staleDays"
-                      class="text-xs text-neutral-800 px-1.5 py-1 text-center outline-none border panel-border rounded-md bg-white w-13 tabular-nums dark:text-neutral-200 focus:border-sky-500 dark:bg-neutral-900 disabled:cursor-not-allowed"
+                      class="text-xs text-neutral-800 px-1.5 py-1 text-center outline-none border panel-border rounded-md bg-white w-13 tabular-nums dark:text-neutral-200 focus:border-sky-500 dark:bg-neutral-900 disabled:cursor-not-allowed focus-visible:ring-2 focus-visible:ring-sky-500/70"
                       @change="updatePreset('staleDays', Math.max(1, Math.min(90, Number(($event.target as HTMLInputElement).value) || 2)))"
                     >
                     <span class="text-[11.5px] text-neutral-500 dark:text-neutral-400">
@@ -994,31 +1013,35 @@ function formatRuleSummary(rule: CustomRule): string {
 
         <div v-else class="space-y-4">
           <div class="p-4 border panel-border rounded-lg">
-            <h3 class="text-xs text-neutral-500 tracking-wide font-semibold m-0 mb-3 uppercase">
+            <h3 class="text-xs text-neutral-600 tracking-wide font-semibold m-0 mb-3 uppercase dark:text-neutral-400">
               Add Custom Rule
             </h3>
             <div class="gap-2.5 grid grid-cols-2">
               <input
                 v-model="newRule.name"
                 type="text"
+                aria-label="Rule name"
                 placeholder="Rule name (required)"
-                class="text-xs px-2.5 py-1.5 border panel-border rounded bg-white col-span-2 dark:bg-neutral-900"
+                class="text-xs text-neutral-800 px-2.5 py-1.5 outline-none border panel-border rounded bg-white col-span-2 dark:text-neutral-100 placeholder:text-neutral-500 focus:border-sky-500 dark:bg-neutral-900 focus-visible:ring-2 focus-visible:ring-sky-500/70 dark:placeholder:text-neutral-400"
               >
               <input
                 v-model="newRule.repoPattern"
                 type="text"
+                aria-label="Repository glob pattern"
                 placeholder="Repo glob (e.g. antfu/* or owner/repo)"
-                class="text-xs px-2.5 py-1.5 border panel-border rounded bg-white dark:bg-neutral-900"
+                class="text-xs text-neutral-800 px-2.5 py-1.5 outline-none border panel-border rounded bg-white dark:text-neutral-100 placeholder:text-neutral-500 focus:border-sky-500 dark:bg-neutral-900 focus-visible:ring-2 focus-visible:ring-sky-500/70 dark:placeholder:text-neutral-400"
               >
               <input
                 v-model="newRule.titleRegex"
                 type="text"
+                aria-label="Title regular expression"
                 placeholder="Title regex (e.g. ^chore\\(release\\))"
-                class="text-xs px-2.5 py-1.5 border panel-border rounded bg-white dark:bg-neutral-900"
+                class="text-xs text-neutral-800 px-2.5 py-1.5 outline-none border panel-border rounded bg-white dark:text-neutral-100 placeholder:text-neutral-500 focus:border-sky-500 dark:bg-neutral-900 focus-visible:ring-2 focus-visible:ring-sky-500/70 dark:placeholder:text-neutral-400"
               >
               <select
                 v-model="newRule.reason"
-                class="text-xs px-2 py-1.5 border panel-border rounded bg-white dark:bg-neutral-900"
+                aria-label="Notification reason"
+                class="text-xs text-neutral-800 px-2 py-1.5 outline-none border panel-border rounded bg-white dark:text-neutral-100 focus:border-sky-500 dark:bg-neutral-900 focus-visible:ring-2 focus-visible:ring-sky-500/70"
               >
                 <option value="">
                   Any reason
@@ -1029,7 +1052,8 @@ function formatRuleSummary(rule: CustomRule): string {
               </select>
               <select
                 v-model="newRule.state"
-                class="text-xs px-2 py-1.5 border panel-border rounded bg-white dark:bg-neutral-900"
+                aria-label="Subject state"
+                class="text-xs text-neutral-800 px-2 py-1.5 outline-none border panel-border rounded bg-white dark:text-neutral-100 focus:border-sky-500 dark:bg-neutral-900 focus-visible:ring-2 focus-visible:ring-sky-500/70"
               >
                 <option value="">
                   Any state
@@ -1041,19 +1065,22 @@ function formatRuleSummary(rule: CustomRule): string {
               <input
                 v-model="newRule.authorPattern"
                 type="text"
+                aria-label="Author pattern"
                 placeholder="Author pattern (e.g. *bot*)"
-                class="text-xs px-2.5 py-1.5 border panel-border rounded bg-white dark:bg-neutral-900"
+                class="text-xs text-neutral-800 px-2.5 py-1.5 outline-none border panel-border rounded bg-white dark:text-neutral-100 placeholder:text-neutral-500 focus:border-sky-500 dark:bg-neutral-900 focus-visible:ring-2 focus-visible:ring-sky-500/70 dark:placeholder:text-neutral-400"
               >
               <input
                 v-model="newRule.olderThanDays"
                 type="number"
                 min="1"
+                aria-label="Older than days"
                 placeholder="Older than N days"
-                class="text-xs px-2.5 py-1.5 border panel-border rounded bg-white dark:bg-neutral-900"
+                class="text-xs text-neutral-800 px-2.5 py-1.5 outline-none border panel-border rounded bg-white dark:text-neutral-100 placeholder:text-neutral-500 focus:border-sky-500 dark:bg-neutral-900 focus-visible:ring-2 focus-visible:ring-sky-500/70 dark:placeholder:text-neutral-400"
               >
               <select
                 v-model="newRule.readState"
-                class="text-xs px-2 py-1.5 border panel-border rounded bg-white dark:bg-neutral-900"
+                aria-label="Read state"
+                class="text-xs text-neutral-800 px-2 py-1.5 outline-none border panel-border rounded bg-white dark:text-neutral-100 focus:border-sky-500 dark:bg-neutral-900 focus-visible:ring-2 focus-visible:ring-sky-500/70"
               >
                 <option value="any">
                   Read or unread
@@ -1067,7 +1094,8 @@ function formatRuleSummary(rule: CustomRule): string {
               </select>
               <select
                 v-model="newRule.action"
-                class="text-xs px-2 py-1.5 border panel-border rounded bg-white dark:bg-neutral-900"
+                aria-label="Rule action"
+                class="text-xs text-neutral-800 px-2 py-1.5 outline-none border panel-border rounded bg-white dark:text-neutral-100 focus:border-sky-500 dark:bg-neutral-900 focus-visible:ring-2 focus-visible:ring-sky-500/70"
               >
                 <option value="markDone">
                   Action: Mark Done
@@ -1089,7 +1117,7 @@ function formatRuleSummary(rule: CustomRule): string {
 
               <button
                 type="button"
-                class="text-xs text-white font-medium px-3 py-1.5 border-0 rounded-md bg-neutral-900 cursor-pointer dark:text-neutral-900 dark:bg-neutral-100 disabled:opacity-40 hover:opacity-90"
+                class="text-xs text-white font-medium px-3 py-1.5 border-0 rounded-md bg-neutral-900 cursor-pointer dark:text-neutral-900 focus-visible:outline-none dark:bg-neutral-100 disabled:opacity-40 hover:opacity-90 focus-visible:ring-2 focus-visible:ring-sky-500/70 focus-visible:ring-offset-1 dark:focus-visible:ring-offset-[#161b22]"
                 :disabled="!newRule.name.trim()"
                 @click="addCustomRule"
               >
@@ -1100,7 +1128,7 @@ function formatRuleSummary(rule: CustomRule): string {
 
           <div
             v-if="customRules.length === 0"
-            class="text-xs text-neutral-400 py-8 text-center border panel-border rounded-lg border-dashed"
+            class="text-xs text-neutral-500 py-8 text-center border panel-border rounded-lg border-dashed dark:text-neutral-400"
           >
             No custom rules yet.
           </div>
@@ -1118,18 +1146,19 @@ function formatRuleSummary(rule: CustomRule): string {
               >
               <div class="min-w-0">
                 <div class="text-xs font-medium truncate">{{ rule.name }}</div>
-                <div class="text-[11px] text-neutral-500 truncate">
+                <div class="text-[11px] text-neutral-600 truncate dark:text-neutral-400">
                   {{ formatRuleSummary(rule) }} → <strong>{{ rule.action }}</strong>
                 </div>
               </div>
             </label>
             <button
               type="button"
-              class="icon-btn hover:text-red-500!"
+              class="icon-btn hover:text-red-600! dark:hover:text-red-400!"
               title="Delete rule"
+              :aria-label="`Delete rule ${rule.name}`"
               @click="deleteCustomRule(rule.id)"
             >
-              <span class="i-lucide-trash-2 text-xs" />
+              <span class="i-lucide-trash-2 text-xs" aria-hidden="true" />
             </button>
           </div>
         </div>

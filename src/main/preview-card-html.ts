@@ -312,20 +312,20 @@ export function buildPreviewOverlayHtml(): string {
     --card-shadow: ${lightShadow};
     --text-primary: #171717;
     --text-secondary: #525252;
-    --text-muted: #737373;
+    --text-muted: #636363;
     --divider: rgba(24, 24, 27, 0.08);
     --pill-bg: rgba(115, 115, 115, 0.1);
     --comment-bg: rgba(24, 24, 27, 0.03);
     --comment-border: rgba(24, 24, 27, 0.14);
     --skeleton-base: rgba(115, 115, 115, 0.12);
     --skeleton-shine: rgba(115, 115, 115, 0.22);
-    --tone-emerald: #059669;
+    --tone-emerald: #047857;
     --tone-emerald-bg: rgba(16, 185, 129, 0.12);
-    --tone-purple: #7c3aed;
+    --tone-purple: #6d28d9;
     --tone-purple-bg: rgba(139, 92, 246, 0.13);
-    --tone-red: #dc2626;
+    --tone-red: #b91c1c;
     --tone-red-bg: rgba(239, 68, 68, 0.12);
-    --tone-sky: #0284c7;
+    --tone-sky: #0369a1;
     --tone-sky-bg: rgba(14, 165, 233, 0.12);
     --tone-amber: #b45309;
     --tone-amber-bg: rgba(245, 158, 11, 0.14);
@@ -338,7 +338,7 @@ export function buildPreviewOverlayHtml(): string {
     --card-shadow: ${darkShadow};
     --text-primary: #f0f6fc;
     --text-secondary: #b1bac4;
-    --text-muted: #8b949e;
+    --text-muted: #9ca3af;
     --divider: rgba(240, 246, 252, 0.08);
     --pill-bg: rgba(139, 148, 158, 0.15);
     --comment-bg: rgba(240, 246, 252, 0.04);
@@ -347,9 +347,9 @@ export function buildPreviewOverlayHtml(): string {
     --skeleton-shine: rgba(139, 148, 158, 0.28);
     --tone-emerald: #3fb950;
     --tone-emerald-bg: rgba(63, 185, 80, 0.15);
-    --tone-purple: #a371f7;
+    --tone-purple: #bc8cff;
     --tone-purple-bg: rgba(163, 113, 247, 0.17);
-    --tone-red: #f85149;
+    --tone-red: #ff7b72;
     --tone-red-bg: rgba(248, 81, 73, 0.15);
     --tone-sky: #58a6ff;
     --tone-sky-bg: rgba(88, 166, 255, 0.15);
@@ -646,6 +646,12 @@ export function buildPreviewOverlayHtml(): string {
   @keyframes shimmer {
     0% { background-position: 200% 0; }
     100% { background-position: -200% 0; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .skeleton-line {
+      animation: none;
+      background: var(--skeleton-base);
+    }
   }
   .tone-emerald { color: var(--tone-emerald); }
   .tone-purple { color: var(--tone-purple); }

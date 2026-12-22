@@ -374,14 +374,15 @@ defineExpose({ focusSearch })
         >
         <span
           v-else
-          class="i-octicon-bell-16 text-sm text-neutral-500 shrink-0"
+          aria-hidden="true"
+          class="i-octicon-bell-16 text-sm text-neutral-600 shrink-0 dark:text-neutral-400"
         />
         <span class="text-xs text-neutral-800 tracking-tight font-semibold truncate dark:text-neutral-100">
           {{ authStatus.login ? authStatus.login : APP_TITLE }}
         </span>
         <span
           v-if="settings.dryRun"
-          class="text-[9.5px] text-orange-600 font-medium px-1.25 py-0.25 rounded bg-orange-500/15 shrink-0 dark:text-orange-400"
+          class="text-[9.5px] text-orange-700 font-medium px-1.25 py-0.25 rounded bg-orange-500/15 shrink-0 dark:text-orange-300"
         >
           DRY RUN
         </span>
@@ -390,6 +391,8 @@ defineExpose({ focusSearch })
       <div class="app-no-drag flex shrink-0 gap-0.5 items-center">
         <span
           v-if="syncStatusText"
+          role="status"
+          aria-live="polite"
           class="text-[11px] text-sky-700 leading-tight font-medium mr-1 px-1.5 py-0.5 rounded-full bg-sky-500/12 max-w-[110px] hidden truncate tabular-nums dark:text-sky-300 dark:bg-sky-400/15 @[360px]:max-w-[130px] @[420px]:max-w-[180px] @[320px]:inline"
           :title="syncStatusTooltip"
         >
@@ -398,6 +401,7 @@ defineExpose({ focusSearch })
 
         <span
           v-else-if="hasSyncError"
+          role="alert"
           class="text-[11px] text-red-700 leading-tight font-medium mr-1 px-1.5 py-0.5 rounded-full bg-red-500/12 gap-1 max-w-[84px] hidden items-center tabular-nums dark:text-red-300 dark:bg-red-400/15 @[300px]:inline-flex @[360px]:max-w-[130px] @[420px]:max-w-[180px]"
           :title="errorTooltip"
         >
@@ -412,8 +416,9 @@ defineExpose({ focusSearch })
         <button
           v-if="hasUpdateIndicator && !syncStatusText && !hasSyncError"
           type="button"
-          class="text-[11px] text-emerald-700 leading-tight font-medium mr-1 px-1.5 py-0.5 border-0 rounded-full bg-emerald-500/12 gap-1 hidden cursor-pointer transition-colors items-center dark:text-emerald-300 dark:bg-emerald-400/15 hover:bg-emerald-500/20 @[340px]:inline-flex dark:hover:bg-emerald-400/25"
+          class="text-[11px] text-emerald-700 leading-tight font-medium mr-1 px-1.5 py-0.5 border-0 rounded-full bg-emerald-500/12 gap-1 hidden cursor-pointer transition-colors items-center dark:text-emerald-300 focus-visible:outline-none dark:bg-emerald-400/15 hover:bg-emerald-500/20 @[340px]:inline-flex focus-visible:ring-2 focus-visible:ring-sky-500/70 dark:hover:bg-emerald-400/25"
           :title="updatePillTooltip"
+          :aria-label="updatePillTooltip"
           @click="onUpdatePillClick"
         >
           <span
@@ -429,12 +434,14 @@ defineExpose({ focusSearch })
           class="icon-btn"
           :class="hasSyncError ? 'bg-red-500/10 text-red-600! hover:bg-red-500/15! hover:text-red-700! dark:text-red-400! dark:hover:bg-red-500/20! dark:hover:text-red-300!' : ''"
           :title="syncButtonTooltip"
+          :aria-label="syncButtonTooltip"
           :disabled="syncStatus.syncing || !authStatus.configured"
           @click="emit('sync', $event.shiftKey)"
         >
           <span
             class="i-lucide-refresh-cw text-xs"
-            :class="isSyncActive ? 'animate-spin text-sky-500' : ''"
+            :class="isSyncActive ? 'animate-spin text-sky-600 dark:text-sky-400' : ''"
+            aria-hidden="true"
           />
         </button>
 
@@ -442,18 +449,20 @@ defineExpose({ focusSearch })
           type="button"
           class="icon-btn"
           :title="`Theme: ${settings.theme}`"
+          :aria-label="`Theme: ${settings.theme}`"
           @click="emit('cycleTheme')"
         >
-          <span class="text-xs" :class="themeIcon" />
+          <span class="text-xs" :class="themeIcon" aria-hidden="true" />
         </button>
 
         <button
           type="button"
           class="icon-btn relative"
           :title="hasUpdateIndicator ? `${updatePillTooltip} · Settings` : 'Settings & Auto-Dismiss Rules'"
+          :aria-label="hasUpdateIndicator ? `${updatePillTooltip} · Settings` : 'Settings & Auto-Dismiss Rules'"
           @click="emit('openSettings')"
         >
-          <span class="i-lucide-sliders-horizontal text-xs" />
+          <span class="i-lucide-sliders-horizontal text-xs" aria-hidden="true" />
           <span
             v-if="hasUpdateIndicator"
             class="rounded-full bg-emerald-500 h-1.5 w-1.5 right-1 top-1 absolute"
@@ -466,13 +475,14 @@ defineExpose({ focusSearch })
 
     <div class="px-4 pb-2">
       <div class="flex items-center relative">
-        <span class="i-lucide-search text-xs text-neutral-400 pointer-events-none left-2.5 absolute" />
+        <span class="i-lucide-search text-xs text-neutral-500 pointer-events-none left-2.5 absolute dark:text-neutral-400" aria-hidden="true" />
         <input
           ref="searchInput"
           :value="searchQuery"
           type="text"
+          aria-label="Filter notifications"
           placeholder="Filter by repo, title, #number… (/)"
-          class="text-xs text-neutral-800 py-1 pl-7.5 pr-6 outline-none border panel-border rounded-md bg-white w-full dark:text-neutral-100 placeholder:text-neutral-400 focus:border-sky-500 dark:bg-neutral-900"
+          class="text-xs text-neutral-800 py-1 pl-7.5 pr-6 outline-none border panel-border rounded-md bg-white w-full dark:text-neutral-100 placeholder:text-neutral-500 focus:border-sky-500 dark:bg-neutral-900 focus-visible:ring-2 focus-visible:ring-sky-500/70 dark:placeholder:text-neutral-400"
           @input="emit('update:searchQuery', ($event.target as HTMLInputElement).value)"
           @keydown.escape="onSearchEscape"
         >
@@ -484,7 +494,7 @@ defineExpose({ focusSearch })
           title="Clear search (Esc)"
           @click="emit('update:searchQuery', '')"
         >
-          <span class="i-lucide-x text-xs" />
+          <span class="i-lucide-x text-xs" aria-hidden="true" />
         </button>
       </div>
 
@@ -502,10 +512,10 @@ defineExpose({ focusSearch })
             v-for="tab in row"
             :key="tab.id"
             type="button"
-            class="text-[11px] font-medium px-0.75 py-1 border-0 rounded-md flex flex-auto gap-0.5 min-w-0 cursor-pointer transition-colors items-center justify-center @[480px]:px-1.5 @[480px]:gap-1"
+            class="text-[11px] font-medium px-0.75 py-1 border-0 rounded-md flex flex-auto gap-0.5 min-w-0 cursor-pointer transition-colors items-center justify-center @[480px]:px-1.5 focus-visible:outline-none @[480px]:gap-1 focus-visible:ring-2 focus-visible:ring-sky-500/70"
             :class="activeTab === tab.id
               ? 'bg-white text-neutral-900 shadow-xs dark:bg-neutral-800 dark:text-neutral-50'
-              : 'bg-transparent text-neutral-500 hover:text-neutral-800 dark:text-neutral-400 dark:hover:text-neutral-200'"
+              : 'bg-transparent text-neutral-600 hover:text-neutral-900 dark:text-neutral-400 dark:hover:text-neutral-100'"
             :title="getTabTooltip(tab)"
             :aria-label="getTabTooltip(tab)"
             :aria-pressed="activeTab === tab.id"
@@ -521,8 +531,8 @@ defineExpose({ focusSearch })
             </span>
             <span
               v-if="counts[tab.id] > 0"
-              class="text-[10px] shrink-0 tabular-nums"
-              :class="activeTab === tab.id ? 'text-neutral-500 dark:text-neutral-400' : 'opacity-70'"
+              class="text-[10px] shrink-0 tabular-nums dark:text-neutral-400"
+              :class="activeTab === tab.id ? 'text-neutral-500' : 'text-neutral-600'"
             >
               {{ counts[tab.id] }}
             </span>
@@ -544,10 +554,10 @@ defineExpose({ focusSearch })
             v-for="option in row"
             :key="option.id"
             type="button"
-            class="text-[11px] font-medium px-0.75 py-1 border-0 rounded-md flex flex-auto gap-0.5 min-w-0 cursor-pointer transition-colors items-center justify-center @[480px]:px-1.5 @[480px]:gap-1"
+            class="text-[11px] font-medium px-0.75 py-1 border-0 rounded-md flex flex-auto gap-0.5 min-w-0 cursor-pointer transition-colors items-center justify-center @[480px]:px-1.5 focus-visible:outline-none @[480px]:gap-1 focus-visible:ring-2 focus-visible:ring-sky-500/70"
             :class="subjectType === option.id
               ? 'bg-white text-neutral-900 shadow-xs dark:bg-neutral-800 dark:text-neutral-50'
-              : 'bg-transparent text-neutral-500 hover:text-neutral-800 dark:text-neutral-400 dark:hover:text-neutral-200'"
+              : 'bg-transparent text-neutral-600 hover:text-neutral-900 dark:text-neutral-400 dark:hover:text-neutral-100'"
             :title="`${option.title} (${subjectTypeCounts[option.id]})`"
             :aria-label="`${option.title} (${subjectTypeCounts[option.id]})`"
             :aria-pressed="subjectType === option.id"
@@ -563,8 +573,8 @@ defineExpose({ focusSearch })
             </span>
             <span
               v-if="subjectTypeCounts[option.id] > 0"
-              class="text-[10px] shrink-0 tabular-nums"
-              :class="subjectType === option.id ? 'text-neutral-500 dark:text-neutral-400' : 'opacity-70'"
+              class="text-[10px] shrink-0 tabular-nums dark:text-neutral-400"
+              :class="subjectType === option.id ? 'text-neutral-500' : 'text-neutral-600'"
             >
               {{ subjectTypeCounts[option.id] }}
             </span>

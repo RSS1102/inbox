@@ -99,7 +99,7 @@ const tooltip = computed(() => {
     class="text-[11px] leading-none font-medium inline-flex shrink-0 transition-colors items-center tabular-nums"
     :class="highlighted
       ? 'text-neutral-900 dark:text-neutral-100'
-      : 'text-neutral-400 group-hover:text-neutral-700 dark:text-neutral-500 dark:group-hover:text-neutral-200'"
+      : 'text-neutral-500 group-hover:text-neutral-800 dark:text-neutral-400 dark:group-hover:text-neutral-100'"
     :title="tooltip"
     :aria-label="tooltip"
   >

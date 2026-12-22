@@ -41,7 +41,7 @@ const REASON_BADGE_CLASSES: Record<NotificationReason, string> = {
   ci_activity: 'bg-orange-500/12 text-orange-700 dark:text-orange-300',
   state_change: 'bg-fuchsia-500/12 text-fuchsia-700 dark:text-fuchsia-300',
   invitation: 'bg-blue-500/12 text-blue-700 dark:text-blue-300',
-  starred: 'bg-yellow-500/12 text-yellow-700 dark:text-yellow-300',
+  starred: 'bg-yellow-500/12 text-yellow-800 dark:text-yellow-300',
   manual: 'bg-neutral-500/12 text-neutral-600 dark:text-neutral-300',
   followed: 'bg-neutral-500/12 text-neutral-600 dark:text-neutral-300',
   subscribed: '',
@@ -128,7 +128,9 @@ function onMouseEnter(event: MouseEvent): void {
 <template>
   <div
     :data-notification-id="item.id"
-    class="group px-4 py-2 border-b border-neutral-200/70 bg-[var(--row-bg)] flex gap-2.5 cursor-pointer transition-colors items-start relative dark:border-neutral-800/70"
+    tabindex="0"
+    :aria-current="selected ? 'true' : undefined"
+    class="group px-4 py-2 border-b border-neutral-200/70 bg-[var(--row-bg)] flex gap-2.5 cursor-pointer transition-colors items-start relative focus-visible:outline-none dark:border-neutral-800/70 focus-visible:ring-2 focus-visible:ring-sky-500/70 focus-visible:ring-inset"
     :class="selected
       ? '[--row-bg:#e0f4fe] dark:[--row-bg:#0b2738]'
       : '[--row-bg:#fff] dark:[--row-bg:#0d1117] hover:[--row-bg:#f7f7f7] focus-within:[--row-bg:#f7f7f7] dark:hover:[--row-bg:#1a1c1f] dark:focus-within:[--row-bg:#1a1c1f]'"
@@ -136,15 +138,19 @@ function onMouseEnter(event: MouseEvent): void {
     @mouseleave="emit('hoverEnd', item.id)"
     @mousedown="emit('hoverCancel')"
     @click="emit('select', item)"
+    @keydown.enter.self="emit('select', item)"
+    @keydown.space.self.prevent="emit('select', item)"
   >
     <span
       v-if="item.unread"
+      aria-hidden="true"
       class="rounded-full bg-sky-500 w-0.75 bottom-1.5 left-0.5 top-1.5 absolute"
     />
 
     <span
       class="text-sm mt-0.5 shrink-0"
       :class="[stateIcon.icon, stateIcon.color]"
+      aria-hidden="true"
     />
 
     <div class="flex-1 min-w-0">
@@ -156,11 +162,15 @@ function onMouseEnter(event: MouseEvent): void {
           <span>{{ item.title }}</span>
           <span
             v-if="showInlineSubjectNumber"
-            class="text-[11px] text-neutral-400 font-normal ml-1 whitespace-nowrap tabular-nums dark:text-neutral-500"
+            class="text-[11px] font-normal ml-1 whitespace-nowrap tabular-nums"
+            :class="selected ? 'text-neutral-600 dark:text-neutral-300' : 'text-neutral-500 dark:text-neutral-400'"
           >#{{ subjectNumber }}</span>
         </p>
 
-        <span class="text-[11px] text-neutral-400 mt-0.5 shrink-0 tabular-nums group-focus-within:opacity-0 group-hover:opacity-0">
+        <span
+          class="text-[11px] mt-0.5 shrink-0 tabular-nums group-focus-within:opacity-0 group-hover:opacity-0"
+          :class="selected ? 'text-neutral-600 dark:text-neutral-300' : 'text-neutral-500 dark:text-neutral-400'"
+        >
           {{ relativeTime }}
         </span>
 
@@ -173,26 +183,30 @@ function onMouseEnter(event: MouseEvent): void {
               type="button"
               class="icon-btn p-1!"
               title="Unsubscribe & mute"
+              aria-label="Unsubscribe and mute"
               @click="emit('unsubscribe', item.id)"
             >
-              <span class="i-lucide-bell-off text-xs" />
+              <span class="i-lucide-bell-off text-xs" aria-hidden="true" />
             </button>
             <button
               type="button"
               class="icon-btn p-1!"
-              :class="item.pinned ? 'text-amber-500!' : ''"
+              :class="item.pinned ? 'text-amber-600! dark:text-amber-400!' : ''"
               :title="item.pinned ? 'Unpin' : 'Pin (bypass auto-dismiss)'"
+              :aria-label="item.pinned ? 'Unpin notification' : 'Pin notification'"
+              :aria-pressed="item.pinned"
               @click="emit('togglePin', item.id)"
             >
-              <span class="i-lucide-pin text-xs" />
+              <span class="i-lucide-pin text-xs" aria-hidden="true" />
             </button>
             <button
               type="button"
-              class="icon-btn p-1! hover:text-emerald-600! dark:hover:text-emerald-400!"
+              class="icon-btn p-1! hover:text-emerald-700! dark:hover:text-emerald-400!"
               title="Mark done (Alt+X)"
+              aria-label="Mark done"
               @click="emit('markDone', item.id)"
             >
-              <span class="i-lucide-check text-xs" />
+              <span class="i-lucide-check text-xs" aria-hidden="true" />
             </button>
           </div>
         </div>
@@ -200,7 +214,7 @@ function onMouseEnter(event: MouseEvent): void {
 
       <div
         v-if="hasMetadataRow"
-        class="text-[11px] text-neutral-500 mt-1 flex gap-1.5 items-center dark:text-neutral-400"
+        class="text-[11px] text-neutral-600 mt-1 flex gap-1.5 items-center dark:text-neutral-400"
       >
         <div
           v-if="hasLeftMetadata"
@@ -220,7 +234,7 @@ function onMouseEnter(event: MouseEvent): void {
           <span
             v-for="reaction in notableReactions"
             :key="reaction.emoji"
-            class="text-[10.5px] text-neutral-500 shrink-0 dark:text-neutral-400"
+            class="text-[10.5px] text-neutral-600 shrink-0 dark:text-neutral-400"
           >
             {{ reaction.emoji }} {{ reaction.count }}
           </span>
@@ -234,7 +248,7 @@ function onMouseEnter(event: MouseEvent): void {
             v-if="item.pinned"
             class="text-[11px] text-amber-700 leading-tight font-medium px-1.5 py-px rounded bg-amber-500/12 inline-flex gap-0.5 items-center dark:text-amber-300"
           >
-            <span class="i-lucide-pin text-[10px]" />
+            <span class="i-lucide-pin text-[10px]" aria-hidden="true" />
             pinned
           </span>
 

@@ -34,7 +34,7 @@ watch(resolvedUrl, () => {
   <span
     v-else
     aria-hidden="true"
-    class="text-neutral-400 rounded-full bg-neutral-100 flex shrink-0 h-3.5 w-3.5 items-center justify-center dark:bg-neutral-800"
+    class="text-neutral-500 rounded-full bg-neutral-100 flex shrink-0 h-3.5 w-3.5 items-center justify-center dark:text-neutral-400 dark:bg-neutral-800"
   >
     <span class="i-octicon-repo-16 text-[9px]" />
   </span>
