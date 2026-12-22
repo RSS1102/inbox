@@ -1,6 +1,8 @@
 # Inbox
 
-A desktop manager for GitHub Notifications powered by [`forges`](https://forges.link/), with noise-reduction rules adapted from [`antfu/refined-github-notifications`](https://github.com/antfu/refined-github-notifications) and embedded GitHub enhancements from [`antfu/refined-github-userscript`](https://github.com/antfu/refined-github-userscript).
+A desktop manager for GitHub Notifications powered by [`forges`](https://forges.link/), with auto noise-reduction rules adapted from [`antfu/refined-github-notifications`](https://github.com/antfu/refined-github-notifications).
+
+![Inbox Screenshot](./.github/screenshots/preview.png)
 
 Instead of rebuilding the GitHub UI, **Inbox** pairs a focused, keyboard-first notification sidebar (default ~1:3 resizable split) with an embedded native Chromium `WebContentsView` for `github.com`.
 
