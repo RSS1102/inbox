@@ -124,7 +124,7 @@ defineExpose({ focusSearch })
   <header class="border-b panel-border bg-neutral-50/70 shrink-0 dark:bg-[#0d1117]">
     <div
       class="app-drag pr-2.5 flex gap-2 h-[38px] select-none items-center justify-between"
-      :class="hasTrafficLights ? 'pl-[88px]' : 'pl-2.5'"
+      :class="hasTrafficLights ? 'pl-[88px]' : 'pl-4'"
     >
       <div class="flex gap-1.5 min-w-0 items-center">
         <img
@@ -206,7 +206,7 @@ defineExpose({ focusSearch })
       </div>
     </div>
 
-    <div class="px-2.5 pb-2">
+    <div class="px-4 pb-2">
       <div class="flex items-center relative">
         <span class="i-lucide-search text-xs text-neutral-400 pointer-events-none left-2 absolute" />
         <input
@@ -252,7 +252,7 @@ defineExpose({ focusSearch })
 
     <div
       v-if="syncStatus.error"
-      class="text-[11px] text-red-600 px-3 py-1.5 border-t border-red-500/20 bg-red-500/10 flex gap-1.5 items-center dark:text-red-400"
+      class="text-[11px] text-red-600 px-4 py-1.5 border-t border-red-500/20 bg-red-500/10 flex gap-1.5 items-center dark:text-red-400"
       :title="errorTooltip"
     >
       <span class="i-lucide-alert-circle text-xs shrink-0" />

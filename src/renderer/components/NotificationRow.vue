@@ -96,7 +96,7 @@ const hasMetadataRow = computed(() => {
 
 <template>
   <div
-    class="group px-3 py-2 border-b border-neutral-200/70 bg-[var(--row-bg)] flex gap-2.5 cursor-pointer transition-colors items-start relative dark:border-neutral-800/70"
+    class="group px-4 py-2 border-b border-neutral-200/70 bg-[var(--row-bg)] flex gap-2.5 cursor-pointer transition-colors items-start relative dark:border-neutral-800/70"
     :class="selected
       ? '[--row-bg:#e0f4fe] dark:[--row-bg:#0b2738]'
       : '[--row-bg:#fff] dark:[--row-bg:#0d1117] hover:[--row-bg:#f7f7f7] focus-within:[--row-bg:#f7f7f7] dark:hover:[--row-bg:#1a1c1f] dark:focus-within:[--row-bg:#1a1c1f]'"

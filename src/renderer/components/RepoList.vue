@@ -41,7 +41,7 @@ onMounted(() => {
 </script>
 
 <template>
-  <div ref="listRef" class="px-2.5 py-2.5">
+  <div ref="listRef" class="px-2 py-2.5">
     <h2 class="text-xs text-neutral-500 font-semibold m-0 px-2 pb-1.5 dark:text-neutral-400">
       Repositories
     </h2>
@@ -52,7 +52,7 @@ onMounted(() => {
         :key="group.repoFullName"
         :data-repo="group.repoFullName"
         type="button"
-        class="px-2.5 py-1.75 text-left border-0 rounded-md flex gap-2 w-full cursor-pointer transition-colors items-center justify-between relative"
+        class="px-2 py-1.75 text-left border-0 rounded-md flex gap-2 w-full cursor-pointer transition-colors items-center justify-between relative"
         :class="highlightedRepo === group.repoFullName
           ? 'bg-neutral-200/70 text-neutral-900 font-semibold dark:bg-neutral-800/85 dark:text-neutral-50'
           : 'bg-transparent text-neutral-800 font-normal hover:bg-neutral-100/90 dark:text-neutral-200 dark:hover:bg-neutral-800/50'"

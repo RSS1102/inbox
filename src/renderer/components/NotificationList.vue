@@ -47,7 +47,7 @@ watch(() => props.activeRepoGroup?.repoFullName, (next, prev) => {
   <div ref="scrollRef" class="flex-1 overflow-y-auto">
     <div
       v-if="syncing"
-      class="text-[11px] text-sky-700 px-3 py-1.5 border-b border-neutral-200/70 bg-sky-500/8 flex gap-2 items-center dark:text-sky-300 dark:border-neutral-800/70"
+      class="text-[11px] text-sky-700 px-4 py-1.5 border-b border-neutral-200/70 bg-sky-500/8 flex gap-2 items-center dark:text-sky-300 dark:border-neutral-800/70"
     >
       <span class="i-lucide-loader-2 text-xs animate-spin" />
       <span v-if="enriching">Enriching thread states & running rules…</span>
@@ -58,7 +58,7 @@ watch(() => props.activeRepoGroup?.repoFullName, (next, prev) => {
     </div>
 
     <template v-if="settings.grouping === 'repo' && activeRepoGroup">
-      <div class="px-3 py-2 border-b panel-border bg-neutral-50/95 top-0 sticky z-10 backdrop-blur dark:bg-neutral-900/95">
+      <div class="px-4 py-2 border-b panel-border bg-neutral-50/95 top-0 sticky z-10 backdrop-blur dark:bg-neutral-900/95">
         <div class="flex gap-2 items-center justify-between">
           <button
             type="button"
@@ -72,7 +72,7 @@ watch(() => props.activeRepoGroup?.repoFullName, (next, prev) => {
 
           <button
             type="button"
-            class="icon-btn text-[11px] p-1! hover:text-emerald-600! dark:hover:text-emerald-400!"
+            class="icon-btn text-[11px] -mr-1 p-1! hover:text-emerald-600! dark:hover:text-emerald-400!"
             :disabled="activeRepoGroup.items.length === 0"
             :title="`Mark all ${activeRepoGroup.items.length} in ${activeRepoGroup.repoFullName} done`"
             @click="emit('markRepoDone', activeRepoGroup.repoFullName)"
