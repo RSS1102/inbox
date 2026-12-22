@@ -10,6 +10,7 @@ import type {
   RepoGroup,
   SubjectTypeFilter,
   SyncStatus,
+  UpdateState,
 } from '../../shared/types'
 import { computed, onBeforeUnmount, onMounted, shallowRef, watch } from 'vue'
 import { DEFAULT_SETTINGS } from '../../shared/constants'
@@ -24,6 +25,7 @@ import {
   resolveRepoAvatarUrl,
 } from '../../shared/filter'
 import { LeaveRefetchTracker } from '../../shared/leave-refetch'
+import { createInitialUpdateState } from '../../shared/update'
 
 function detectMacPlatform(): boolean {
   if (typeof navigator === 'undefined')
@@ -48,6 +50,7 @@ export function useNotifications() {
     progressCount: 0,
     dismissedLastSync: 0,
   })
+  const updateState = shallowRef<UpdateState>(createInitialUpdateState(''))
   const browserState = shallowRef<BrowserPaneState>({
     url: '',
     title: '',
@@ -470,6 +473,18 @@ export function useNotifications() {
     dismissed.value = []
   }
 
+  async function checkForUpdates(): Promise<void> {
+    updateState.value = await window.api.checkForUpdates()
+  }
+
+  async function downloadUpdate(): Promise<void> {
+    updateState.value = await window.api.downloadUpdate()
+  }
+
+  async function installUpdate(): Promise<void> {
+    await window.api.installUpdate()
+  }
+
   const unsubscribers: Array<() => void> = []
   let disposed = false
 
@@ -488,6 +503,10 @@ export function useNotifications() {
       window.api.onSyncStatus((status) => {
         live.add('syncStatus')
         syncStatus.value = status
+      }),
+      window.api.onUpdateStateChanged((state) => {
+        live.add('updateState')
+        updateState.value = state
       }),
       window.api.onBrowserState((state) => {
         live.add('browserState')
@@ -526,6 +545,8 @@ export function useNotifications() {
     authStatus.value = initial.authStatus
     if (!live.has('syncStatus'))
       syncStatus.value = initial.syncStatus
+    if (!live.has('updateState'))
+      updateState.value = initial.updateState ?? await window.api.getUpdateState()
     if (!live.has('browserState'))
       browserState.value = initial.browserState
     sidebarWidth.value = initial.layout.sidebarWidth
@@ -554,6 +575,7 @@ export function useNotifications() {
     customRules,
     authStatus,
     syncStatus,
+    updateState,
     browserState,
     resolvedTheme,
     hasTrafficLights,
@@ -592,5 +614,8 @@ export function useNotifications() {
     setManualToken,
     refreshAuth,
     clearDismissedLog,
+    checkForUpdates,
+    downloadUpdate,
+    installUpdate,
   }
 }

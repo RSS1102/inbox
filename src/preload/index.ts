@@ -11,6 +11,7 @@ import type {
   NotificationItem,
   SyncStatus,
   ThreadSummary,
+  UpdateState,
 } from '../shared/types'
 import { contextBridge, ipcRenderer } from 'electron'
 import { IPC_CHANNELS } from '../shared/constants'
@@ -47,9 +48,14 @@ const api: IpcApi = {
   browserNavigate: (action: 'back' | 'forward' | 'reload') => ipcRenderer.invoke(IPC_CHANNELS.browserNavigate, action),
   setBrowserLayout: (bounds: BrowserBounds, visible: boolean) => ipcRenderer.invoke(IPC_CHANNELS.setBrowserLayout, bounds, visible),
   saveSidebarLayout: (sidebarWidth: number, collapsed: boolean) => ipcRenderer.invoke(IPC_CHANNELS.saveSidebarLayout, sidebarWidth, collapsed),
+  getUpdateState: () => ipcRenderer.invoke(IPC_CHANNELS.getUpdateState),
+  checkForUpdates: () => ipcRenderer.invoke(IPC_CHANNELS.checkForUpdates),
+  downloadUpdate: () => ipcRenderer.invoke(IPC_CHANNELS.downloadUpdate),
+  installUpdate: () => ipcRenderer.invoke(IPC_CHANNELS.installUpdate),
   onNotificationsUpdated: cb => subscribe<NotificationItem[]>(IPC_CHANNELS.eventNotificationsUpdated, cb),
   onDismissedUpdated: cb => subscribe<DismissedEntry[]>(IPC_CHANNELS.eventDismissedUpdated, cb),
   onSyncStatus: cb => subscribe<SyncStatus>(IPC_CHANNELS.eventSyncStatus, cb),
+  onUpdateStateChanged: cb => subscribe<UpdateState>(IPC_CHANNELS.eventUpdateStateChanged, cb),
   onBrowserState: cb => subscribe<BrowserPaneState>(IPC_CHANNELS.eventBrowserState, cb),
   onThemeResolved: cb => subscribe<'light' | 'dark'>(IPC_CHANNELS.eventThemeResolved, cb),
   onTrafficLightsChanged: cb => subscribe<boolean>(IPC_CHANNELS.eventTrafficLightsChanged, cb),
@@ -58,6 +64,13 @@ const api: IpcApi = {
     ipcRenderer.on(IPC_CHANNELS.eventShortcutMarkDone, listener)
     return () => {
       ipcRenderer.removeListener(IPC_CHANNELS.eventShortcutMarkDone, listener)
+    }
+  },
+  onOpenSettings: (cb) => {
+    const listener = (): void => cb()
+    ipcRenderer.on(IPC_CHANNELS.eventOpenSettings, listener)
+    return () => {
+      ipcRenderer.removeListener(IPC_CHANNELS.eventOpenSettings, listener)
     }
   },
 }

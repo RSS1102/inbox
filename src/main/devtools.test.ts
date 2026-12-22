@@ -141,15 +141,23 @@ describe('matchDevToolsShortcut', () => {
 })
 
 describe('createApplicationMenuTemplate', () => {
-  it('builds macOS View menu with both DevTools toggles wired to callbacks', () => {
+  it('builds macOS app menu with Check for Updates and View menu with DevTools toggles', () => {
     const toggleMainDevTools = vi.fn()
     const toggleBrowserDevTools = vi.fn()
+    const checkForUpdates = vi.fn()
     const template = createApplicationMenuTemplate(
-      { toggleMainDevTools, toggleBrowserDevTools },
+      { toggleMainDevTools, toggleBrowserDevTools, checkForUpdates },
       'darwin',
+      'Inbox',
     )
 
-    expect(template[0]).toEqual({ role: 'appMenu' })
+    expect(template[0]?.label).toBe('Inbox')
+    const appSubmenu = template[0]!.submenu as MenuItemConstructorOptions[]
+    const updateItem = appSubmenu.find(item => item.label === 'Check for Updates…')
+    expect(updateItem).toBeDefined()
+    updateItem?.click?.(undefined as never, undefined, undefined as never)
+    expect(checkForUpdates).toHaveBeenCalledTimes(1)
+
     const viewMenu = template.find(item => item.label === 'View')
     expect(viewMenu).toBeDefined()
 
@@ -167,16 +175,26 @@ describe('createApplicationMenuTemplate', () => {
     expect(toggleBrowserDevTools).toHaveBeenCalledTimes(1)
   })
 
-  it('uses Control+Shift+I accelerators and omits appMenu on Windows/Linux', () => {
+  it('uses Control+Shift+I accelerators and puts Check for Updates in Help menu on Windows/Linux', () => {
+    const checkForUpdates = vi.fn()
     const template = createApplicationMenuTemplate(
       {
         toggleMainDevTools: vi.fn(),
         toggleBrowserDevTools: vi.fn(),
+        checkForUpdates,
       },
       'linux',
     )
 
-    expect(template.some(item => item.role === 'appMenu')).toBe(false)
+    expect(template[0]?.role).toBe('fileMenu')
+    const helpMenu = template.find(item => item.role === 'help')
+    expect(helpMenu).toBeDefined()
+    const helpSubmenu = helpMenu!.submenu as MenuItemConstructorOptions[]
+    const updateItem = helpSubmenu.find(item => item.label === 'Check for Updates…')
+    expect(updateItem).toBeDefined()
+    updateItem?.click?.(undefined as never, undefined, undefined as never)
+    expect(checkForUpdates).toHaveBeenCalledTimes(1)
+
     const viewMenu = template.find(item => item.label === 'View')
     const submenu = viewMenu!.submenu as MenuItemConstructorOptions[]
 

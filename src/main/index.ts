@@ -13,12 +13,14 @@ import { ForgesGitHubClient } from './github-client'
 import { registerIpcHandlers } from './ipc'
 import { SummaryService } from './summary-service'
 import { SyncService } from './sync-service'
+import { UpdateService } from './updater'
 import { WindowManager } from './window-manager'
 
 let db: AppDatabase | null = null
 let windowManager: WindowManager | null = null
 let syncService: SyncService | null = null
 let summaryService: SummaryService | null = null
+let updateService: UpdateService | null = null
 let currentClient: ForgesGitHubClient | null = null
 let ipcRegistered = false
 let currentAuthStatus: AuthStatus = {
@@ -95,8 +97,17 @@ async function bootstrap(): Promise<void> {
     })
   }
 
+  if (!updateService) {
+    updateService = new UpdateService({
+      currentVersion: app.getVersion(),
+      isPackaged: app.isPackaged,
+      onStateChange: state => sendToRenderer(IPC_CHANNELS.eventUpdateStateChanged, state),
+    })
+  }
+
   const service = syncService
   const summaries = summaryService
+  const updater = updateService
   windowManager = createWindow(database, service)
 
   const refreshAuthAndGateway = async (): Promise<AuthStatus> => {
@@ -157,6 +168,7 @@ async function bootstrap(): Promise<void> {
       auth,
       syncService: service,
       summaryService: summaries,
+      updateService: updater,
       getWindowManager: () => windowManager!,
       refreshAuthAndGateway,
       getAuthStatus: () => ({ ...currentAuthStatus }),
@@ -164,13 +176,27 @@ async function bootstrap(): Promise<void> {
     ipcRegistered = true
   }
 
-  Menu.setApplicationMenu(Menu.buildFromTemplate(createApplicationMenuTemplate({
-    toggleMainDevTools: () => windowManager?.toggleMainDevTools(),
-    toggleBrowserDevTools: () => windowManager?.toggleBrowserDevTools(),
-  })))
+  Menu.setApplicationMenu(Menu.buildFromTemplate(createApplicationMenuTemplate(
+    {
+      toggleMainDevTools: () => windowManager?.toggleMainDevTools(),
+      toggleBrowserDevTools: () => windowManager?.toggleBrowserDevTools(),
+      checkForUpdates: () => {
+        if (windowManager?.mainWindow && !windowManager.mainWindow.isDestroyed()) {
+          if (windowManager.mainWindow.isMinimized())
+            windowManager.mainWindow.restore()
+          windowManager.mainWindow.focus()
+        }
+        sendToRenderer(IPC_CHANNELS.eventOpenSettings)
+        void updater.checkForUpdates({ manual: true })
+      },
+    },
+    process.platform,
+    app.getName(),
+  )))
 
   await refreshAuthAndGateway()
   await windowManager.loadRenderer()
+  updater.start()
 
   const cachedUnread = database.getNotifications().filter(item => item.unread).length
   updateDockBadge(cachedUnread)
@@ -218,6 +244,7 @@ else {
   })
 
   app.on('before-quit', () => {
+    updateService?.stop()
     syncService?.stopPolling()
     db?.close()
     db = null

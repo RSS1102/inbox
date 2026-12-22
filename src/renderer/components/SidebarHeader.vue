@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import type { SubjectTypeCounts } from '../../shared/filter'
-import type { AppSettings, AuthStatus, FilterTab, SubjectTypeFilter, SyncStatus } from '../../shared/types'
+import type { AppSettings, AuthStatus, FilterTab, SubjectTypeFilter, SyncStatus, UpdateState } from '../../shared/types'
 import { computed, onBeforeUnmount, onMounted, shallowRef, useTemplateRef, watch } from 'vue'
 import { APP_TITLE } from '../../shared/constants'
 import { formatRateLimitResetLabel, formatResetCountdown, isRateLimitError } from '../../shared/rate-limit'
@@ -46,6 +46,7 @@ interface Props {
   settings: AppSettings
   authStatus: AuthStatus
   syncStatus: SyncStatus
+  updateState: UpdateState
   counts: TabCounts
   subjectTypeCounts: SubjectTypeCounts
   browserCollapsed: boolean
@@ -60,6 +61,7 @@ interface Emits {
   (e: 'cycleTheme'): void
   (e: 'toggleBrowser'): void
   (e: 'openSettings'): void
+  (e: 'installUpdate'): void
 }
 
 const props = defineProps<Props>()
@@ -309,6 +311,27 @@ const syncButtonTooltip = computed(() => {
   return 'Refresh (r · Shift+click for full sync)'
 })
 
+const hasUpdateIndicator = computed(() => {
+  return props.updateState.status === 'available' || props.updateState.status === 'downloaded'
+})
+
+const updatePillTooltip = computed(() => {
+  const version = props.updateState.latestVersion
+    ? `v${props.updateState.latestVersion}`
+    : 'new version'
+  if (props.updateState.status === 'downloaded')
+    return `Update ${version} ready · Click to restart and install`
+  return `Update ${version} available · Open Settings`
+})
+
+function onUpdatePillClick(): void {
+  if (props.updateState.status === 'downloaded') {
+    emit('installUpdate')
+    return
+  }
+  emit('openSettings')
+}
+
 function getTabTooltip(tab: FilterTabOption): string {
   if (tab.id === 'repos') {
     const repoLabel = props.counts.repos === 1
@@ -389,6 +412,21 @@ defineExpose({ focusSearch })
         </span>
 
         <button
+          v-if="hasUpdateIndicator && !syncStatusText && !hasSyncError"
+          type="button"
+          class="text-[11px] text-emerald-700 leading-tight font-medium mr-1 px-1.5 py-0.5 border-0 rounded-full bg-emerald-500/12 gap-1 hidden cursor-pointer transition-colors items-center dark:text-emerald-300 dark:bg-emerald-400/15 hover:bg-emerald-500/20 @[340px]:inline-flex dark:hover:bg-emerald-400/25"
+          :title="updatePillTooltip"
+          @click="onUpdatePillClick"
+        >
+          <span
+            class="text-xs shrink-0"
+            :class="updateState.status === 'downloaded' ? 'i-lucide-rotate-ccw' : 'i-lucide-arrow-up-circle'"
+            aria-hidden="true"
+          />
+          <span>{{ updateState.status === 'downloaded' ? 'Restart' : 'Update' }}</span>
+        </button>
+
+        <button
           type="button"
           class="icon-btn"
           :class="hasSyncError ? 'bg-red-500/10 text-red-600! hover:bg-red-500/15! hover:text-red-700! dark:text-red-400! dark:hover:bg-red-500/20! dark:hover:text-red-300!' : ''"
@@ -425,11 +463,17 @@ defineExpose({ focusSearch })
 
         <button
           type="button"
-          class="icon-btn"
-          title="Settings & Auto-Dismiss Rules"
+          class="icon-btn relative"
+          :title="hasUpdateIndicator ? `${updatePillTooltip} · Settings` : 'Settings & Auto-Dismiss Rules'"
           @click="emit('openSettings')"
         >
           <span class="i-lucide-sliders-horizontal text-xs" />
+          <span
+            v-if="hasUpdateIndicator"
+            class="rounded-full bg-emerald-500 h-1.5 w-1.5 right-1 top-1 absolute"
+            :class="!syncStatusText && !hasSyncError ? '@[340px]:hidden' : ''"
+            aria-hidden="true"
+          />
         </button>
       </div>
     </div>

@@ -12,6 +12,7 @@ export type DevToolsShortcutInput = Pick<
 export interface AppMenuActions {
   toggleMainDevTools: () => void
   toggleBrowserDevTools: () => void
+  checkForUpdates: () => void
 }
 
 export type ContextMenuInput = Pick<
@@ -77,12 +78,31 @@ export function matchDevToolsShortcut(
 export function createApplicationMenuTemplate(
   actions: AppMenuActions,
   platform: NodeJS.Platform = process.platform,
+  appName = 'Inbox',
 ): MenuItemConstructorOptions[] {
   const isMac = platform === 'darwin'
   const template: MenuItemConstructorOptions[] = []
 
-  if (isMac)
-    template.push({ role: 'appMenu' })
+  if (isMac) {
+    template.push({
+      label: appName,
+      submenu: [
+        { role: 'about' },
+        {
+          label: 'Check for Updates…',
+          click: () => actions.checkForUpdates(),
+        },
+        { type: 'separator' },
+        { role: 'services' },
+        { type: 'separator' },
+        { role: 'hide' },
+        { role: 'hideOthers' },
+        { role: 'unhide' },
+        { type: 'separator' },
+        { role: 'quit' },
+      ],
+    })
+  }
 
   template.push(
     { role: 'fileMenu' },
@@ -116,6 +136,18 @@ export function createApplicationMenuTemplate(
     },
     { role: 'windowMenu' },
   )
+
+  if (!isMac) {
+    template.push({
+      role: 'help',
+      submenu: [
+        {
+          label: 'Check for Updates…',
+          click: () => actions.checkForUpdates(),
+        },
+      ],
+    })
+  }
 
   return template
 }

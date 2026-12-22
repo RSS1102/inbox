@@ -8,6 +8,7 @@ import type {
   RefinedGitHubUserscriptSettings,
   RuleAction,
   ThemeMode,
+  UpdateState,
 } from '../../shared/types'
 import { computed, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
 import {
@@ -23,6 +24,7 @@ interface Props {
   settings: AppSettings
   customRules: CustomRule[]
   authStatus: AuthStatus
+  updateState: UpdateState
 }
 
 interface Emits {
@@ -32,6 +34,9 @@ interface Emits {
   (e: 'setManualToken', token: string | null): void
   (e: 'refreshAuth'): void
   (e: 'openExternal', url: string): void
+  (e: 'checkForUpdates'): void
+  (e: 'downloadUpdate'): void
+  (e: 'installUpdate'): void
 }
 
 const props = defineProps<Props>()
@@ -74,6 +79,53 @@ const allUserscriptFeaturesEnabled = computed(() => {
 
 const anyUserscriptFeatureEnabled = computed(() => {
   return isAnyUserscriptFeatureEnabled(props.settings.refinedGitHubUserscript)
+})
+
+const updateBadge = computed<{ label: string, className: string } | null>(() => {
+  switch (props.updateState.status) {
+    case 'checking':
+      return {
+        label: 'Checking…',
+        className: 'bg-sky-500/15 text-sky-600 dark:text-sky-400',
+      }
+    case 'available':
+      return {
+        label: props.updateState.latestVersion
+          ? `v${props.updateState.latestVersion} available`
+          : 'Update available',
+        className: 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400',
+      }
+    case 'downloading':
+      return {
+        label: `Downloading ${props.updateState.progress?.percent ?? 0}%`,
+        className: 'bg-sky-500/15 text-sky-600 dark:text-sky-400 tabular-nums',
+      }
+    case 'downloaded':
+      return {
+        label: 'Ready to install',
+        className: 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400',
+      }
+    case 'up-to-date':
+      return {
+        label: 'Up to date',
+        className: 'bg-neutral-500/12 text-neutral-600 dark:text-neutral-300',
+      }
+    case 'error':
+      return {
+        label: 'Check failed',
+        className: 'bg-red-500/15 text-red-600 dark:text-red-400',
+      }
+    default:
+      return null
+  }
+})
+
+const downloadProgressLabel = computed(() => {
+  const progress = props.updateState.progress
+  if (!progress || progress.total <= 0)
+    return ''
+  const toMb = (bytes: number) => `${(bytes / (1024 * 1024)).toFixed(1)} MB`
+  return `${toMb(progress.transferred)} / ${toMb(progress.total)}`
 })
 
 const newRule = ref<{
@@ -356,6 +408,128 @@ function formatRuleSummary(rule: CustomRule): string {
               >
                 Save Token
               </button>
+            </div>
+          </section>
+
+          <section class="p-4 border panel-border rounded-lg space-y-3">
+            <div class="flex gap-2 items-center justify-between">
+              <div class="flex gap-2 items-center">
+                <h3 class="text-xs text-neutral-500 tracking-wide font-semibold m-0 uppercase">
+                  Updates
+                </h3>
+                <span
+                  v-if="updateState.currentVersion"
+                  class="text-[11px] text-neutral-500 font-mono px-1.5 py-0.25 rounded bg-neutral-100 dark:text-neutral-400 dark:bg-neutral-800"
+                >
+                  v{{ updateState.currentVersion }}
+                </span>
+              </div>
+              <span
+                v-if="updateBadge"
+                class="text-[11px] font-medium px-2 py-0.5 rounded-full"
+                :class="updateBadge.className"
+              >
+                {{ updateBadge.label }}
+              </span>
+            </div>
+
+            <div v-if="updateState.status === 'downloading'" class="space-y-1.5">
+              <div class="rounded-full bg-neutral-200 h-1.5 w-full overflow-hidden dark:bg-neutral-800">
+                <div
+                  class="rounded-full bg-sky-500 h-full transition-all duration-150"
+                  :style="{ width: `${updateState.progress?.percent ?? 0}%` }"
+                />
+              </div>
+              <div class="text-[11px] text-neutral-500 flex items-center justify-between tabular-nums">
+                <span>Downloading v{{ updateState.latestVersion }}…</span>
+                <span>{{ downloadProgressLabel || `${updateState.progress?.percent ?? 0}%` }}</span>
+              </div>
+            </div>
+
+            <p v-else-if="updateState.status === 'downloaded'" class="text-xs text-neutral-600 m-0 dark:text-neutral-400">
+              Version <strong class="font-mono">v{{ updateState.latestVersion }}</strong> has been downloaded and is ready to install.
+            </p>
+
+            <div v-else-if="updateState.status === 'available'" class="space-y-1">
+              <p class="text-xs text-neutral-600 m-0 dark:text-neutral-400">
+                Version <strong class="font-mono">v{{ updateState.latestVersion }}</strong> is available on GitHub Releases.
+              </p>
+              <p v-if="updateState.error" class="text-[11px] text-amber-600 m-0 dark:text-amber-400">
+                {{ updateState.error }}
+              </p>
+            </div>
+
+            <p v-else-if="updateState.status === 'up-to-date'" class="text-xs text-neutral-600 m-0 dark:text-neutral-400">
+              You are running the latest version.
+            </p>
+
+            <p v-else-if="updateState.status === 'checking'" class="text-xs text-neutral-600 m-0 dark:text-neutral-400">
+              Checking GitHub Releases for updates…
+            </p>
+
+            <p v-else-if="updateState.status === 'error'" class="text-xs text-red-600 m-0 dark:text-red-400">
+              {{ updateState.error || 'Could not check for updates.' }}
+            </p>
+
+            <p v-else class="text-xs text-neutral-600 m-0 dark:text-neutral-400">
+              Automatically checks GitHub Releases for new versions.
+            </p>
+
+            <div class="flex flex-wrap gap-2 items-center">
+              <button
+                type="button"
+                class="text-xs font-medium px-2.5 py-1.25 border panel-border rounded-md bg-white inline-flex gap-1.5 cursor-pointer items-center dark:bg-neutral-800 hover:bg-neutral-100 disabled:opacity-45 disabled:cursor-default dark:hover:bg-neutral-700"
+                :disabled="updateState.status === 'checking' || updateState.status === 'downloading'"
+                @click="emit('checkForUpdates')"
+              >
+                <span
+                  class="i-lucide-refresh-cw text-xs"
+                  :class="updateState.status === 'checking' ? 'animate-spin' : ''"
+                />
+                <span>Check for updates</span>
+              </button>
+
+              <button
+                v-if="updateState.status === 'downloaded'"
+                type="button"
+                class="text-xs text-white font-medium px-3 py-1.25 border-0 rounded-md bg-emerald-600 inline-flex gap-1.5 cursor-pointer items-center hover:bg-emerald-500"
+                @click="emit('installUpdate')"
+              >
+                <span class="i-lucide-rotate-ccw text-xs" />
+                <span>Restart to update</span>
+              </button>
+
+              <template v-else-if="updateState.status === 'available'">
+                <button
+                  v-if="updateState.canAutoInstall"
+                  type="button"
+                  class="text-xs text-white font-medium px-3 py-1.25 border-0 rounded-md bg-neutral-900 inline-flex gap-1.5 cursor-pointer items-center dark:text-neutral-900 dark:bg-neutral-100 hover:opacity-90"
+                  @click="emit('downloadUpdate')"
+                >
+                  <span class="i-lucide-download text-xs" />
+                  <span>Download &amp; Install</span>
+                </button>
+
+                <button
+                  v-else-if="updateState.downloadUrl"
+                  type="button"
+                  class="text-xs text-white font-medium px-3 py-1.25 border-0 rounded-md bg-neutral-900 inline-flex gap-1.5 cursor-pointer items-center dark:text-neutral-900 dark:bg-neutral-100 hover:opacity-90"
+                  @click="emit('openExternal', updateState.downloadUrl)"
+                >
+                  <span class="i-lucide-download text-xs" />
+                  <span>Download DMG</span>
+                </button>
+
+                <button
+                  v-if="updateState.releaseUrl"
+                  type="button"
+                  class="text-xs text-sky-600 font-medium px-2 py-1.25 border-0 bg-transparent inline-flex gap-1 cursor-pointer items-center dark:text-sky-400 hover:underline"
+                  @click="emit('openExternal', updateState.releaseUrl)"
+                >
+                  <span>View release</span>
+                  <span class="i-lucide-external-link text-[11px]" />
+                </button>
+              </template>
             </div>
           </section>
 

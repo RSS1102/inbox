@@ -25,6 +25,7 @@
     "prepare": "test -d .git && git config core.hooksPath .githooks && simple-git-hooks || true"
   },
   "dependencies": {
+    "electron-updater": "catalog:app",
     "forges": "catalog:app"
   },
   "devDependencies": {

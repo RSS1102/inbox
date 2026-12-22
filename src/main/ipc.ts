@@ -13,6 +13,7 @@ import type { AuthManager } from './auth'
 import type { AppDatabase } from './database'
 import type { SummaryService } from './summary-service'
 import type { SyncService } from './sync-service'
+import type { UpdateService } from './updater'
 import type { WindowManager } from './window-manager'
 import { ipcMain, shell } from 'electron'
 import { IPC_CHANNELS } from '../shared/constants'
@@ -24,13 +25,14 @@ export interface IpcDependencies {
   auth: AuthManager
   syncService: SyncService
   summaryService: SummaryService
+  updateService: UpdateService
   getWindowManager: () => WindowManager
   refreshAuthAndGateway: () => Promise<AuthStatus>
   getAuthStatus: () => AuthStatus
 }
 
 export function registerIpcHandlers(deps: IpcDependencies): void {
-  const { db, auth, syncService, summaryService, getWindowManager } = deps
+  const { db, auth, syncService, summaryService, updateService, getWindowManager } = deps
 
   ipcMain.handle(IPC_CHANNELS.getInitialState, (): InitialStatePayload => {
     const windowManager = getWindowManager()
@@ -41,6 +43,7 @@ export function registerIpcHandlers(deps: IpcDependencies): void {
       customRules: db.getCustomRules(),
       authStatus: deps.getAuthStatus(),
       syncStatus: syncService.getStatus(),
+      updateState: updateService.getState(),
       layout: db.getWindowLayout(),
       browserState: windowManager.getBrowserState(),
       resolvedTheme: windowManager.getResolvedTheme(),
@@ -205,5 +208,21 @@ export function registerIpcHandlers(deps: IpcDependencies): void {
       sidebarWidth: Math.round(sidebarWidth),
       browserCollapsed,
     })
+  })
+
+  ipcMain.handle(IPC_CHANNELS.getUpdateState, () => {
+    return updateService.getState()
+  })
+
+  ipcMain.handle(IPC_CHANNELS.checkForUpdates, async () => {
+    return updateService.checkForUpdates({ manual: true })
+  })
+
+  ipcMain.handle(IPC_CHANNELS.downloadUpdate, async () => {
+    return updateService.downloadUpdate()
+  })
+
+  ipcMain.handle(IPC_CHANNELS.installUpdate, () => {
+    updateService.installUpdate()
   })
 }

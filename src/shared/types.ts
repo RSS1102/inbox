@@ -214,6 +214,34 @@ export interface BrowserLoadError {
   description: string
 }
 
+type UpdateStatus
+  = | 'idle'
+    | 'checking'
+    | 'available'
+    | 'downloading'
+    | 'downloaded'
+    | 'up-to-date'
+    | 'error'
+
+interface UpdateDownloadProgress {
+  percent: number
+  transferred: number
+  total: number
+}
+
+export interface UpdateState {
+  status: UpdateStatus
+  currentVersion: string
+  latestVersion?: string
+  releaseUrl?: string
+  releaseNotes?: string
+  downloadUrl?: string
+  progress?: UpdateDownloadProgress
+  canAutoInstall: boolean
+  error?: string
+  checkedAt?: string
+}
+
 export interface BrowserPaneState {
   url: string
   title: string
@@ -249,6 +277,7 @@ export interface InitialStatePayload {
   customRules: CustomRule[]
   authStatus: AuthStatus
   syncStatus: SyncStatus
+  updateState: UpdateState
   layout: WindowLayoutState
   browserState: BrowserPaneState
   resolvedTheme: 'light' | 'dark'
@@ -332,11 +361,17 @@ export interface IpcApi {
   browserNavigate: (action: 'back' | 'forward' | 'reload') => Promise<void>
   setBrowserLayout: (bounds: BrowserBounds, visible: boolean) => Promise<void>
   saveSidebarLayout: (sidebarWidth: number, collapsed: boolean) => Promise<void>
+  getUpdateState: () => Promise<UpdateState>
+  checkForUpdates: () => Promise<UpdateState>
+  downloadUpdate: () => Promise<UpdateState>
+  installUpdate: () => Promise<void>
   onNotificationsUpdated: (cb: (items: NotificationItem[]) => void) => () => void
   onDismissedUpdated: (cb: (entries: DismissedEntry[]) => void) => () => void
   onSyncStatus: (cb: (status: SyncStatus) => void) => () => void
+  onUpdateStateChanged: (cb: (state: UpdateState) => void) => () => void
   onBrowserState: (cb: (state: BrowserPaneState) => void) => () => void
   onThemeResolved: (cb: (theme: 'light' | 'dark') => void) => () => void
   onTrafficLightsChanged: (cb: (visible: boolean) => void) => () => void
   onShortcutMarkDone: (cb: () => void) => () => void
+  onOpenSettings: (cb: () => void) => () => void
 }

@@ -2,6 +2,8 @@ import type { AppSettings, NotificationReason, ReactionCounts } from './types'
 import { DEFAULT_REFINED_GITHUB_USERSCRIPT_SETTINGS } from './refined-github-userscript'
 
 export const APP_TITLE = 'Inbox'
+export const APP_REPO_OWNER = 'antfu'
+export const APP_REPO_NAME = 'inbox'
 
 const DEFAULT_DEPENDENCY_BOT_LOGINS: string[] = [
   'renovate',
@@ -132,13 +134,19 @@ export const IPC_CHANNELS = {
   browserNavigate: 'browser:navigate',
   setBrowserLayout: 'browser:set-layout',
   saveSidebarLayout: 'window:save-layout',
+  getUpdateState: 'updater:get-state',
+  checkForUpdates: 'updater:check',
+  downloadUpdate: 'updater:download',
+  installUpdate: 'updater:install',
   eventNotificationsUpdated: 'event:notifications-updated',
   eventDismissedUpdated: 'event:dismissed-updated',
   eventSyncStatus: 'event:sync-status',
+  eventUpdateStateChanged: 'event:update-state-changed',
   eventBrowserState: 'event:browser-state',
   eventThemeResolved: 'event:theme-resolved',
   eventTrafficLightsChanged: 'event:traffic-lights-changed',
   eventShortcutMarkDone: 'event:shortcut-mark-done',
+  eventOpenSettings: 'event:open-settings',
 } as const
 
 export const DEFAULT_POLL_INTERVAL_MS = 60_000
@@ -162,3 +170,5 @@ export const HOVER_INTENT_DELAY_MS = 380
 export const SUMMARY_TTL_MS = 1000 * 60 * 15
 export const SUMMARY_INACCESSIBLE_TTL_MS = 1000 * 60 * 15
 export const SUMMARY_MEMORY_CACHE_MAX = 200
+export const UPDATE_INITIAL_CHECK_DELAY_MS = 15_000
+export const UPDATE_CHECK_INTERVAL_MS = 1000 * 60 * 60 * 6

@@ -23,6 +23,7 @@ const {
   customRules,
   authStatus,
   syncStatus,
+  updateState,
   browserState,
   hasTrafficLights,
   activeTab,
@@ -60,6 +61,9 @@ const {
   setManualToken,
   refreshAuth,
   clearDismissedLog,
+  checkForUpdates,
+  downloadUpdate,
+  installUpdate,
 } = useNotifications()
 
 const settingsOpen = shallowRef(false)
@@ -93,6 +97,7 @@ const shouldShowBrowserView = computed(() => {
 })
 
 let resizeObserver: ResizeObserver | null = null
+let offOpenSettings: (() => void) | null = null
 
 function syncBrowserBounds(): void {
   const el = viewportRef.value
@@ -214,11 +219,18 @@ onMounted(() => {
     resizeObserver = new ResizeObserver(() => syncBrowserBounds())
     resizeObserver.observe(viewportRef.value)
   }
+  if (typeof window.api.onOpenSettings === 'function') {
+    offOpenSettings = window.api.onOpenSettings(() => {
+      settingsOpen.value = true
+    })
+  }
 })
 
 onBeforeUnmount(() => {
   window.removeEventListener('resize', syncBrowserBounds)
   resizeObserver?.disconnect()
+  offOpenSettings?.()
+  offOpenSettings = null
 })
 </script>
 
@@ -237,6 +249,7 @@ onBeforeUnmount(() => {
         :settings="settings"
         :auth-status="authStatus"
         :sync-status="syncStatus"
+        :update-state="updateState"
         :counts="counts"
         :subject-type-counts="subjectTypeCounts"
         :browser-collapsed="browserCollapsed"
@@ -246,6 +259,7 @@ onBeforeUnmount(() => {
         @cycle-theme="cycleTheme"
         @toggle-browser="toggleBrowserPane"
         @open-settings="settingsOpen = true"
+        @install-update="installUpdate"
       />
 
       <AuthBanner
@@ -379,12 +393,16 @@ onBeforeUnmount(() => {
       :settings="settings"
       :custom-rules="customRules"
       :auth-status="authStatus"
+      :update-state="updateState"
       @close="settingsOpen = false"
       @update-settings="updateSettings"
       @save-custom-rules="saveCustomRules"
       @set-manual-token="setManualToken"
       @refresh-auth="refreshAuth"
       @open-external="onOpenExternal"
+      @check-for-updates="checkForUpdates"
+      @download-update="downloadUpdate"
+      @install-update="installUpdate"
     />
 
     <UnsubscribeConfirmModal
