@@ -16,6 +16,13 @@ body,
   -webkit-app-region: no-drag;
 }
 
+.font-condensed-nums {
+  font-family: -apple-system, 'SF Compact Text', ui-sans-serif, sans-serif;
+  font-stretch: condensed;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.02em;
+}
+
 ::-webkit-scrollbar {
   width: 6px;
   height: 6px;

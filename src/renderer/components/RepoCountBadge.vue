@@ -29,12 +29,12 @@ function formatCount(count: number, singular: string, plural: string): string {
 
 function getSlotWidthClass(maxCount: number): string {
   if (maxCount >= 1000)
-    return 'w-[41px]'
+    return 'w-[36px]'
   if (maxCount >= 100)
-    return 'w-[34px]'
+    return 'w-[30px]'
   if (maxCount >= 10)
-    return 'w-[27px]'
-  return 'w-[20px]'
+    return 'w-[24px]'
+  return 'w-[18px]'
 }
 
 const totalCount = computed(() => props.group.items.length)
@@ -96,7 +96,7 @@ const tooltip = computed(() => {
 
 <template>
   <span
-    class="text-[10.5px] leading-none font-medium inline-flex shrink-0 transition-colors items-center tabular-nums"
+    class="font-condensed-nums text-[10.5px] leading-none font-medium inline-flex shrink-0 transition-colors items-center"
     :class="highlighted
       ? 'text-neutral-900 dark:text-neutral-100'
       : 'text-neutral-500 group-hover:text-neutral-800 dark:text-neutral-400 dark:group-hover:text-neutral-100'"
@@ -104,18 +104,21 @@ const tooltip = computed(() => {
     :aria-label="tooltip"
   >
     <template v-if="totalCount > 0 && slots.length > 0">
-      <span class="gap-1 hidden items-center @[340px]:inline-flex">
+      <span class="gap-2 hidden items-center @[340px]:inline-flex">
         <span
           v-for="slot in slots"
           :key="slot.id"
-          class="inline-flex shrink-0 gap-0.5 whitespace-nowrap items-center"
-          :class="slot.widthClass"
+          class="inline-flex shrink-0 gap-[2px] whitespace-nowrap transition-colors items-center"
+          :class="[
+            slot.widthClass,
+            slot.count > 0 ? (highlighted ? slot.iconClass : slot.groupHoverIconClass) : undefined,
+          ]"
           :aria-hidden="slot.count === 0 ? 'true' : undefined"
         >
           <template v-if="slot.count > 0">
             <span
-              class="shrink-0 h-[10px] w-[10px] transition-colors"
-              :class="[slot.icon, highlighted ? slot.iconClass : slot.groupHoverIconClass]"
+              class="shrink-0 h-[10px] w-[10px]"
+              :class="slot.icon"
               aria-hidden="true"
             />
             <span>{{ slot.count }}</span>

@@ -55,8 +55,8 @@ export const NOTIFICATION_CATEGORIES: readonly NotificationCategoryMeta[] = [
     singular: 'other',
     plural: 'others',
     icon: 'i-octicon-bell-16',
-    iconClass: 'text-neutral-600 dark:text-neutral-300',
-    groupHoverIconClass: 'group-hover:text-neutral-600 dark:group-hover:text-neutral-300',
+    iconClass: 'text-neutral-700 dark:text-neutral-200',
+    groupHoverIconClass: 'group-hover:text-neutral-700 dark:group-hover:text-neutral-200',
   },
 ]
 
