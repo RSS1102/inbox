@@ -3,11 +3,13 @@ import type { ActorInfo, AppSettings, NotificationItem, ReactionCounts } from '.
 import { computed } from 'vue'
 import { REACTION_EMOJI, REASON_META } from '../../shared/constants'
 import { formatRelativeTime } from '../../shared/filter'
+import { resolveSubjectNumber } from '../../shared/url'
 
 interface Props {
   item: NotificationItem
   selected: boolean
   settings: AppSettings
+  hideRepo?: boolean
 }
 
 interface Emits {
@@ -78,7 +80,18 @@ const notableReactions = computed(() => {
     .slice(0, 3)
 })
 
+const subjectNumber = computed(() => resolveSubjectNumber(props.item))
 const relativeTime = computed(() => formatRelativeTime(props.item.updatedAt))
+
+const hasMetadataRow = computed(() => {
+  return !props.hideRepo
+    || Boolean(subjectNumber.value)
+    || !reasonMeta.value.hidden
+    || props.item.pinned
+    || Boolean(props.item.dryRunMatch)
+    || notableReactions.value.length > 0
+    || visibleParticipants.value.length > 0
+})
 </script>
 
 <template>
@@ -110,10 +123,10 @@ const relativeTime = computed(() => formatRelativeTime(props.item.updatedAt))
         >
           <span>{{ item.title }}</span>
           <span
-            v-if="!settings.hideIssueNumber && item.subjectNumber"
-            class="text-neutral-400 font-normal ml-1"
+            v-if="!hideRepo && !settings.hideIssueNumber && subjectNumber"
+            class="text-neutral-400 font-normal ml-1 tabular-nums"
           >
-            #{{ item.subjectNumber }}
+            #{{ subjectNumber }}
           </span>
         </p>
 
@@ -155,8 +168,12 @@ const relativeTime = computed(() => formatRelativeTime(props.item.updatedAt))
         </div>
       </div>
 
-      <div class="text-[11px] text-neutral-500 mt-1 flex flex-wrap gap-1.5 items-center dark:text-neutral-400">
-        <span class="max-w-44 truncate">{{ item.repoFullName }}</span>
+      <div
+        v-if="hasMetadataRow"
+        class="text-[11px] text-neutral-500 mt-1 flex flex-wrap gap-1.5 items-center dark:text-neutral-400"
+      >
+        <span v-if="!hideRepo" class="max-w-44 truncate">{{ item.repoFullName }}</span>
+        <span v-else-if="subjectNumber" class="tabular-nums">#{{ subjectNumber }}</span>
 
         <span
           v-if="!reasonMeta.hidden"

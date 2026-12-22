@@ -12,6 +12,36 @@ export interface SubjectUrlInput {
 
 const API_REPO_PREFIX = 'https://api.github.com/repos/'
 const GITHUB_ORIGIN = 'https://github.com'
+const API_SUBJECT_NUMBER_RE = /^\/repos\/[^/]+\/[^/]+\/(?:issues|pulls|discussions)\/(\d+)(?:\/|$)/
+const WEB_SUBJECT_NUMBER_RE = /^\/[^/]+\/[^/]+\/(?:issues|pull|discussions)\/(\d+)(?:\/|$)/
+
+export function resolveSubjectNumber(input: {
+  subjectNumber?: number
+  subjectUrl?: string
+  apiSubjectUrl?: string
+}): number | undefined {
+  if (typeof input.subjectNumber === 'number' && Number.isInteger(input.subjectNumber) && input.subjectNumber > 0)
+    return input.subjectNumber
+
+  for (const rawUrl of [input.subjectUrl, input.apiSubjectUrl]) {
+    if (!rawUrl)
+      continue
+    try {
+      const { pathname } = new URL(rawUrl)
+      const match = API_SUBJECT_NUMBER_RE.exec(pathname) ?? WEB_SUBJECT_NUMBER_RE.exec(pathname)
+      if (match) {
+        const parsed = Number.parseInt(match[1], 10)
+        if (parsed > 0)
+          return parsed
+      }
+    }
+    catch {
+      // ignore invalid URLs
+    }
+  }
+
+  return undefined
+}
 
 export function stripNotificationReferrer(rawUrl: string): string {
   try {

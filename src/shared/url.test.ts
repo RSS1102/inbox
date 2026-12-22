@@ -3,6 +3,7 @@ import {
   apiUrlToWebUrl,
   isGitHubUrl,
   resolveNotificationWebUrl,
+  resolveSubjectNumber,
   stripNotificationReferrer,
 } from './url'
 
@@ -42,5 +43,47 @@ describe('url helpers', () => {
     expect(isGitHubUrl('https://gist.github.com/antfu/123')).toBe(true)
     expect(isGitHubUrl('https://forges.link/')).toBe(false)
     expect(isGitHubUrl('javascript:alert(1)')).toBe(false)
+  })
+
+  it('resolves subject numbers from explicit field or GitHub web/API URLs', () => {
+    expect(resolveSubjectNumber({
+      subjectNumber: 42,
+      subjectUrl: 'https://github.com/made-in-common/icones/pull/99',
+    })).toBe(42)
+
+    expect(resolveSubjectNumber({
+      subjectUrl: 'https://github.com/made-in-common/icones/pull/123/files',
+    })).toBe(123)
+
+    expect(resolveSubjectNumber({
+      subjectUrl: 'https://github.com/made-in-common/icones/issues/45#issuecomment-1',
+    })).toBe(45)
+
+    expect(resolveSubjectNumber({
+      subjectUrl: 'https://github.com/made-in-common/icones/discussions/78?tab=1',
+    })).toBe(78)
+
+    expect(resolveSubjectNumber({
+      subjectUrl: 'https://github.com/made-in-common/icones',
+      apiSubjectUrl: 'https://api.github.com/repos/made-in-common/icones/pulls/321',
+    })).toBe(321)
+
+    expect(resolveSubjectNumber({
+      subjectUrl: 'https://github.com/made-in-common/icones/releases/tag/v1.0.0',
+      apiSubjectUrl: 'https://api.github.com/repos/made-in-common/icones/releases/987654',
+    })).toBeUndefined()
+
+    expect(resolveSubjectNumber({
+      subjectUrl: 'https://github.com/made-in-common/icones/commit/deadbeef',
+    })).toBeUndefined()
+
+    expect(resolveSubjectNumber({
+      subjectUrl: 'https://github.com/made-in-common/icones/actions',
+    })).toBeUndefined()
+
+    expect(resolveSubjectNumber({
+      subjectNumber: 0,
+      subjectUrl: 'not-a-url',
+    })).toBeUndefined()
   })
 })

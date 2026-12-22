@@ -128,6 +128,7 @@ watch(() => props.activeRepoGroup?.repoFullName, (next, prev) => {
           :item="item"
           :selected="selectedId === item.id"
           :settings="settings"
+          hide-repo
           @select="emit('select', $event)"
           @mark-done="emit('markDone', $event)"
           @unsubscribe="emit('unsubscribe', $event)"
