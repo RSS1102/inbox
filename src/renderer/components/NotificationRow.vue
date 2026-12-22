@@ -107,13 +107,15 @@ const subjectNumber = computed(() => resolveSubjectNumber(props.item))
 const showInlineSubjectNumber = computed(() => Boolean(subjectNumber.value) && (props.hideRepo || !props.settings.hideIssueNumber))
 const relativeTime = computed(() => formatRelativeTime(props.item.updatedAt))
 
-const hasMetadataRow = computed(() => {
-  return !props.hideRepo
-    || !reasonMeta.value.hidden
+const hasLeftMetadata = computed(() => !props.hideRepo || notableReactions.value.length > 0)
+
+const hasStatusBadges = computed(() => {
+  return !reasonMeta.value.hidden
     || props.item.pinned
     || Boolean(props.item.dryRunMatch)
-    || notableReactions.value.length > 0
 })
+
+const hasMetadataRow = computed(() => hasLeftMetadata.value || hasStatusBadges.value)
 
 function onMouseEnter(event: MouseEvent): void {
   const el = event.currentTarget
@@ -197,41 +199,50 @@ function onMouseEnter(event: MouseEvent): void {
 
       <div
         v-if="hasMetadataRow"
-        class="text-[11px] text-neutral-500 mt-1 flex flex-wrap gap-1.5 items-center dark:text-neutral-400"
+        class="text-[11px] text-neutral-500 mt-1 flex gap-1.5 items-center dark:text-neutral-400"
       >
-        <span v-if="!hideRepo" class="max-w-44 truncate">{{ item.repoFullName }}</span>
-
-        <span
-          v-if="!reasonMeta.hidden"
-          class="text-[11px] leading-tight font-medium px-1.5 py-px rounded"
-          :class="reasonBadgeClass"
+        <div
+          v-if="hasLeftMetadata"
+          class="flex flex-1 gap-1.5 min-w-0 items-center"
         >
-          {{ reasonMeta.label }}
-        </span>
+          <span v-if="!hideRepo" class="truncate">{{ item.repoFullName }}</span>
+          <span
+            v-for="reaction in notableReactions"
+            :key="reaction.emoji"
+            class="text-[10.5px] text-neutral-500 shrink-0 dark:text-neutral-400"
+          >
+            {{ reaction.emoji }} {{ reaction.count }}
+          </span>
+        </div>
 
-        <span
-          v-if="item.pinned"
-          class="text-[11px] text-amber-700 leading-tight font-medium px-1.5 py-px rounded bg-amber-500/12 inline-flex gap-0.5 items-center dark:text-amber-300"
+        <div
+          v-if="hasStatusBadges"
+          class="ml-auto flex shrink-0 gap-1.5 items-center"
         >
-          <span class="i-lucide-pin text-[10px]" />
-          pinned
-        </span>
+          <span
+            v-if="item.pinned"
+            class="text-[11px] text-amber-700 leading-tight font-medium px-1.5 py-px rounded bg-amber-500/12 inline-flex gap-0.5 items-center dark:text-amber-300"
+          >
+            <span class="i-lucide-pin text-[10px]" />
+            pinned
+          </span>
 
-        <span
-          v-if="item.dryRunMatch"
-          class="text-[11px] text-orange-700 leading-tight font-medium px-1.5 py-px rounded bg-orange-500/15 dark:text-orange-300"
-          :title="`Dry-run match: ${item.dryRunMatch.ruleName} (${item.dryRunMatch.action})`"
-        >
-          noise: {{ item.dryRunMatch.ruleName }}
-        </span>
+          <span
+            v-if="!reasonMeta.hidden"
+            class="text-[11px] leading-tight font-medium px-1.5 py-px rounded"
+            :class="reasonBadgeClass"
+          >
+            {{ reasonMeta.label }}
+          </span>
 
-        <span
-          v-for="reaction in notableReactions"
-          :key="reaction.emoji"
-          class="text-[10.5px] text-neutral-500 dark:text-neutral-400"
-        >
-          {{ reaction.emoji }} {{ reaction.count }}
-        </span>
+          <span
+            v-if="item.dryRunMatch"
+            class="text-[11px] text-orange-700 leading-tight font-medium px-1.5 py-px rounded bg-orange-500/15 dark:text-orange-300"
+            :title="`Dry-run match: ${item.dryRunMatch.ruleName} (${item.dryRunMatch.action})`"
+          >
+            noise: {{ item.dryRunMatch.ruleName }}
+          </span>
+        </div>
       </div>
     </div>
   </div>
