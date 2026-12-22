@@ -139,12 +139,20 @@ describe('syncService', () => {
       onDismissed,
       onSyncStatus: vi.fn(),
       onUnreadCount,
-    })
+    }, { mutationPacingMs: 0 })
     service.setGateway(gateway)
 
+    // sync() runs 0 GraphQL enrichment calls
     await service.sync(true)
+    expect(gateway.enrichThreads).not.toHaveBeenCalled()
+    expect(markDone).not.toHaveBeenCalled()
+    expect(db.getNotifications().map(i => i.id).sort()).toEqual(['keep-1', 'noise-1', 'pinned-1'])
+
+    // Opening the repo lazily enriches those items and applies closedOrMerged + pin protection
+    await service.enrichItems(['noise-1', 'pinned-1', 'keep-1'])
     service.stopPolling()
 
+    expect(gateway.enrichThreads).toHaveBeenCalledTimes(1)
     expect(markDone).toHaveBeenCalledTimes(1)
     expect(markDone).toHaveBeenCalledWith('noise-1')
     expect(db.getNotifications().map(i => i.id).sort()).toEqual(['keep-1', 'pinned-1'])
@@ -268,14 +276,6 @@ describe('syncService', () => {
     const page2Gate = new Promise<void>((resolve) => {
       resolvePage2 = resolve
     })
-    let resolveEnrich!: () => void
-    const enrichGate = new Promise<void>((resolve) => {
-      resolveEnrich = resolve
-    })
-    let enrichStarted!: () => void
-    const enrichStartedPromise = new Promise<void>((resolve) => {
-      enrichStarted = resolve
-    })
 
     const markDone = vi.fn().mockResolvedValue(undefined)
     const gateway: GitHubGateway = {
@@ -287,8 +287,6 @@ describe('syncService', () => {
         return { items, throttled: false }
       }),
       enrichThreads: vi.fn().mockImplementation(async (targets: NotificationItem[]) => {
-        enrichStarted()
-        await enrichGate
         const map = new Map<string, ThreadEnrichment>()
         for (const t of targets) {
           const key = getEnrichmentCacheKey(t)!
@@ -296,7 +294,6 @@ describe('syncService', () => {
             state: t.id === 'n2'
               ? 'merged'
               : 'open',
-            participants: [],
             fetchedAt: Date.now(),
             updatedAt: t.updatedAt,
           })
@@ -316,7 +313,7 @@ describe('syncService', () => {
       onDismissed: vi.fn(),
       onSyncStatus: vi.fn(),
       onUnreadCount: vi.fn(),
-    })
+    }, { mutationPacingMs: 0 })
     service.setGateway(gateway)
 
     const syncPromise = service.sync(true)
@@ -331,18 +328,16 @@ describe('syncService', () => {
     service.reEvaluateDryRunBadges()
     expect(latestEmitted.map(i => i.id)).toEqual(['n2', 'n3'])
 
-    // Advance to page 2 and enter enrichment phase
-    resolvePage2()
-    await enrichStartedPromise
-
-    // Pin n2 (which will enrich as merged+subscribed), mark n3 read, and unsubscribe n4 during enrichment
+    // Pin n2, mark n3 read, and unsubscribe n4 while page 2 streams
     expect(service.togglePin('n2')).toBe(true)
     await service.markRead('n3')
     await service.unsubscribe('n4')
-    expect(latestEmitted.map(i => i.id)).toEqual(['n2', 'n3'])
 
-    resolveEnrich()
+    resolvePage2()
     await syncPromise
+
+    // Lazy enrichment respects the pin on n2 and never auto-dismisses it
+    await service.enrichItems(['n2', 'n3'])
     service.stopPolling()
 
     // n1 & n4 must stay gone; n2 must stay pinned & protected from auto-dismiss; n3 must stay read
@@ -512,33 +507,39 @@ describe('syncService', () => {
       onDismissed,
       onSyncStatus: vi.fn(),
       onUnreadCount: vi.fn(),
-    })
+    }, { mutationPacingMs: 0 })
     service.setGateway(gateway)
 
     const syncPromise = service.sync(true)
-    await waitForCondition(() => db.getDismissedLog().length === 2)
+    await waitForCondition(() => db.getDismissedLog().length === 1)
 
-    // BEFORE page 2 resolves, page-1 bot PR and page-1 merged PR must already be auto-dismissed
-    expect(markDone).toHaveBeenCalledTimes(2)
+    // BEFORE page 2 resolves, zero-API page-1 bot PR is auto-dismissed with 0 GraphQL calls
+    expect(markDone).toHaveBeenCalledTimes(1)
     expect(markDone).toHaveBeenCalledWith('p1-bot')
-    expect(markDone).toHaveBeenCalledWith('p1-merged')
-    // Pre-enrichment match p1-bot should skip redundant GraphQL enrichment
-    expect(enrichedIds).toEqual(['p1-merged', 'p1-keep'])
-    expect(latestEmitted.map(i => i.id)).toEqual(['p1-keep'])
-    expect(service.getNotifications().map(i => i.id)).toEqual(['p1-keep'])
+    expect(enrichedIds).toEqual([])
+    expect(latestEmitted.map(i => i.id)).toEqual(['p1-merged', 'p1-keep'])
+    expect(service.getNotifications().map(i => i.id)).toEqual(['p1-merged', 'p1-keep'])
     expect(onDismissed).toHaveBeenCalled()
 
-    // Now release page 2; cumulative onPage must NOT re-dismiss page-1 items
+    // Now release page 2; cached p2-closed dismisses immediately without GraphQL, cumulative onPage doesn't re-dismiss p1-bot
     resolvePage2()
     await syncPromise
+
+    expect(markDone).toHaveBeenCalledTimes(2)
+    expect(markDone).toHaveBeenCalledWith('p2-closed')
+    expect(enrichedIds).toEqual([])
+    expect(db.getNotifications().map(i => i.id)).toEqual(['p1-merged', 'p1-keep', 'p2-keep'])
+    expect(db.getDismissedLog().map(e => e.notificationId).sort()).toEqual(['p1-bot', 'p2-closed'])
+    expect(service.getStatus().dismissedLastSync).toBe(2)
+
+    // Opening the repo lazily enriches p1-merged & p1-keep, auto-dismissing p1-merged
+    await service.enrichItems(['p1-merged', 'p1-keep'])
     service.stopPolling()
 
-    expect(markDone).toHaveBeenCalledTimes(3)
-    expect(markDone).toHaveBeenCalledWith('p2-closed')
-    expect(enrichedIds).toEqual(['p1-merged', 'p1-keep', 'p2-keep'])
+    expect(enrichedIds).toEqual(['p1-merged', 'p1-keep'])
+    expect(markDone).toHaveBeenCalledWith('p1-merged')
     expect(db.getNotifications().map(i => i.id)).toEqual(['p1-keep', 'p2-keep'])
     expect(db.getDismissedLog().map(e => e.notificationId).sort()).toEqual(['p1-bot', 'p1-merged', 'p2-closed'])
-    expect(service.getStatus().dismissedLastSync).toBe(3)
   })
 
   it('bounds auto-done concurrency and respects mid-sync pins and manual removals while queued', async () => {
@@ -571,7 +572,7 @@ describe('syncService', () => {
         return Promise.resolve()
       inFlight++
       maxConcurrent = Math.max(maxConcurrent, inFlight)
-      if (pendingResolvers.length === 4)
+      if (pendingResolvers.length === 1)
         firstWaveReady()
       return new Promise<void>((resolve) => {
         pendingResolvers.push(() => {
@@ -598,14 +599,14 @@ describe('syncService', () => {
       onDismissed: vi.fn(),
       onSyncStatus: vi.fn(),
       onUnreadCount: vi.fn(),
-    })
+    }, { mutationPacingMs: 0 })
     service.setGateway(gateway)
 
     const syncPromise = service.sync(true)
     await firstWavePromise
 
-    // 5 concurrent auto-dismisses active; m-6 and m-7 are still waiting in queue
-    expect(maxConcurrent).toBe(5)
+    // 2 concurrent auto-dismisses active; m-6 and m-7 are still waiting in queue
+    expect(maxConcurrent).toBe(2)
     expect(service.togglePin('m-6')).toBe(true)
     await service.markDone('m-7')
 
@@ -619,7 +620,7 @@ describe('syncService', () => {
     clearInterval(drainInterval)
     service.stopPolling()
 
-    expect(maxConcurrent).toBe(5)
+    expect(maxConcurrent).toBe(2)
     // m-6 was pinned while queued so it must stay kept and never be auto-dismissed
     expect(db.getNotifications().map(i => i.id)).toEqual(['m-6'])
     expect(db.getNotifications()[0]?.pinned).toBe(true)
@@ -683,6 +684,14 @@ describe('syncService', () => {
     service.setGateway(gateway)
 
     await service.sync(true)
+
+    // Stale closed cache must NOT auto-dismiss the reopened thread during sync (0 GraphQL calls)
+    expect(markDone).not.toHaveBeenCalled()
+    expect(gateway.enrichThreads).not.toHaveBeenCalled()
+    expect(db.getNotifications().map(i => i.id)).toEqual(['reopened-1'])
+
+    // Lazy enrichment refreshes the stale state to 'open'
+    await service.enrichItems(['reopened-1'])
     service.stopPolling()
 
     expect(markDone).not.toHaveBeenCalled()
@@ -990,44 +999,34 @@ describe('syncService', () => {
       updatedAt: '2026-12-22T10:00:00.000Z',
     }
 
-    let releaseSyncEnrich!: () => void
-    const syncEnrichGate = new Promise<void>((resolve) => {
-      releaseSyncEnrich = resolve
+    let releasePage2!: () => void
+    const page2Gate = new Promise<void>((resolve) => {
+      releasePage2 = resolve
     })
-    let notifySyncEnrichStarted!: () => void
-    const syncEnrichStarted = new Promise<void>((resolve) => {
-      notifySyncEnrichStarted = resolve
+    let notifyPage1Ready!: () => void
+    const page1Ready = new Promise<void>((resolve) => {
+      notifyPage1Ready = resolve
     })
 
     const gateway: GitHubGateway = {
       getViewer: vi.fn().mockResolvedValue({ login: 'antfu' }),
-      listAllNotifications: vi.fn().mockResolvedValue({
-        items: [prMerged, prOpened, extraToEnrich],
-        throttled: false,
+      listAllNotifications: vi.fn().mockImplementation(async (options) => {
+        options?.onPage?.([prMerged, prOpened], 1)
+        notifyPage1Ready()
+        await page2Gate
+        options?.onPage?.([prMerged, prOpened, extraToEnrich], 2)
+        return {
+          items: [prMerged, prOpened, extraToEnrich],
+          throttled: false,
+        }
       }),
       enrichThreads: vi.fn().mockImplementation(async (targets: NotificationItem[]) => {
-        if (targets.some(t => t.id === 'sync-pr-3')) {
-          notifySyncEnrichStarted()
-          await syncEnrichGate
-          return new Map([
-            [
-              getEnrichmentCacheKey(extraToEnrich)!,
-              {
-                state: 'open',
-                participants: [],
-                fetchedAt: Date.now(),
-                updatedAt: extraToEnrich.updatedAt,
-              },
-            ],
-          ])
-        }
         const map = new Map<string, ThreadEnrichment>()
         for (const t of targets) {
           map.set(getEnrichmentCacheKey(t)!, {
             state: t.id === 'sync-pr-1'
               ? 'merged'
               : 'open',
-            participants: [],
             fetchedAt: Date.now(),
             updatedAt: t.updatedAt,
           })
@@ -1047,20 +1046,20 @@ describe('syncService', () => {
       onDismissed: vi.fn(),
       onSyncStatus: vi.fn(),
       onUnreadCount: vi.fn(),
-    })
+    }, { mutationPacingMs: 0 })
     service.setGateway(gateway)
 
     const syncPromise = service.sync(true)
-    await syncEnrichStarted
+    await page1Ready
 
-    // While sync() is paused in enrichMissingThreads, refresh both items
+    // While sync() is paused between pages, refresh both items
     await service.refreshItem('sync-pr-1')
     await service.refreshItem('sync-pr-2')
 
-    expect(latestEmitted.map(i => i.id)).toEqual(['sync-pr-2', 'sync-pr-3'])
+    expect(latestEmitted.map(i => i.id)).toEqual(['sync-pr-2'])
     expect(latestEmitted.find(i => i.id === 'sync-pr-2')?.enrichment?.state).toBe('open')
 
-    releaseSyncEnrich()
+    releasePage2()
     await syncPromise
     service.stopPolling()
 
@@ -1595,70 +1594,85 @@ describe('syncService', () => {
   })
 
   it('propagates rateLimitResetAt from REST and GraphQL rate-limit errors and clears it on next successful sync', async () => {
-    const db = makeDb()
-    const restResetAt = new Date(Date.UTC(2026, 11, 22, 13, 45, 0))
-    const fallbackResetMs = Date.UTC(2026, 11, 22, 14, 0, 0)
-    const gqlResetAt = new Date(Date.UTC(2026, 11, 22, 14, 15, 0))
+    vi.useFakeTimers()
+    try {
+      vi.setSystemTime(new Date('2026-12-22T13:00:00.000Z'))
+      const db = makeDb()
+      const restResetAt = new Date('2026-12-22T13:45:00.000Z')
+      const fallbackResetMs = Date.parse('2026-12-22T14:00:00.000Z')
+      const gqlResetAt = new Date('2026-12-22T14:15:00.000Z')
 
-    let attempt = 0
-    const listAllNotifications = vi.fn().mockImplementation(async () => {
-      attempt++
-      if (attempt === 1)
-        throw new RateLimitedError('Rate limited by the forge', 403, '', { resetAt: restResetAt })
-      if (attempt === 2)
-        throw new RateLimitedError('Rate limited by the forge', 403, '')
-      return {
-        items: [
-          makeItem({ id: 'rl-1', subjectNumber: 42 }),
-        ],
-        throttled: false,
+      let attempt = 0
+      const listAllNotifications = vi.fn().mockImplementation(async () => {
+        attempt++
+        if (attempt === 1)
+          throw new RateLimitedError('Rate limited by the forge', 403, '', { resetAt: restResetAt })
+        if (attempt === 2)
+          throw new RateLimitedError('Rate limited by the forge', 403, '')
+        return {
+          items: [
+            makeItem({ id: 'rl-1', subjectNumber: 42 }),
+          ],
+          throttled: false,
+        }
+      })
+      const resolveRateLimitResetAt = vi.fn().mockResolvedValue(fallbackResetMs)
+      const enrichThreads = vi.fn()
+        .mockRejectedValueOnce(new RateLimitedError('GraphQL request failed: API rate limit already exceeded', 200, '', { resetAt: gqlResetAt }))
+        .mockResolvedValueOnce(new Map())
+
+      const gateway: GitHubGateway = {
+        getViewer: vi.fn().mockResolvedValue({ login: 'antfu' }),
+        listAllNotifications,
+        enrichThreads,
+        markRead: vi.fn().mockResolvedValue(undefined),
+        markDone: vi.fn().mockResolvedValue(undefined),
+        unsubscribe: vi.fn().mockResolvedValue(undefined),
+        resolveRateLimitResetAt,
       }
-    })
-    const resolveRateLimitResetAt = vi.fn().mockResolvedValue(fallbackResetMs)
-    const enrichThreads = vi.fn()
-      .mockRejectedValueOnce(new RateLimitedError('GraphQL request failed: API rate limit already exceeded', 200, '', { resetAt: gqlResetAt }))
-      .mockResolvedValueOnce(new Map())
 
-    const gateway: GitHubGateway = {
-      getViewer: vi.fn().mockResolvedValue({ login: 'antfu' }),
-      listAllNotifications,
-      enrichThreads,
-      markRead: vi.fn().mockResolvedValue(undefined),
-      markDone: vi.fn().mockResolvedValue(undefined),
-      unsubscribe: vi.fn().mockResolvedValue(undefined),
-      resolveRateLimitResetAt,
+      const service = new SyncService(db, {
+        onNotifications: vi.fn(),
+        onDismissed: vi.fn(),
+        onSyncStatus: vi.fn(),
+        onUnreadCount: vi.fn(),
+      }, { mutationPacingMs: 0 })
+      service.setGateway(gateway)
+
+      // 1. REST rate limit with resetAt on error persists and gates immediate re-sync
+      await service.sync(true)
+      expect(service.getStatus().error).toBe('Rate limited by the forge')
+      expect(service.getStatus().rateLimitResetAt).toBe(restResetAt.getTime())
+      expect(resolveRateLimitResetAt).not.toHaveBeenCalled()
+
+      // While rate-limited, another sync attempt makes 0 API calls
+      await service.sync(true)
+      expect(listAllNotifications).toHaveBeenCalledTimes(1)
+
+      // 2. After reset window passes, REST rate limit without resetAt falls back to gateway.resolveRateLimitResetAt
+      vi.setSystemTime(new Date(restResetAt.getTime() + 1000))
+      await service.sync(true)
+      expect(resolveRateLimitResetAt).toHaveBeenCalledTimes(1)
+      expect(service.getStatus().rateLimitResetAt).toBe(fallbackResetMs)
+
+      // 3. After fallback reset, sync succeeds (0 GraphQL), then lazy enrichItems hits GraphQL rate limit
+      vi.setSystemTime(new Date(fallbackResetMs + 1000))
+      await service.sync(true)
+      expect(db.getNotifications().map(i => i.id)).toEqual(['rl-1'])
+      await service.enrichItems(['rl-1'])
+      expect(service.getStatus().error).toContain('rate limit')
+      expect(service.getStatus().rateLimitResetAt).toBe(gqlResetAt.getTime())
+
+      // 4. After GraphQL reset window passes, subsequent successful sync clears error and rateLimitResetAt
+      vi.setSystemTime(new Date(gqlResetAt.getTime() + 1000))
+      await service.sync(true)
+      service.stopPolling()
+      expect(service.getStatus().error).toBeUndefined()
+      expect(service.getStatus().rateLimitResetAt).toBeNull()
     }
-
-    const service = new SyncService(db, {
-      onNotifications: vi.fn(),
-      onDismissed: vi.fn(),
-      onSyncStatus: vi.fn(),
-      onUnreadCount: vi.fn(),
-    })
-    service.setGateway(gateway)
-
-    // 1. REST rate limit with resetAt on error
-    await service.sync(true)
-    expect(service.getStatus().error).toBe('Rate limited by the forge')
-    expect(service.getStatus().rateLimitResetAt).toBe(restResetAt.getTime())
-    expect(resolveRateLimitResetAt).not.toHaveBeenCalled()
-
-    // 2. REST rate limit without resetAt falls back to gateway.resolveRateLimitResetAt
-    await service.sync(true)
-    expect(resolveRateLimitResetAt).toHaveBeenCalledTimes(1)
-    expect(service.getStatus().rateLimitResetAt).toBe(fallbackResetMs)
-
-    // 3. GraphQL rate limit during enrichment preserves notifications and exposes resetAt
-    await service.sync(true)
-    expect(db.getNotifications().map(i => i.id)).toEqual(['rl-1'])
-    expect(service.getStatus().error).toContain('rate limit')
-    expect(service.getStatus().rateLimitResetAt).toBe(gqlResetAt.getTime())
-
-    // 4. Subsequent successful sync clears error and rateLimitResetAt
-    await service.sync(true)
-    service.stopPolling()
-    expect(service.getStatus().error).toBeUndefined()
-    expect(service.getStatus().rateLimitResetAt).toBeNull()
+    finally {
+      vi.useRealTimers()
+    }
   })
 
   it('caches merged PRs permanently and reuses unchanged closed/open enrichments with 0 GraphQL calls', async () => {
@@ -1919,9 +1933,8 @@ describe('syncService', () => {
       hasStopCb: true,
     })
     expect(db.getKv('notifications_etag')).toBe('"etag-v2"')
-    // Only the 1 brand-new notification needed GraphQL enrichment
-    expect(enrichThreads).toHaveBeenCalledTimes(1)
-    expect(enrichThreads.mock.calls[0]?.[0].map((i: NotificationItem) => i.id)).toEqual(['new-top'])
+    // sync() makes 0 GraphQL calls even for brand-new notifications until viewed
+    expect(enrichThreads).not.toHaveBeenCalled()
     // new-top added, i1 pruned (missing above boundary), i2..i4 kept, deep-1 preserved below boundary!
     expect(db.getNotifications().map(i => i.id)).toEqual(['new-top', 'i2', 'i3', 'i4', 'deep-1'])
 
@@ -2020,7 +2033,7 @@ describe('syncService', () => {
       onDismissed: vi.fn(),
       onSyncStatus: vi.fn(),
       onUnreadCount: vi.fn(),
-    })
+    }, { mutationPacingMs: 0 })
     service.setGateway(gateway)
     service.stopPolling()
 
@@ -2033,11 +2046,11 @@ describe('syncService', () => {
     await service.markRead('still-unread')
     expect(markRead).toHaveBeenCalledTimes(1)
 
-    // Bulk markManyDone bounds concurrency to 5 instead of firing all 12 concurrently
+    // Bulk markManyDone bounds concurrency to 2 instead of firing all 12 concurrently
     const bulkIds = Array.from({ length: 12 }, (_, idx) => `bulk-${idx}`)
     await service.markManyDone(bulkIds)
     expect(markDone).toHaveBeenCalledTimes(12)
-    expect(maxConcurrent).toBeLessThanOrEqual(5)
+    expect(maxConcurrent).toBeLessThanOrEqual(2)
   })
 
   it('auto-dismisses cached older releases below the stop boundary during incremental partial sync', async () => {
@@ -2254,12 +2267,19 @@ describe('syncService', () => {
       onDismissed: vi.fn(),
       onSyncStatus: vi.fn(),
       onUnreadCount: vi.fn(),
-    })
+    }, { mutationPacingMs: 0 })
     service.setGateway(gateway)
 
+    // sync() dismisses >=24h approvals immediately with 0 API calls and defers <24h approvals until viewed
     await service.sync(true)
+    expect(enrichThreads).not.toHaveBeenCalled()
+    expect(markDone.mock.calls.map(c => c[0]).sort()).toEqual([
+      'stale-read',
+      'stale-unread',
+    ])
 
-    // Only <24h unpinned approvals with a workflow run ID should be enriched (0 API calls for >=24h or pinned or noRunId)
+    // Lazily enriching visible items checks only <24h unpinned approvals with a workflow run ID
+    await service.enrichItems(allItems.map(i => i.id))
     const enrichedIds = enrichThreads.mock.calls.flatMap(call => (call[0] as NotificationItem[]).map(i => i.id))
     expect(enrichedIds.sort()).toEqual(['fresh-403', 'fresh-resolved', 'fresh-waiting'])
 
@@ -2280,13 +2300,14 @@ describe('syncService', () => {
     expect(db.getEnrichment(getEnrichmentCacheKey(freshResolved)!)?.approvalStatus).toBe('resolved')
     expect(db.getEnrichment(getEnrichmentCacheKey(freshWaiting)!)?.approvalStatus).toBe('waiting')
 
-    // Re-syncing within 5m TTL makes 0 enrichment calls for fresh-waiting
+    // Re-syncing and re-opening within 5m TTL makes 0 enrichment calls for fresh-waiting
     enrichThreads.mockClear()
     vi.mocked(gateway.listAllNotifications).mockResolvedValue({
       items: [freshWaiting, stalePinned],
       throttled: false,
     })
     await service.sync(true)
+    await service.enrichItems(['fresh-waiting', 'stale-pinned'])
     service.stopPolling()
     expect(enrichThreads).not.toHaveBeenCalled()
   })
@@ -2355,12 +2376,16 @@ describe('syncService', () => {
       onDismissed: vi.fn(),
       onSyncStatus: vi.fn(),
       onUnreadCount: vi.fn(),
-    })
+    }, { mutationPacingMs: 0 })
     service.setGateway(gateway)
 
     await service.sync(true)
     expect(markDone).not.toHaveBeenCalled()
-    // Even in dryRun mode, >=24h approval makes 0 API calls
+    expect(enrichThreads).not.toHaveBeenCalled()
+    expect(db.getNotification('app-stale')?.dryRunMatch?.ruleId).toBe('preset:stale-or-resolved-approval')
+
+    // Even in dryRun mode, lazy enrichItems skips >=24h approval and checks only <24h app-fresh
+    await service.enrichItems(['app-stale', 'app-fresh'])
     expect(enrichThreads).toHaveBeenCalledTimes(1)
     expect((enrichThreads.mock.calls[0]?.[0] as NotificationItem[]).map(i => i.id)).toEqual(['app-fresh'])
     expect(db.getNotification('app-stale')?.dryRunMatch?.ruleId).toBe('preset:stale-or-resolved-approval')
@@ -2766,142 +2791,253 @@ describe('syncService', () => {
     expect(db.getDismissedLog()[0]?.ruleId).toBe('preset:outdated-ci')
   })
 
-  it('persists markManyDone IDs, aborts cleanly on RateLimitedError, and suppresses + retries returning IDs on subsequent syncs', async () => {
+  it('runs 0 GraphQL calls on sync and lazily enriches only opened-repo items with showReactions flag & in-flight deduplication', async () => {
     const db = makeDb()
-    const repoItems = Array.from({ length: 8 }, (_, idx) => makeItem({
-      id: `repo-n-${idx + 1}`,
-      subjectNumber: 100 + idx,
-      reason: 'mention',
-      unread: true,
-      updatedAt: `2026-12-22T10:0${idx}:00.000Z`,
-    }))
-    const otherRepoItem = makeItem({
-      id: 'other-keep',
+    db.saveSettings({
+      ...db.getSettings(),
+      showReactions: false,
+    })
+
+    const repoAOpen = makeItem({
+      id: 'a-open',
       repoOwner: 'antfu',
       repoName: 'unocss',
       repoFullName: 'antfu/unocss',
-      subjectNumber: 200,
-      subjectUrl: 'https://github.com/antfu/unocss/pull/200',
+      subjectNumber: 1,
       reason: 'mention',
-      unread: true,
-      updatedAt: '2026-12-22T11:00:00.000Z',
     })
-    db.replaceNotifications([...repoItems, otherRepoItem])
-
-    const resetAt = new Date(Date.now() + 60_000)
-    let phase: 'bulk-rl' | 'replay-rl' | 'replay-ok' = 'bulk-rl'
-    const markDone = vi.fn().mockImplementation(async (id: string) => {
-      if (phase === 'bulk-rl') {
-        // Succeed only on first two items, then hit RateLimitedError
-        if (id === 'repo-n-1' || id === 'repo-n-2')
-          return
-        throw new RateLimitedError('API rate limit exceeded', 403, '', { resetAt })
-      }
-      if (phase === 'replay-rl') {
-        // During first replay sync, confirm repo-n-3 then hit rate limit again
-        if (id === 'repo-n-3')
-          return
-        throw new RateLimitedError('API rate limit exceeded', 403, '', { resetAt })
-      }
+    const repoAMerged = makeItem({
+      id: 'a-merged',
+      repoOwner: 'antfu',
+      repoName: 'unocss',
+      repoFullName: 'antfu/unocss',
+      subjectNumber: 2,
+      reason: 'subscribed',
+    })
+    const repoBUnopened = makeItem({
+      id: 'b-unopened',
+      repoOwner: 'vitejs',
+      repoName: 'vite',
+      repoFullName: 'vitejs/vite',
+      subjectNumber: 3,
+      reason: 'subscribed',
     })
 
-    let syncItems: NotificationItem[] = []
-    const emittedSnapshots: string[][] = []
-    const statuses: Array<{ error?: string, rateLimitResetAt?: number | null }> = []
-
+    let releaseFirstEnrich!: () => void
+    const firstEnrichGate = new Promise<void>((resolve) => {
+      releaseFirstEnrich = resolve
+    })
+    const enrichThreads = vi.fn().mockImplementation(async (targets: NotificationItem[]) => {
+      await firstEnrichGate
+      const map = new Map<string, ThreadEnrichment>()
+      for (const item of targets) {
+        map.set(getEnrichmentCacheKey(item)!, {
+          state: item.id === 'a-merged'
+            ? 'merged'
+            : 'open',
+          fetchedAt: Date.now(),
+          updatedAt: item.updatedAt,
+        })
+      }
+      return map
+    })
+    const markDone = vi.fn().mockResolvedValue(undefined)
     const gateway: GitHubGateway = {
       getViewer: vi.fn().mockResolvedValue({ login: 'antfu' }),
-      listAllNotifications: vi.fn().mockImplementation(async (options) => {
-        options?.onPage?.(syncItems, 1)
-        return { items: syncItems, throttled: false, partial: false }
+      listAllNotifications: vi.fn().mockResolvedValue({
+        items: [repoAOpen, repoAMerged, repoBUnopened],
+        throttled: false,
       }),
-      enrichThreads: vi.fn().mockResolvedValue(new Map()),
+      enrichThreads,
       markRead: vi.fn().mockResolvedValue(undefined),
       markDone,
       unsubscribe: vi.fn().mockResolvedValue(undefined),
     }
 
     const service = new SyncService(db, {
-      onNotifications: (items) => {
-        emittedSnapshots.push(items.map(i => i.id))
-      },
+      onNotifications: vi.fn(),
       onDismissed: vi.fn(),
-      onSyncStatus: (status) => {
-        statuses.push({ error: status.error, rateLimitResetAt: status.rateLimitResetAt })
-      },
+      onSyncStatus: vi.fn(),
       onUnreadCount: vi.fn(),
-    })
+    }, { mutationPacingMs: 0 })
     service.setGateway(gateway)
+
+    await service.sync(true)
+    expect(enrichThreads).not.toHaveBeenCalled()
+    expect(db.getNotifications().map(i => i.id).sort()).toEqual(['a-merged', 'a-open', 'b-unopened'])
+
+    // Two concurrent lazy calls for repo A deduplicate to 1 GraphQL call (repo B stays unenriched)
+    const p1 = service.enrichItems(['a-open', 'a-merged'])
+    const p2 = service.enrichItems(['a-open', 'a-merged'])
+    releaseFirstEnrich()
+    await Promise.all([p1, p2])
+
+    expect(enrichThreads).toHaveBeenCalledTimes(1)
+    expect(enrichThreads.mock.calls[0]?.[0].map((i: NotificationItem) => i.id)).toEqual(['a-open', 'a-merged'])
+    expect(enrichThreads.mock.calls[0]?.[1]).toEqual({ includeReactions: false })
+    expect(markDone).toHaveBeenCalledTimes(1)
+    expect(markDone).toHaveBeenCalledWith('a-merged')
+    expect(db.getNotifications().map(i => i.id).sort()).toEqual(['a-open', 'b-unopened'])
+    expect(db.getNotification('a-open')?.enrichment?.state).toBe('open')
+    expect(db.getNotification('b-unopened')?.enrichment).toBeUndefined()
+
+    // Re-opening repo A uses SQLite cache (0 extra GraphQL calls)
+    await service.enrichItems(['a-open'])
+    expect(enrichThreads).toHaveBeenCalledTimes(1)
+
+    // Enabling showReactions passes includeReactions: true for repo B
+    db.saveSettings({
+      ...db.getSettings(),
+      showReactions: true,
+    })
+    await service.enrichItems(['b-unopened'])
     service.stopPolling()
 
-    await service.markManyDone(repoItems.map(i => i.id))
+    expect(enrichThreads).toHaveBeenCalledTimes(2)
+    expect(enrichThreads.mock.calls[1]?.[0].map((i: NotificationItem) => i.id)).toEqual(['b-unopened'])
+    expect(enrichThreads.mock.calls[1]?.[1]).toEqual({ includeReactions: true })
+  })
 
-    // All 8 IDs are persisted immediately, removed locally, and remaining calls beyond the first wave were aborted
-    expect(db.getNotifications().map(i => i.id)).toEqual(['other-keep'])
-    expect(markDone.mock.calls.length).toBeLessThan(repoItems.length)
-    expect(markDone).not.toHaveBeenCalledWith('repo-n-8')
+  it('persists markManyDone IDs, aborts cleanly on RateLimitedError, and suppresses + retries returning IDs on subsequent syncs', async () => {
+    vi.useFakeTimers()
+    try {
+      const start = Date.parse('2026-12-22T12:00:00.000Z')
+      vi.setSystemTime(start)
+      const db = makeDb()
+      const repoItems = Array.from({ length: 8 }, (_, idx) => makeItem({
+        id: `repo-n-${idx + 1}`,
+        subjectNumber: 100 + idx,
+        reason: 'mention',
+        unread: true,
+        updatedAt: `2026-12-22T10:0${idx}:00.000Z`,
+      }))
+      const otherRepoItem = makeItem({
+        id: 'other-keep',
+        repoOwner: 'antfu',
+        repoName: 'unocss',
+        repoFullName: 'antfu/unocss',
+        subjectNumber: 200,
+        subjectUrl: 'https://github.com/antfu/unocss/pull/200',
+        reason: 'mention',
+        unread: true,
+        updatedAt: '2026-12-22T11:00:00.000Z',
+      })
+      db.replaceNotifications([...repoItems, otherRepoItem])
 
-    const persistedAfterBulk = db.getDismissedNotificationIds()
-    expect(persistedAfterBulk.size).toBe(8)
-    expect(persistedAfterBulk.get('repo-n-1')?.apiConfirmed).toBe(true)
-    expect(persistedAfterBulk.get('repo-n-1')?.updatedAt).toBe('2026-12-22T10:00:00.000Z')
-    expect(persistedAfterBulk.get('repo-n-2')?.apiConfirmed).toBe(true)
-    expect(persistedAfterBulk.get('repo-n-3')?.apiConfirmed).toBe(false)
-    expect(persistedAfterBulk.get('repo-n-8')?.apiConfirmed).toBe(false)
-    expect(statuses.some(s => s.rateLimitResetAt === resetAt.getTime())).toBe(true)
+      const resetAt = new Date(start + 60_000)
+      let phase: 'bulk-rl' | 'replay-rl' | 'replay-ok' = 'bulk-rl'
+      const markDone = vi.fn().mockImplementation(async (id: string) => {
+        if (phase === 'bulk-rl') {
+          if (id === 'repo-n-1' || id === 'repo-n-2')
+            return
+          throw new RateLimitedError('API rate limit exceeded', 403, '', { resetAt })
+        }
+        if (phase === 'replay-rl') {
+          if (id === 'repo-n-3')
+            return
+          throw new RateLimitedError('API rate limit exceeded', 403, '', {
+            resetAt: new Date(Date.now() + 60_000),
+          })
+        }
+      })
 
-    // Next sync: GitHub still returns the 6 unconfirmed items -> suppressed immediately (zero flicker!)
-    // Replay itself hits RateLimitedError after confirming repo-n-3 -> aborts cleanly without re-showing anything
-    phase = 'replay-rl'
-    emittedSnapshots.length = 0
-    syncItems = [
-      ...repoItems.slice(2),
-      otherRepoItem,
-    ]
-    await service.sync(false)
-    service.stopPolling()
+      let syncItems: NotificationItem[] = []
+      const emittedSnapshots: string[][] = []
+      const statuses: Array<{ error?: string, rateLimitResetAt?: number | null }> = []
 
-    // Zero flicker: NO snapshot ever contained any dismissed repo-n-* ID
-    expect(emittedSnapshots.length).toBeGreaterThan(0)
-    for (const ids of emittedSnapshots) {
-      expect(ids).toEqual(['other-keep'])
+      const gateway: GitHubGateway = {
+        getViewer: vi.fn().mockResolvedValue({ login: 'antfu' }),
+        listAllNotifications: vi.fn().mockImplementation(async (options) => {
+          options?.onPage?.(syncItems, 1)
+          return { items: syncItems, throttled: false, partial: false }
+        }),
+        enrichThreads: vi.fn().mockResolvedValue(new Map()),
+        markRead: vi.fn().mockResolvedValue(undefined),
+        markDone,
+        unsubscribe: vi.fn().mockResolvedValue(undefined),
+      }
+
+      const service = new SyncService(db, {
+        onNotifications: (items) => {
+          emittedSnapshots.push(items.map(i => i.id))
+        },
+        onDismissed: vi.fn(),
+        onSyncStatus: (status) => {
+          statuses.push({ error: status.error, rateLimitResetAt: status.rateLimitResetAt })
+        },
+        onUnreadCount: vi.fn(),
+      }, { mutationPacingMs: 0 })
+      service.setGateway(gateway)
+      service.stopPolling()
+
+      await service.markManyDone(repoItems.map(i => i.id))
+
+      expect(db.getNotifications().map(i => i.id)).toEqual(['other-keep'])
+      expect(markDone.mock.calls.length).toBeLessThan(repoItems.length)
+      expect(markDone).not.toHaveBeenCalledWith('repo-n-8')
+
+      const persistedAfterBulk = db.getDismissedNotificationIds()
+      expect(persistedAfterBulk.size).toBe(8)
+      expect(persistedAfterBulk.get('repo-n-1')?.apiConfirmed).toBe(true)
+      expect(persistedAfterBulk.get('repo-n-1')?.updatedAt).toBe('2026-12-22T10:00:00.000Z')
+      expect(persistedAfterBulk.get('repo-n-2')?.apiConfirmed).toBe(true)
+      expect(persistedAfterBulk.get('repo-n-3')?.apiConfirmed).toBe(false)
+      expect(persistedAfterBulk.get('repo-n-8')?.apiConfirmed).toBe(false)
+      expect(statuses.some(s => s.rateLimitResetAt === resetAt.getTime())).toBe(true)
+
+      vi.setSystemTime(resetAt.getTime() + 1000)
+      phase = 'replay-rl'
+      emittedSnapshots.length = 0
+      syncItems = [
+        ...repoItems.slice(2),
+        otherRepoItem,
+      ]
+      await service.sync(false)
+      service.stopPolling()
+
+      expect(emittedSnapshots.length).toBeGreaterThan(0)
+      for (const ids of emittedSnapshots) {
+        expect(ids).toEqual(['other-keep'])
+      }
+      expect(db.getNotifications().map(i => i.id)).toEqual(['other-keep'])
+      expect(db.getDismissedNotificationIds().get('repo-n-3')?.apiConfirmed).toBe(true)
+      expect(db.getDismissedNotificationIds().get('repo-n-8')?.apiConfirmed).toBe(false)
+      expect(db.getDismissedNotificationIds().has('repo-n-1')).toBe(false)
+      expect(db.getDismissedNotificationIds().has('repo-n-2')).toBe(false)
+
+      vi.setSystemTime(Date.now() + 61_000)
+      phase = 'replay-ok'
+      emittedSnapshots.length = 0
+      syncItems = [
+        ...repoItems.slice(3),
+        otherRepoItem,
+      ]
+      await service.sync(false)
+      service.stopPolling()
+
+      for (const ids of emittedSnapshots) {
+        expect(ids).toEqual(['other-keep'])
+      }
+      expect(db.getNotifications().map(i => i.id)).toEqual(['other-keep'])
+      for (let idx = 4; idx <= 8; idx++) {
+        expect(db.getDismissedNotificationIds().get(`repo-n-${idx}`)?.apiConfirmed).toBe(true)
+      }
+      const replayLogIds = db.getDismissedLog()
+        .filter(e => e.ruleId === 'manual:repo-dismiss-replay' && e.ruleName === 'Repo dismiss')
+        .map(e => e.notificationId)
+        .sort()
+      expect(replayLogIds).toEqual([
+        'repo-n-3',
+        'repo-n-4',
+        'repo-n-5',
+        'repo-n-6',
+        'repo-n-7',
+        'repo-n-8',
+      ])
     }
-    expect(db.getNotifications().map(i => i.id)).toEqual(['other-keep'])
-    expect(db.getDismissedNotificationIds().get('repo-n-3')?.apiConfirmed).toBe(true)
-    expect(db.getDismissedNotificationIds().get('repo-n-8')?.apiConfirmed).toBe(false)
-    // repo-n-1 and repo-n-2 were confirmed AND absent from this full sync -> pruned
-    expect(db.getDismissedNotificationIds().has('repo-n-1')).toBe(false)
-    expect(db.getDismissedNotificationIds().has('repo-n-2')).toBe(false)
-
-    // Final sync: rate limit cleared -> remaining unconfirmed items (repo-n-4..8) are suppressed & confirmed
-    phase = 'replay-ok'
-    emittedSnapshots.length = 0
-    syncItems = [
-      ...repoItems.slice(3),
-      otherRepoItem,
-    ]
-    await service.sync(false)
-    service.stopPolling()
-
-    for (const ids of emittedSnapshots) {
-      expect(ids).toEqual(['other-keep'])
+    finally {
+      vi.useRealTimers()
     }
-    expect(db.getNotifications().map(i => i.id)).toEqual(['other-keep'])
-    for (let idx = 4; idx <= 8; idx++) {
-      expect(db.getDismissedNotificationIds().get(`repo-n-${idx}`)?.apiConfirmed).toBe(true)
-    }
-    const replayLogIds = db.getDismissedLog()
-      .filter(e => e.ruleId === 'manual:repo-dismiss-replay' && e.ruleName === 'Repo dismiss')
-      .map(e => e.notificationId)
-      .sort()
-    expect(replayLogIds).toEqual([
-      'repo-n-3',
-      'repo-n-4',
-      'repo-n-5',
-      'repo-n-6',
-      'repo-n-7',
-      'repo-n-8',
-    ])
   })
 
   it('suppresses eventual-consistency returning IDs after confirmed markManyDone, avoids duplicate logs, and prunes once full sync confirms gone', async () => {
@@ -3084,23 +3220,20 @@ describe('syncService', () => {
       onDismissed: vi.fn(),
       onSyncStatus: vi.fn(),
       onUnreadCount: vi.fn(),
-    })
+    }, { mutationPacingMs: 0 })
     service.setGateway(gateway)
     service.stopPolling()
 
     await service.markManyDone(['notif-pr42-old', 'notif-pinned'])
-    // User explicitly pins notif-pinned later -> must NOT be auto-dismissed on sync
     db.setPinned('notif-pinned', true)
 
     await service.sync(true)
     service.stopPolling()
 
-    // notif-pr42-old was suppressed & re-dismissed, while notif-pr42-new (same PR #42!) and notif-pinned were kept!
     expect(db.getNotifications().map(i => i.id).sort()).toEqual(['notif-pinned', 'notif-pr42-new'])
     expect(markDone).toHaveBeenCalledWith('notif-pr42-old')
     expect(markDone).not.toHaveBeenCalledWith('notif-pr42-new')
 
-    // Also verify 304 notModified suppresses any cached item whose id is in dismissed_notification_ids
     db.replaceNotifications([newNotificationForSamePr, cachedDismissedItem])
     db.addDismissedNotificationIds([
       { id: 'notif-cached-304', updatedAt: cachedDismissedItem.updatedAt },
@@ -3113,5 +3246,164 @@ describe('syncService', () => {
     expect(db.getNotifications().map(i => i.id)).toEqual(['notif-pr42-new'])
     expect(markDone).toHaveBeenCalledWith('notif-cached-304')
     expect(db.getDismissedNotificationIds().get('notif-cached-304')?.apiConfirmed).toBe(true)
+  })
+
+  it('aborts auto-dismiss and markManyDone immediately on RateLimitedError and persists rate_limited_until', async () => {
+    const db = makeDb()
+    const resetAt = new Date(Date.now() + 1000 * 60 * 30)
+    const items = Array.from({ length: 6 }, (_, idx) => makeItem({
+      id: `rl-del-${idx}`,
+      subjectNumber: 500 + idx,
+      title: 'chore(deps): update dependency vite to v8',
+      reason: 'subscribed',
+    }))
+
+    let calls = 0
+    const markDone = vi.fn().mockImplementation(async () => {
+      calls++
+      if (calls === 1)
+        throw new RateLimitedError('Secondary rate limit', 403, '', { resetAt })
+    })
+    const gateway: GitHubGateway = {
+      getViewer: vi.fn().mockResolvedValue({ login: 'antfu' }),
+      listAllNotifications: vi.fn().mockImplementation(async (options) => {
+        options?.onPage?.(items, 1)
+        return { items, throttled: false }
+      }),
+      enrichThreads: vi.fn().mockResolvedValue(new Map()),
+      markRead: vi.fn().mockResolvedValue(undefined),
+      markDone,
+      unsubscribe: vi.fn().mockResolvedValue(undefined),
+    }
+
+    const service = new SyncService(db, {
+      onNotifications: vi.fn(),
+      onDismissed: vi.fn(),
+      onSyncStatus: vi.fn(),
+      onUnreadCount: vi.fn(),
+    }, { mutationPacingMs: 0 })
+    service.setGateway(gateway)
+
+    await service.sync(true)
+    expect(markDone.mock.calls.length).toBeLessThanOrEqual(2)
+    expect(service.getStatus().rateLimitResetAt).toBe(resetAt.getTime())
+    expect(Number(db.getKv('rate_limited_until'))).toBe(resetAt.getTime())
+
+    markDone.mockClear()
+    calls = 0
+    await service.markManyDone(['x1', 'x2', 'x3', 'x4', 'x5'])
+    service.stopPolling()
+    expect(markDone.mock.calls.length).toBeLessThanOrEqual(2)
+  })
+
+  it('restores persisted rate_limited_until across restarts and debounces syncOnFocus within 2 minutes', async () => {
+    vi.useFakeTimers()
+    try {
+      const start = Date.parse('2026-12-22T12:00:00.000Z')
+      vi.setSystemTime(start)
+      const db = makeDb()
+      const resetAtMs = start + 1000 * 60 * 32
+      db.setKv('rate_limited_until', String(resetAtMs))
+
+      const listAllNotifications = vi.fn().mockResolvedValue({ items: [], throttled: false })
+      const gateway: GitHubGateway = {
+        getViewer: vi.fn().mockResolvedValue({ login: 'antfu' }),
+        listAllNotifications,
+        enrichThreads: vi.fn().mockResolvedValue(new Map()),
+        markRead: vi.fn().mockResolvedValue(undefined),
+        markDone: vi.fn().mockResolvedValue(undefined),
+        unsubscribe: vi.fn().mockResolvedValue(undefined),
+      }
+
+      const service = new SyncService(db, {
+        onNotifications: vi.fn(),
+        onDismissed: vi.fn(),
+        onSyncStatus: vi.fn(),
+        onUnreadCount: vi.fn(),
+      }, { mutationPacingMs: 0 })
+      service.setGateway(gateway)
+
+      expect(service.getStatus().rateLimitResetAt).toBe(resetAtMs)
+      await service.sync(false)
+      await service.syncOnFocus()
+      expect(listAllNotifications).not.toHaveBeenCalled()
+
+      vi.setSystemTime(resetAtMs + 1000)
+      await service.sync(false)
+      service.stopPolling()
+      expect(listAllNotifications).toHaveBeenCalledTimes(1)
+      expect(db.getKv('rate_limited_until')).toBeNull()
+
+      vi.setSystemTime(resetAtMs + 1000 + 60_000)
+      await service.syncOnFocus()
+      expect(listAllNotifications).toHaveBeenCalledTimes(1)
+
+      vi.setSystemTime(resetAtMs + 1000 + 121_000)
+      await service.syncOnFocus()
+      service.stopPolling()
+      expect(listAllNotifications).toHaveBeenCalledTimes(2)
+    }
+    finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('batches queueRefreshItem calls into a single GraphQL request on debounce or flushPendingRefreshes', async () => {
+    vi.useFakeTimers()
+    try {
+      const db = makeDb()
+      const items = [
+        makeItem({ id: 'q-1', subjectNumber: 11, reason: 'mention' }),
+        makeItem({ id: 'q-2', subjectNumber: 12, reason: 'mention' }),
+        makeItem({ id: 'q-3', subjectNumber: 13, reason: 'mention' }),
+      ]
+      db.replaceNotifications(items)
+
+      const enrichThreads = vi.fn().mockImplementation(async (targets: NotificationItem[]) => {
+        const map = new Map<string, ThreadEnrichment>()
+        for (const t of targets) {
+          map.set(getEnrichmentCacheKey(t)!, {
+            state: 'open',
+            fetchedAt: Date.now(),
+            updatedAt: t.updatedAt,
+          })
+        }
+        return map
+      })
+      const gateway: GitHubGateway = {
+        getViewer: vi.fn().mockResolvedValue({ login: 'antfu' }),
+        listAllNotifications: vi.fn().mockResolvedValue({ items, throttled: false }),
+        enrichThreads,
+        markRead: vi.fn().mockResolvedValue(undefined),
+        markDone: vi.fn().mockResolvedValue(undefined),
+        unsubscribe: vi.fn().mockResolvedValue(undefined),
+      }
+
+      const service = new SyncService(db, {
+        onNotifications: vi.fn(),
+        onDismissed: vi.fn(),
+        onSyncStatus: vi.fn(),
+        onUnreadCount: vi.fn(),
+      }, { mutationPacingMs: 0, refreshBatchDebounceMs: 5_000 })
+      service.setGateway(gateway)
+      service.stopPolling()
+
+      service.queueRefreshItem('q-1')
+      service.queueRefreshItem('q-2')
+      service.queueRefreshItem('q-3')
+      expect(enrichThreads).not.toHaveBeenCalled()
+
+      await vi.advanceTimersByTimeAsync(5_000)
+      expect(enrichThreads).toHaveBeenCalledTimes(1)
+      expect(enrichThreads.mock.calls[0]?.[0].map((i: NotificationItem) => i.id)).toEqual(['q-1', 'q-2', 'q-3'])
+
+      vi.advanceTimersByTime(3_000)
+      service.queueRefreshItem('q-1')
+      await service.flushPendingRefreshes()
+      expect(enrichThreads).toHaveBeenCalledTimes(2)
+    }
+    finally {
+      vi.useRealTimers()
+    }
   })
 })

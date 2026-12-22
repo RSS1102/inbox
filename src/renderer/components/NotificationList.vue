@@ -1,7 +1,9 @@
 <script setup lang="ts">
 import type { ComponentPublicInstance } from 'vue'
 import type { AppSettings, NotificationItem, RepoGroup } from '../../shared/types'
-import { computed, shallowRef, useTemplateRef, watch } from 'vue'
+import { computed, onBeforeUnmount, shallowRef, useTemplateRef, watch } from 'vue'
+import { GRAPHQL_BATCH_SIZE } from '../../shared/constants'
+import { isEnrichableSubject } from '../../shared/leave-refetch'
 import { useVirtualList } from '../composables/useVirtualList'
 import NotificationRow from './NotificationRow.vue'
 import RepoCountBadge from './RepoCountBadge.vue'
@@ -28,6 +30,7 @@ interface Emits {
   (e: 'markRepoDone', repoFullName: string): void
   (e: 'unsubscribe', id: string): void
   (e: 'togglePin', id: string): void
+  (e: 'enrichVisible', ids: string[]): void
   (e: 'hoverStart', item: NotificationItem, el: HTMLElement): void
   (e: 'hoverEnd', id: string): void
   (e: 'hoverCancel'): void
@@ -94,6 +97,65 @@ watch(() => props.settings.grouping, () => {
 watch(() => props.selectedId, (nextId) => {
   if (nextId && activeListItems.value.length > 0)
     void scrollToId(nextId)
+})
+
+const LAZY_ENRICH_DEBOUNCE_MS = 120
+const LAZY_ENRICH_BUFFER = 20
+let enrichTimer: ReturnType<typeof setTimeout> | null = null
+
+const pendingVisibleEnrichIds = computed<string[]>(() => {
+  const list = activeListItems.value
+  if (list.length === 0)
+    return []
+
+  const isSmallOpenedRepo = props.grouped
+    && props.activeRepoGroup !== null
+    && list.length <= GRAPHQL_BATCH_SIZE
+
+  const windowItems = isSmallOpenedRepo
+    ? list
+    : list.slice(
+        virtualWindow.value.startIndex,
+        Math.min(list.length, virtualWindow.value.endIndex + LAZY_ENRICH_BUFFER),
+      )
+
+  const ids: string[] = []
+  for (let i = 0; i < windowItems.length && ids.length < GRAPHQL_BATCH_SIZE; i++) {
+    const item = windowItems[i]
+    if (!isEnrichableSubject(item) && item.reason !== 'approval_requested')
+      continue
+    if (item.enrichment?.state === 'merged')
+      continue
+    if (item.enrichment && item.enrichment.updatedAt === item.updatedAt)
+      continue
+    ids.push(item.id)
+  }
+  return ids
+})
+
+watch(
+  () => pendingVisibleEnrichIds.value.join(','),
+  (signature) => {
+    if (enrichTimer) {
+      clearTimeout(enrichTimer)
+      enrichTimer = null
+    }
+    if (!signature)
+      return
+    const ids = pendingVisibleEnrichIds.value.slice()
+    enrichTimer = setTimeout(() => {
+      enrichTimer = null
+      emit('enrichVisible', ids)
+    }, LAZY_ENRICH_DEBOUNCE_MS)
+  },
+  { immediate: true },
+)
+
+onBeforeUnmount(() => {
+  if (enrichTimer) {
+    clearTimeout(enrichTimer)
+    enrichTimer = null
+  }
 })
 </script>
 

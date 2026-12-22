@@ -51,7 +51,10 @@ function createWindow(database: AppDatabase, service: SyncService): WindowManage
     onTrafficLightsChanged: visible => sendToRenderer(IPC_CHANNELS.eventTrafficLightsChanged, visible),
     onShortcutMarkDone: () => sendToRenderer(IPC_CHANNELS.eventShortcutMarkDone),
     onWindowFocus: () => {
-      void service.sync(false)
+      void service.syncOnFocus()
+    },
+    onWindowBlur: () => {
+      void service.flushPendingRefreshes()
     },
     onWindowResize: (width, height) => {
       const prev = database.getWindowLayout()

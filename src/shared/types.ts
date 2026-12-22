@@ -75,7 +75,7 @@ export interface ActorInfo {
 export interface ThreadEnrichment {
   state: EnrichedState
   author?: ActorInfo
-  participants: ActorInfo[]
+  participants?: ActorInfo[]
   reactions?: ReactionCounts
   commentCount?: number
   canonicalUrl?: string
@@ -169,7 +169,6 @@ export interface AppSettings {
   theme: ThemeMode
   grouping: GroupingMode
   hideIssueNumber: boolean
-  hideBotAvatars: boolean
   injectMinimalCss: boolean
   showReactions: boolean
   presets: PresetRulesConfig
@@ -300,6 +299,7 @@ export interface BrowserBounds {
 export interface IpcApi {
   getInitialState: () => Promise<InitialStatePayload>
   syncNow: (force?: boolean) => Promise<void>
+  enrichItems: (ids: string[]) => Promise<void>
   refreshItem: (id: string) => Promise<void>
   fetchNotificationSummary: (id: string) => Promise<ThreadSummary | null>
   showHoverPreview: (payload: HoverPreviewShowPayload) => Promise<HoverPreviewShowStatus>

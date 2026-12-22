@@ -28,6 +28,7 @@ export interface WindowManagerCallbacks {
   onTrafficLightsChanged: (visible: boolean) => void
   onShortcutMarkDone: () => void
   onWindowFocus: () => void
+  onWindowBlur?: () => void
   onWindowResize: (width: number, height: number) => void
 }
 
@@ -115,6 +116,7 @@ export class WindowManager {
     })
 
     this.mainWindow.on('blur', () => {
+      this.callbacks.onWindowBlur?.()
       this.previewOverlay.hide()
     })
 

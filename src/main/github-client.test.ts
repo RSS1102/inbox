@@ -107,7 +107,13 @@ describe('github-client GraphQL enrichment', () => {
       }),
     ]
 
-    const { query, aliasMap } = buildEnrichmentGraphQLQuery(items)
+    const minimal = buildEnrichmentGraphQLQuery(items)
+    expect(minimal.query).not.toContain('participants')
+    expect(minimal.query).not.toContain('avatarUrl')
+    expect(minimal.query).not.toContain('reactionGroups')
+    expect(minimal.query).not.toContain(' url ')
+
+    const { query, aliasMap } = buildEnrichmentGraphQLQuery(items, { includeReactions: true })
 
     // Only 2 repository lookups for 3 unique threads across 2 repos (not 3 or 4)
     expect(query.match(/repository\(/g)).toHaveLength(2)
@@ -115,6 +121,9 @@ describe('github-client GraphQL enrichment', () => {
     expect(query).toContain('pullRequest(number: 101)')
     expect(query).toContain('discussion(number: 55)')
     expect(query).toContain('issue(number: 88)')
+    expect(query).toContain('reactionGroups { content reactors { totalCount } }')
+    expect(query).not.toContain('participants')
+    expect(query).not.toContain('avatarUrl')
     expect(query).not.toContain('comments { totalCount }')
     expect(aliasMap.size).toBe(3)
 
@@ -123,19 +132,13 @@ describe('github-client GraphQL enrichment', () => {
         limit: 5000,
         remaining: 4990,
         resetAt: '2026-12-22T10:00:00Z',
-        cost: 2,
+        cost: 1,
       },
       r0: {
         t0: {
           state: 'MERGED',
           isDraft: false,
-          url: 'https://github.com/antfu/unocss/pull/101',
-          author: { __typename: 'Bot', login: 'renovate[bot]', avatarUrl: 'https://avatars.githubusercontent.com/in/2740' },
-          participants: {
-            nodes: [
-              { login: 'antfu', avatarUrl: 'https://avatars.githubusercontent.com/u/11247099' },
-            ],
-          },
+          author: { __typename: 'Bot', login: 'renovate[bot]' },
           reactionGroups: [
             {
               content: 'THUMBS_UP',
@@ -149,7 +152,6 @@ describe('github-client GraphQL enrichment', () => {
         },
         t1: {
           closed: false,
-          url: 'https://github.com/antfu/unocss/discussions/55',
           author: { __typename: 'User', login: 'octocat' },
           reactionGroups: [],
         },
@@ -157,9 +159,7 @@ describe('github-client GraphQL enrichment', () => {
       r1: {
         t2: {
           state: 'CLOSED',
-          url: 'https://github.com/vitejs/vite/issues/88',
           author: { __typename: 'User', login: 'patak-dev' },
-          participants: { nodes: [] },
           reactionGroups: [],
         },
       },
@@ -168,7 +168,7 @@ describe('github-client GraphQL enrichment', () => {
     const pr = parsed.get(getEnrichmentCacheKey(items[0])!)!
     expect(pr.state).toBe('merged')
     expect(pr.author?.isBot).toBe(true)
-    expect(pr.participants.map(p => p.login)).toEqual(['renovate[bot]', 'antfu'])
+    expect(pr.participants).toBeUndefined()
     expect(pr.reactions?.thumbsUp).toBe(5)
     expect(pr.reactions?.heart).toBe(3)
 
@@ -621,5 +621,77 @@ describe('github-client GraphQL enrichment', () => {
     const cachedSkip = await client.fetchBranchHeads([targets[3]])
     expect(cachedSkip.size).toBe(0)
     expect(mockFetch).toHaveBeenCalledTimes(1)
+  })
+
+  it('lists Discussion notifications via direct REST without triggering hidden GraphQL queries and honors X-Poll-Interval', async () => {
+    const requestedUrls: string[] = []
+    const mockFetch: FetchLike = vi.fn(async (input) => {
+      const url = typeof input === 'string'
+        ? input
+        : input.toString()
+      requestedUrls.push(url)
+      return new Response(JSON.stringify([
+        {
+          id: 'disc-1',
+          unread: true,
+          reason: 'comment',
+          updated_at: '2026-12-22T09:00:00Z',
+          last_read_at: null,
+          url: 'https://api.github.com/notifications/threads/disc-1',
+          subject: {
+            title: 'RFC: Lazy notifications',
+            url: null,
+            latest_comment_url: null,
+            type: 'Discussion',
+          },
+          repository: {
+            name: 'unocss',
+            full_name: 'antfu/unocss',
+            owner: {
+              login: 'antfu',
+              avatar_url: 'https://avatars.githubusercontent.com/u/11247099',
+            },
+          },
+        },
+      ]), {
+        status: 200,
+        headers: {
+          'content-type': 'application/json',
+          'etag': '"etag-disc"',
+          'x-poll-interval': '60',
+          'x-ratelimit-limit': '5000',
+          'x-ratelimit-remaining': '4999',
+          'x-ratelimit-resource': 'core',
+        },
+      })
+    })
+
+    const client = new ForgesGitHubClient('ghp_test_token', { fetch: mockFetch })
+    const result = await client.listAllNotifications({ force: false })
+
+    // Strictly 1 REST GET /notifications request and zero POST /graphql requests for discussions
+    expect(requestedUrls).toHaveLength(1)
+    expect(requestedUrls[0]).toContain('/notifications')
+    expect(requestedUrls[0]).not.toContain('/graphql')
+    expect(result.items).toHaveLength(1)
+    expect(result.items[0]?.subjectKind).toBe('discussion')
+    expect(result.items[0]?.subjectUrl).toBe('https://github.com/antfu/unocss/discussions')
+
+    // Subsequent non-forced poll inside X-Poll-Interval is throttled with 0 network requests
+    const throttled = await client.listAllNotifications({ force: false, etag: result.etag })
+    expect(throttled.throttled).toBe(true)
+    expect(requestedUrls).toHaveLength(1)
+  })
+
+  it('caps bisectEnrichmentBatch recursion depth so failing batches never fan out to singletons', async () => {
+    const mockFetch: FetchLike = vi.fn(async () => new Response('Internal Server Error', { status: 502 }))
+    const client = new ForgesGitHubClient('ghp_test_token', { fetch: mockFetch })
+    const items = Array.from({ length: 16 }, (_, idx) =>
+      makeNotification({ id: `err-${idx}`, subjectNumber: idx + 1 }))
+
+    const result = await client.enrichThreads(items)
+    expect(result.size).toBe(0)
+    // Depth 0 (1 call) + Depth 1 (2 calls) + Depth 2 (4 calls) = 7 total, NOT 31!
+    expect(mockFetch).toHaveBeenCalledTimes(7)
   })
 })

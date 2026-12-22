@@ -47,12 +47,17 @@ export function registerIpcHandlers(deps: IpcDependencies): void {
     }
   })
 
-  ipcMain.handle(IPC_CHANNELS.syncNow, async (_event, force = true) => {
-    await syncService.sync(Boolean(force))
+  ipcMain.handle(IPC_CHANNELS.syncNow, async (_event, force = false) => {
+    await syncService.sync(Boolean(force), { bypassThrottle: true })
   })
 
-  ipcMain.handle(IPC_CHANNELS.refreshItem, async (_event, id: string) => {
-    await syncService.refreshItem(id)
+  ipcMain.handle(IPC_CHANNELS.enrichItems, async (_event, ids: string[]) => {
+    if (Array.isArray(ids) && ids.length > 0)
+      await syncService.enrichItems(ids)
+  })
+
+  ipcMain.handle(IPC_CHANNELS.refreshItem, (_event, id: string) => {
+    syncService.queueRefreshItem(id)
   })
 
   ipcMain.handle(IPC_CHANNELS.fetchSummary, async (_event, id: string): Promise<ThreadSummary | null> => {

@@ -54,6 +54,7 @@ const {
   unsubscribe,
   togglePin,
   syncNow,
+  enrichVisibleItems,
   updateSettings,
   saveCustomRules,
   setManualToken,
@@ -188,7 +189,7 @@ useKeyboard({
   onMarkDone: id => void markDone(id, true),
   onUnsubscribe: requestUnsubscribe,
   onTogglePin: id => void togglePin(id),
-  onRefresh: () => void syncNow(true),
+  onRefresh: () => void syncNow(false),
   onFocusSearch: () => headerRef.value?.focusSearch(),
   onCloseModal: () => {
     if (pendingUnsubscribe.value) {
@@ -241,7 +242,7 @@ onBeforeUnmount(() => {
         :browser-collapsed="browserCollapsed"
         :has-traffic-lights="hasTrafficLights"
         @update:active-tab="selectTab"
-        @sync="syncNow(true)"
+        @sync="syncNow($event)"
         @cycle-theme="cycleTheme"
         @toggle-browser="toggleBrowserPane"
         @open-settings="settingsOpen = true"
@@ -279,6 +280,7 @@ onBeforeUnmount(() => {
         @mark-repo-done="hideHoverPreview(); markRepoDone($event)"
         @unsubscribe="hideHoverPreview(); requestUnsubscribe($event)"
         @toggle-pin="hideHoverPreview(); togglePin($event)"
+        @enrich-visible="enrichVisibleItems"
         @hover-start="onRowHoverStart"
         @hover-end="onRowHoverEnd"
         @hover-cancel="hideHoverPreview"
@@ -360,7 +362,7 @@ onBeforeUnmount(() => {
             </div>
             <div class="flex gap-2 items-center">
               <kbd class="text-[10px] font-mono px-1.5 py-0.5 border panel-border rounded bg-white dark:bg-neutral-900">r</kbd>
-              <span>Force refresh</span>
+              <span>Refresh</span>
             </div>
             <div class="flex gap-2 items-center">
               <kbd class="text-[10px] font-mono px-1.5 py-0.5 border panel-border rounded bg-white dark:bg-neutral-900">/</kbd>

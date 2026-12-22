@@ -21,7 +21,7 @@ function toPlainNotificationItem(item: NotificationItem): NotificationItem {
                 ...toRaw(raw.enrichment.author),
               }
             : undefined,
-          participants: raw.enrichment.participants.map(p => ({
+          participants: raw.enrichment.participants?.map(p => ({
             ...toRaw(p),
           })),
           reactions: raw.enrichment.reactions

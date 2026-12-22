@@ -319,18 +319,6 @@ function formatRuleSummary(rule: CustomRule): string {
 
             <label class="flex gap-4 cursor-pointer items-center justify-between">
               <div>
-                <div class="text-xs font-medium">Hide bot avatars</div>
-                <div class="text-[11px] text-neutral-500">Keep only human participant avatars in sidebar rows</div>
-              </div>
-              <input
-                type="checkbox"
-                :checked="settings.hideBotAvatars"
-                @change="emit('updateSettings', { hideBotAvatars: ($event.target as HTMLInputElement).checked })"
-              >
-            </label>
-
-            <label class="flex gap-4 cursor-pointer items-center justify-between">
-              <div>
                 <div class="text-xs font-medium">Hide issue / PR numbers</div>
                 <div class="text-[11px] text-neutral-500">Cleaner titles like Refined GitHub Notifications</div>
               </div>

@@ -48,7 +48,7 @@ interface Emits {
   (e: 'update:activeTab', tab: FilterTab): void
   (e: 'update:subjectType', type: SubjectTypeFilter): void
   (e: 'update:searchQuery', query: string): void
-  (e: 'sync'): void
+  (e: 'sync', force?: boolean): void
   (e: 'cycleTheme'): void
   (e: 'toggleBrowser'): void
   (e: 'openSettings'): void
@@ -253,7 +253,7 @@ const syncButtonTooltip = computed(() => {
     return syncStatusTooltip.value
   if (hasSyncError.value)
     return `${errorTooltip.value} · Click to retry (r)`
-  return 'Force refresh (r)'
+  return 'Refresh (r · Shift+click for full sync)'
 })
 
 function getTabTooltip(tab: FilterTabOption): string {
@@ -341,7 +341,7 @@ defineExpose({ focusSearch })
           :class="hasSyncError ? 'bg-red-500/10 text-red-600! hover:bg-red-500/15! hover:text-red-700! dark:text-red-400! dark:hover:bg-red-500/20! dark:hover:text-red-300!' : ''"
           :title="syncButtonTooltip"
           :disabled="syncStatus.syncing || !authStatus.configured"
-          @click="emit('sync')"
+          @click="emit('sync', $event.shiftKey)"
         >
           <span
             class="i-lucide-refresh-cw text-xs"

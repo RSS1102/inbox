@@ -73,6 +73,8 @@ export function useNotifications() {
   const browserCollapsed = shallowRef(false)
   const ready = shallowRef(false)
   const leaveTracker = new LeaveRefetchTracker()
+  const recentEnrichRequests = new Map<string, number>()
+  const LAZY_ENRICH_CLIENT_COOLDOWN_MS = 30_000
 
   function triggerRefreshItem(id: string | null): void {
     if (id)
@@ -85,6 +87,33 @@ export function useNotifications() {
       map.set(item.id, item)
     return map
   })
+
+  function enrichVisibleItems(ids: string[]): void {
+    if (!authStatus.value.configured || ids.length === 0)
+      return
+    const now = Date.now()
+    const pending: string[] = []
+    for (const id of ids) {
+      const item = notificationsById.value.get(id)
+      if (!item)
+        continue
+      const requestKey = `${id}:${item.updatedAt}`
+      const lastSent = recentEnrichRequests.get(requestKey)
+      if (lastSent !== undefined && now - lastSent < LAZY_ENRICH_CLIENT_COOLDOWN_MS)
+        continue
+      recentEnrichRequests.set(requestKey, now)
+      pending.push(id)
+    }
+    if (pending.length === 0)
+      return
+    if (recentEnrichRequests.size > 1000) {
+      for (const [key, ts] of recentEnrichRequests.entries()) {
+        if (now - ts >= LAZY_ENRICH_CLIENT_COOLDOWN_MS)
+          recentEnrichRequests.delete(key)
+      }
+    }
+    void window.api.enrichItems(pending).catch(() => {})
+  }
 
   const tabOnlyItems = computed<NotificationItem[]>(() => {
     if (activeTab.value === 'dismissed')
@@ -415,7 +444,7 @@ export function useNotifications() {
       : n))
   }
 
-  async function syncNow(force = true): Promise<void> {
+  async function syncNow(force = false): Promise<void> {
     await window.api.syncNow(force)
   }
 
@@ -556,6 +585,7 @@ export function useNotifications() {
     unsubscribe,
     togglePin,
     syncNow,
+    enrichVisibleItems,
     updateSettings,
     saveCustomRules,
     setManualToken,

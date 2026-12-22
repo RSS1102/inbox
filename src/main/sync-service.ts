@@ -16,8 +16,10 @@ import {
   APPROVAL_WAITING_TTL_MS,
   BRANCH_HEAD_TTL_MS,
   DEFAULT_POLL_INTERVAL_MS,
+  DELETE_PACING_DELAY_MS,
   ENRICHMENT_CLOSED_TTL_MS,
   ENRICHMENT_TTL_MS,
+  FOCUS_SYNC_MIN_INTERVAL_MS,
   FULL_RECONCILE_INTERVAL_MS,
   GRAPHQL_BATCH_SIZE,
   ITEM_REFRESH_COOLDOWN_MS,
@@ -25,6 +27,8 @@ import {
   MS_PER_DAY,
   RATE_LIMIT_CRITICAL_THRESHOLD,
   RATE_LIMIT_LOW_THRESHOLD,
+  REFRESH_BATCH_DEBOUNCE_MS,
+  REFRESH_BATCH_MAX_SIZE,
 } from '../shared/constants'
 import { getUpdatedAtMs, sortNotificationsByDate } from '../shared/filter'
 import { extractRateLimitResetAt, isRateLimitError } from '../shared/rate-limit'
@@ -39,15 +43,26 @@ import {
 import { stripNotificationReferrer } from '../shared/url'
 import { getEnrichmentCacheKey } from './github-client'
 
-const ENRICHMENT_CONCURRENCY = 2
-const AUTO_DISMISS_CONCURRENCY = 5
+const BRANCH_CHECK_CONCURRENCY = 2
+const AUTO_DISMISS_CONCURRENCY = 2
 const SYNC_EMIT_THROTTLE_MS = 100
+const DEFAULT_RATE_LIMIT_FALLBACK_MS = 1000 * 60
 const KV_NOTIFICATIONS_ETAG = 'notifications_etag'
 const KV_LAST_FULL_SYNC_AT = 'last_full_sync_at'
+const KV_RATE_LIMITED_UNTIL = 'rate_limited_until'
 const REPO_DISMISS_REPLAY_MATCH: RuleMatch = {
   ruleId: 'manual:repo-dismiss-replay',
   ruleName: 'Repo dismiss',
   action: 'markDone',
+}
+
+export interface SyncServiceOptions {
+  mutationPacingMs?: number
+  refreshBatchDebounceMs?: number
+}
+
+export interface SyncOptions {
+  bypassThrottle?: boolean
 }
 
 export interface SyncEvents {
@@ -203,26 +218,66 @@ function shouldSkipApprovalFetch(
   return !Number.isNaN(updatedMs) && now - updatedMs >= MS_PER_DAY
 }
 
-async function runWithConcurrency<T>(
-  items: T[],
-  concurrency: number,
-  worker: (item: T) => Promise<void>,
-  shouldAbort?: () => boolean,
-): Promise<void> {
+class MutationPacer {
+  private nextSlotAt = 0
+
+  constructor(private readonly spacingMs: number) {}
+
+  async waitTurn(): Promise<void> {
+    if (this.spacingMs <= 0)
+      return
+    const now = Date.now()
+    const target = Math.max(now, this.nextSlotAt)
+    this.nextSlotAt = target + this.spacingMs
+    const waitMs = target - now
+    if (waitMs > 0)
+      await new Promise(resolve => setTimeout(resolve, waitMs))
+  }
+}
+
+async function runPacedMutations<T>(options: {
+  items: T[]
+  concurrency: number
+  pacer: MutationPacer
+  worker: (item: T) => Promise<void>
+  onRateLimit: (error: unknown) => Promise<void>
+  abortOnAnyError?: boolean
+}): Promise<void> {
+  const { items, concurrency, pacer, worker, onRateLimit, abortOnAnyError = false } = options
   if (items.length === 0)
     return
   let index = 0
+  let aborted = false
+  let reportedRateLimit = false
+
+  const reportRateLimitOnce = async (error: unknown): Promise<void> => {
+    if (reportedRateLimit)
+      return
+    reportedRateLimit = true
+    await onRateLimit(error)
+  }
+
   const runner = async (): Promise<void> => {
-    while (index < items.length && !shouldAbort?.()) {
+    while (!aborted && index < items.length) {
       const current = items[index++]
+      await pacer.waitTurn()
+      if (aborted)
+        return
       try {
         await worker(current)
       }
-      catch {
-        // Individual failure should not abort remaining items unless shouldAbort trips
+      catch (error) {
+        if (isRateLimitError(error)) {
+          aborted = true
+          await reportRateLimitOnce(error)
+        }
+        else if (abortOnAnyError) {
+          aborted = true
+        }
       }
     }
   }
+
   const workerCount = Math.min(concurrency, items.length)
   await Promise.all(Array.from({ length: workerCount }, () => runner()))
 }
@@ -240,6 +295,10 @@ class AsyncWorkQueue {
 
   get pendingCount(): number {
     return this.active + this.queue.length
+  }
+
+  get isCancelled(): boolean {
+    return this.cancelled
   }
 
   enqueue(task: () => Promise<void>): void {
@@ -313,23 +372,6 @@ function hydrateItemEnrichment(
   return { item, needsFetch: !isFresh }
 }
 
-function mergeFreshEnrichment(
-  items: Iterable<NotificationItem>,
-  fetched: Map<string, ThreadEnrichment>,
-): void {
-  for (const item of items) {
-    const cacheKey = getEnrichmentCacheKey(item)
-    const fresh = cacheKey
-      ? fetched.get(cacheKey)
-      : undefined
-    if (!fresh)
-      continue
-    item.enrichment = fresh
-    if (fresh.canonicalUrl)
-      item.subjectUrl = stripNotificationReferrer(fresh.canonicalUrl)
-  }
-}
-
 function mergePageWithCached(
   pageItems: NotificationItem[],
   cachedItems: NotificationItem[],
@@ -400,6 +442,7 @@ interface SyncPipelineHost {
   readonly syncReadAt: Map<string, string>
   applyLocalSyncMutations: (items: NotificationItem[]) => NotificationItem[]
   applySingleLocalMutation: (item: NotificationItem, pinnedIds: ReadonlySet<string>) => NotificationItem
+  waitMutationTurn: () => Promise<void>
   executeRuleAction: (id: string, action: RuleAction) => Promise<boolean>
   setInFlightItems: (items: NotificationItem[]) => void
   emitNotifications: (items: NotificationItem[], alreadySorted?: boolean) => void
@@ -417,7 +460,6 @@ class SyncPipeline {
   readonly fetchedById = new Map<string, NotificationItem>()
   private readonly seenIds = new Set<string>()
   private readonly returnedFromGitHubIds = new Set<string>()
-  private readonly enqueuedCacheKeys = new Set<string>()
   private readonly enqueuedBranchKeys = new Set<string>()
   private readonly enqueuedDismissIds = new Set<string>()
   private readonly loggedReplayDismissIds = new Set<string>()
@@ -425,7 +467,7 @@ class SyncPipeline {
   private listFinished = false
   private partialStopBoundaryMs: number | null = null
   private oldestFetchedMs = Number.POSITIVE_INFINITY
-  private readonly enrichmentQueue: AsyncWorkQueue
+  private readonly branchCheckQueue: AsyncWorkQueue
   private readonly dismissQueue: AsyncWorkQueue
   private readonly pendingRemovedIds: string[] = []
   private readonly pendingDismissedEntries: DismissedEntry[] = []
@@ -443,7 +485,7 @@ class SyncPipeline {
       if (!this.hasPendingWork())
         this.flush()
     }
-    this.enrichmentQueue = new AsyncWorkQueue(ENRICHMENT_CONCURRENCY, onIdle)
+    this.branchCheckQueue = new AsyncWorkQueue(BRANCH_CHECK_CONCURRENCY, onIdle)
     this.dismissQueue = new AsyncWorkQueue(AUTO_DISMISS_CONCURRENCY, onIdle)
   }
 
@@ -456,7 +498,7 @@ class SyncPipeline {
   }
 
   hasPendingWork(): boolean {
-    return this.enrichmentQueue.pendingCount > 0 || this.dismissQueue.pendingCount > 0
+    return this.branchCheckQueue.pendingCount > 0 || this.dismissQueue.pendingCount > 0
   }
 
   markListFinished(partial = false): void {
@@ -479,11 +521,6 @@ class SyncPipeline {
             : null,
         )
     return sortNotificationsByDate(this.host.applyLocalSyncMutations(combined))
-  }
-
-  private canSkipEnrichmentForRemoval(item: NotificationItem, now: number): boolean {
-    const { match, dryRun } = this.evaluateItem(item, true, now)
-    return !dryRun && Boolean(match && (match.action === 'markDone' || match.action === 'unsubscribe'))
   }
 
   private collectNewItems(
@@ -528,7 +565,8 @@ class SyncPipeline {
 
   private async runDismissedReplay(id: string, item?: NotificationItem): Promise<void> {
     try {
-      if (this.dismissRateLimited || this.host.db.getPinnedIds().has(id))
+      await this.host.waitMutationTurn()
+      if (this.dismissQueue.isCancelled || this.dismissRateLimited || this.host.db.getPinnedIds().has(id))
         return
 
       await this.host.gateway.markDone(id)
@@ -642,7 +680,6 @@ class SyncPipeline {
 
   private dispatchIngestedItems(
     readyForRules: Array<{ item: NotificationItem, skippedEnrichment: boolean }>,
-    toEnrich: NotificationItem[],
     newIds: ReadonlySet<string>,
     hasNewRelease: boolean,
     hasNewCi: boolean,
@@ -652,8 +689,6 @@ class SyncPipeline {
     for (const entry of readyForRules)
       this.evaluateAndEnqueueItem(entry.item, entry.skippedEnrichment, collectionMatches)
     this.reEvaluateCollectionItems(newIds, collectionMatches)
-    if (toEnrich.length > 0)
-      this.enqueueEnrichment(toEnrich)
   }
 
   private promotePreservedCachedItems(pinnedIds: ReadonlySet<string>): {
@@ -787,7 +822,7 @@ class SyncPipeline {
       return
 
     for (const chunk of chunkItems(staleTargets, GRAPHQL_BATCH_SIZE))
-      this.enrichmentQueue.enqueue(() => this.runBranchHeadChunk(chunk))
+      this.branchCheckQueue.enqueue(() => this.runBranchHeadChunk(chunk))
   }
 
   private async runBranchHeadChunk(chunk: BranchHeadTarget[]): Promise<void> {
@@ -801,7 +836,7 @@ class SyncPipeline {
     }
     catch (error) {
       if (isRateLimitError(error)) {
-        this.enrichmentQueue.cancel()
+        this.branchCheckQueue.cancel()
         await this.host.onRateLimitError(error)
       }
       return
@@ -825,14 +860,12 @@ class SyncPipeline {
   ingest(rawItems: NotificationItem[], emitImmediately: boolean): void {
     const now = Date.now()
     const pinnedIds = this.host.db.getPinnedIds()
-    const settings = this.host.db.getSettings()
     const { freshItems, cacheKeys, replayedItems } = this.collectNewItems(rawItems, pinnedIds)
     const cachedEnrichments = cacheKeys.length > 0
       ? this.host.db.getEnrichments(cacheKeys)
       : new Map<string, ThreadEnrichment>()
 
     const readyForRules: Array<{ item: NotificationItem, skippedEnrichment: boolean }> = []
-    const toEnrich: NotificationItem[] = []
     const newIds = new Set<string>()
     let hasNewRelease = false
     let hasNewCi = false
@@ -846,12 +879,9 @@ class SyncPipeline {
       if (isCiActivityNotification(item))
         hasNewCi = true
 
-      if (!needsFetch || shouldSkipApprovalFetch(item, settings, now))
-        readyForRules.push({ item, skippedEnrichment: false })
-      else if (this.canSkipEnrichmentForRemoval(item, now))
-        readyForRules.push({ item, skippedEnrichment: true })
-      else
-        toEnrich.push(item)
+      // Sync is strictly zero-GraphQL for thread enrichment: use fresh cache if available,
+      // otherwise evaluate zero-API rules only and defer enrichment until opened/viewed.
+      readyForRules.push({ item, skippedEnrichment: needsFetch })
     }
 
     if (replayedItems.length > 0)
@@ -870,7 +900,7 @@ class SyncPipeline {
     for (const item of replayedItems)
       this.enqueueDismissedReplay(item.id, item)
 
-    this.dispatchIngestedItems(readyForRules, toEnrich, newIds, hasNewRelease, hasNewCi, pinnedIds)
+    this.dispatchIngestedItems(readyForRules, newIds, hasNewRelease, hasNewCi, pinnedIds)
   }
 
   private loadCachedEnrichments(items: NotificationItem[]): Map<string, ThreadEnrichment> {
@@ -949,106 +979,6 @@ class SyncPipeline {
     this.flush()
   }
 
-  private enqueueEnrichment(items: NotificationItem[]): void {
-    const deduped: NotificationItem[] = []
-    for (const item of items) {
-      const cacheKey = getEnrichmentCacheKey(item)
-      if (!cacheKey || this.enqueuedCacheKeys.has(cacheKey))
-        continue
-      this.enqueuedCacheKeys.add(cacheKey)
-      deduped.push(item)
-    }
-    if (deduped.length === 0)
-      return
-
-    for (const chunk of chunkItems(deduped, GRAPHQL_BATCH_SIZE))
-      this.enrichmentQueue.enqueue(() => this.runEnrichmentChunk(chunk))
-  }
-
-  private collectPendingForFetch(
-    chunk: NotificationItem[],
-    now: number,
-  ): { activeChunk: NotificationItem[], toFetch: NotificationItem[] } {
-    const pinnedIds = this.host.db.getPinnedIds()
-    const settings = this.host.db.getSettings()
-    const activeChunk: NotificationItem[] = []
-    const cacheKeys: string[] = []
-
-    for (const item of chunk) {
-      const current = this.fetchedById.get(item.id)
-      if (!current || this.host.syncRemovedIds.has(item.id))
-        continue
-      activeChunk.push(current)
-      const cacheKey = getEnrichmentCacheKey(current)
-      if (cacheKey)
-        cacheKeys.push(cacheKey)
-    }
-
-    const cachedEnrichments = cacheKeys.length > 0
-      ? this.host.db.getEnrichments(cacheKeys)
-      : new Map<string, ThreadEnrichment>()
-    const toFetch: NotificationItem[] = []
-
-    for (const current of activeChunk) {
-      const hydrated = hydrateItemEnrichment(current, cachedEnrichments, pinnedIds, now)
-      if (hydrated.needsFetch) {
-        if (!shouldSkipApprovalFetch(hydrated.item, settings, now))
-          toFetch.push(current)
-      }
-      else if (hydrated.item.enrichment) {
-        current.enrichment = hydrated.item.enrichment
-        current.subjectUrl = hydrated.item.subjectUrl
-        this.dirtyNotifications = true
-      }
-    }
-
-    return { activeChunk, toFetch }
-  }
-
-  private async fetchAndStoreEnrichment(toFetch: NotificationItem[]): Promise<void> {
-    const now = Date.now()
-    const rateLimits = this.host.gateway.getRateLimitSnapshot?.()
-    const gqlCritical = isRateLimitBudgetCritical(rateLimits, 'graphql', now)
-    const restCritical = isRateLimitBudgetCritical(rateLimits, 'core', now)
-    const eligible = toFetch.filter(item => (isApprovalEnrichmentItem(item)
-      ? !restCritical
-      : !gqlCritical))
-    if (eligible.length === 0)
-      return
-
-    let fetched: Map<string, ThreadEnrichment>
-    try {
-      fetched = await this.host.gateway.enrichThreads(eligible)
-    }
-    catch (error) {
-      if (isRateLimitError(error)) {
-        this.enrichmentQueue.cancel()
-        await this.host.onRateLimitError(error)
-      }
-      return
-    }
-    if (fetched.size > 0) {
-      this.host.db.setEnrichments(fetched.entries())
-      mergeFreshEnrichment(this.fetchedById.values(), fetched)
-      this.dirtyNotifications = true
-    }
-  }
-
-  private async runEnrichmentChunk(chunk: NotificationItem[]): Promise<void> {
-    const { activeChunk, toFetch } = this.collectPendingForFetch(chunk, Date.now())
-    if (toFetch.length > 0)
-      await this.fetchAndStoreEnrichment(toFetch)
-
-    for (const item of activeChunk) {
-      const latest = this.fetchedById.get(item.id)
-      if (latest)
-        this.evaluateAndEnqueueItem(latest, false)
-    }
-
-    if (this.dirtyNotifications)
-      this.scheduleFlush()
-  }
-
   private evaluateItem(
     item: NotificationItem,
     skippedEnrichment: boolean,
@@ -1081,7 +1011,6 @@ class SyncPipeline {
     item: NotificationItem,
     match: RuleMatch | null,
     dryRun: boolean,
-    requeueEnrichment: boolean,
   ): void {
     const nextDryRunMatch = dryRun
       ? (match ?? undefined)
@@ -1091,8 +1020,6 @@ class SyncPipeline {
       this.dirtyNotifications = true
       this.scheduleFlush()
     }
-    if (requeueEnrichment)
-      this.enqueueEnrichment([item])
   }
 
   private evaluateAndEnqueueItem(
@@ -1105,7 +1032,7 @@ class SyncPipeline {
 
     const { match, dryRun } = this.evaluateItem(item, skippedEnrichment, Date.now(), collectionMatches)
     if (!match || dryRun) {
-      this.applyNonDismissOutcome(item, match, dryRun, false)
+      this.applyNonDismissOutcome(item, match, dryRun)
       return
     }
     if (match.action === 'markRead' && !item.unread)
@@ -1119,6 +1046,10 @@ class SyncPipeline {
 
   private async runAutoDismiss(itemId: string, skippedEnrichment: boolean): Promise<void> {
     try {
+      await this.host.waitMutationTurn()
+      if (this.dismissQueue.isCancelled)
+        return
+
       const latest = this.fetchedById.get(itemId)
       if (!latest || this.host.syncRemovedIds.has(itemId))
         return
@@ -1126,18 +1057,25 @@ class SyncPipeline {
       const now = Date.now()
       const { match, dryRun } = this.evaluateItem(latest, skippedEnrichment, now)
       if (!match || dryRun) {
-        this.applyNonDismissOutcome(latest, match, dryRun, skippedEnrichment)
+        this.applyNonDismissOutcome(latest, match, dryRun)
         return
       }
       if (match.action === 'markRead' && !latest.unread)
         return
 
-      const succeeded = await this.host.executeRuleAction(itemId, match.action)
-      if (!succeeded) {
-        if (skippedEnrichment && !this.host.syncRemovedIds.has(itemId))
-          this.enqueueEnrichment([latest])
+      let succeeded: boolean
+      try {
+        succeeded = await this.host.executeRuleAction(itemId, match.action)
+      }
+      catch (error) {
+        if (isRateLimitError(error)) {
+          this.dismissQueue.cancel()
+          await this.host.onRateLimitError(error)
+        }
         return
       }
+      if (!succeeded)
+        return
 
       if (this.host.syncRemovedIds.has(itemId))
         return
@@ -1220,13 +1158,13 @@ class SyncPipeline {
 
   cancel(): void {
     this.enqueuedDismissIds.clear()
-    this.enrichmentQueue.cancel()
+    this.branchCheckQueue.cancel()
     this.dismissQueue.cancel()
   }
 
   async drainAll(): Promise<void> {
     while (this.hasPendingWork()) {
-      await this.enrichmentQueue.drain()
+      await this.branchCheckQueue.drain()
       await this.dismissQueue.drain()
     }
   }
@@ -1242,14 +1180,22 @@ class SyncPipeline {
 export class SyncService {
   private gateway: GitHubGateway | null = null
   private pollTimer: ReturnType<typeof setTimeout> | null = null
+  private refreshBatchTimer: ReturnType<typeof setTimeout> | null = null
   private syncing = false
+  private syncHitRateLimit = false
+  private lastSyncAtMs = 0
+  private persistedRateLimitedUntil: number | null = null
   private inFlightItems: NotificationItem[] | null = null
   private syncItemsById: Map<string, NotificationItem> | null = null
   private syncRemovedIds = new Set<string>()
   private syncReadAt = new Map<string, string>()
   private syncRefreshedEnrichment = new Map<string, ThreadEnrichment>()
+  private enrichingIds = new Set<string>()
   private refreshingIds = new Set<string>()
+  private pendingRefreshIds = new Set<string>()
   private lastRefreshedAt = new Map<string, number>()
+  private readonly mutationPacer: MutationPacer
+  private readonly refreshBatchDebounceMs: number
   private status: SyncStatus = {
     syncing: false,
     enriching: false,
@@ -1261,10 +1207,31 @@ export class SyncService {
   constructor(
     private readonly db: AppDatabase,
     private readonly events: SyncEvents,
+    options: SyncServiceOptions = {},
   ) {
+    this.mutationPacer = new MutationPacer(options.mutationPacingMs ?? DELETE_PACING_DELAY_MS)
+    this.refreshBatchDebounceMs = options.refreshBatchDebounceMs ?? REFRESH_BATCH_DEBOUNCE_MS
+
     const lastSynced = this.db.getKv('last_synced_at')
-    if (lastSynced)
+    if (lastSynced) {
       this.status.lastSyncedAt = lastSynced
+      const parsed = Date.parse(lastSynced)
+      if (!Number.isNaN(parsed))
+        this.lastSyncAtMs = parsed
+    }
+
+    const storedRateLimit = this.db.getKv(KV_RATE_LIMITED_UNTIL)
+    if (storedRateLimit) {
+      const parsed = Number(storedRateLimit)
+      if (Number.isFinite(parsed) && parsed > Date.now()) {
+        this.persistedRateLimitedUntil = parsed
+        this.status.rateLimitResetAt = parsed
+        this.status.error = 'Rate limited by GitHub'
+      }
+      else {
+        this.db.deleteKv(KV_RATE_LIMITED_UNTIL)
+      }
+    }
   }
 
   setGateway(gateway: GitHubGateway | null): void {
@@ -1288,6 +1255,46 @@ export class SyncService {
     if (this.inFlightItems !== null)
       return this.inFlightItems.find(item => item.id === id) ?? null
     return this.db.getNotification(id)
+  }
+
+  private getActiveRateLimitedUntil(now = Date.now()): number | null {
+    const gatewayUntil = this.gateway?.getRateLimitSnapshot?.().rateLimitedUntil ?? 0
+    const persisted = this.persistedRateLimitedUntil ?? 0
+    const until = Math.max(gatewayUntil, persisted)
+    if (until > now)
+      return until
+    if (this.persistedRateLimitedUntil !== null) {
+      this.persistedRateLimitedUntil = null
+      this.db.deleteKv(KV_RATE_LIMITED_UNTIL)
+    }
+    return null
+  }
+
+  private persistRateLimitedUntil(resetAtMs: number | null | undefined, now = Date.now()): number | null {
+    if (typeof resetAtMs !== 'number' || !Number.isFinite(resetAtMs) || resetAtMs <= now)
+      return this.getActiveRateLimitedUntil(now)
+    const next = Math.max(this.persistedRateLimitedUntil ?? 0, Math.round(resetAtMs))
+    this.persistedRateLimitedUntil = next
+    this.db.setKv(KV_RATE_LIMITED_UNTIL, String(next))
+    return next
+  }
+
+  private clearPersistedRateLimit(): void {
+    if (this.persistedRateLimitedUntil !== null) {
+      this.persistedRateLimitedUntil = null
+      this.db.deleteKv(KV_RATE_LIMITED_UNTIL)
+    }
+  }
+
+  private getMergedRateLimitSnapshot(now = Date.now()): RateLimitSnapshot | undefined {
+    const base = this.gateway?.getRateLimitSnapshot?.()
+    const until = this.getActiveRateLimitedUntil(now)
+    if (!base && until === null)
+      return undefined
+    return {
+      ...base,
+      rateLimitedUntil: until ?? base?.rateLimitedUntil,
+    }
   }
 
   private applySingleLocalMutation(item: NotificationItem, pinnedIds: ReadonlySet<string>): NotificationItem {
@@ -1342,17 +1349,25 @@ export class SyncService {
       clearTimeout(this.pollTimer)
       this.pollTimer = null
     }
+    if (this.refreshBatchTimer) {
+      clearTimeout(this.refreshBatchTimer)
+      this.refreshBatchTimer = null
+    }
   }
 
   scheduleNextPoll(nextPollAtIso?: string): void {
-    this.stopPolling()
+    if (this.pollTimer) {
+      clearTimeout(this.pollTimer)
+      this.pollTimer = null
+    }
     if (!this.gateway)
       return
 
+    const now = Date.now()
     const delay = computeNextPollDelayMs({
-      now: Date.now(),
+      now,
       nextPollAtIso,
-      rateLimits: this.gateway.getRateLimitSnapshot?.(),
+      rateLimits: this.getMergedRateLimitSnapshot(now),
     })
 
     this.pollTimer = setTimeout(() => {
@@ -1375,10 +1390,23 @@ export class SyncService {
     }
     const directResetAt = extractRateLimitResetAt(error)
     const resetAt = directResetAt ?? await gateway.resolveRateLimitResetAt?.(error).catch(() => undefined)
+    const now = Date.now()
+    const effectiveResetAt = resetAt
+      ?? gateway.getRateLimitSnapshot?.().rateLimitedUntil
+      ?? (now + DEFAULT_RATE_LIMIT_FALLBACK_MS)
+    const persisted = this.persistRateLimitedUntil(effectiveResetAt, now)
     return {
       error: message,
-      rateLimitResetAt: resetAt ?? null,
+      rateLimitResetAt: resetAt ?? persisted,
     }
+  }
+
+  private async handleRateLimitError(gateway: GitHubGateway, error: unknown): Promise<void> {
+    if (this.syncing)
+      this.syncHitRateLimit = true
+    const errorPatch = await this.buildErrorStatusPatch(gateway, error)
+    this.emitStatus(errorPatch)
+    this.scheduleNextPoll()
   }
 
   private createPipeline(gateway: GitHubGateway, cachedItems: NotificationItem[]): SyncPipeline {
@@ -1389,6 +1417,7 @@ export class SyncService {
       syncReadAt: this.syncReadAt,
       applyLocalSyncMutations: items => this.applyLocalSyncMutations(items),
       applySingleLocalMutation: (item, pinnedIds) => this.applySingleLocalMutation(item, pinnedIds),
+      waitMutationTurn: () => this.mutationPacer.waitTurn(),
       executeRuleAction: (id, action) => this.executeRuleAction(id, action),
       setInFlightItems: (items) => {
         this.inFlightItems = items
@@ -1396,10 +1425,7 @@ export class SyncService {
       emitNotifications: (items, alreadySorted) => this.emitNotifications(items, alreadySorted),
       emitDismissed: entries => this.events.onDismissed(entries),
       emitStatus: patch => this.emitStatus(patch),
-      onRateLimitError: async (error) => {
-        const errorPatch = await this.buildErrorStatusPatch(gateway, error)
-        this.emitStatus(errorPatch)
-      },
+      onRateLimitError: error => this.handleRateLimitError(gateway, error),
     }, cachedItems)
   }
 
@@ -1454,11 +1480,14 @@ export class SyncService {
     this.inFlightItems = null
 
     const syncedAt = new Date().toISOString()
+    this.lastSyncAtMs = Date.now()
     this.db.setKv('last_synced_at', syncedAt)
     if (!partial) {
       this.db.pruneDismissedNotificationIds(pipeline.getReturnedFromGitHubIds())
       this.db.setKv(KV_LAST_FULL_SYNC_AT, syncedAt)
     }
+    if (!this.syncHitRateLimit)
+      this.clearPersistedRateLimit()
 
     this.emitNotifications(finalKept, true)
     this.emitStatus({
@@ -1470,26 +1499,52 @@ export class SyncService {
     })
   }
 
-  async sync(force = false): Promise<void> {
+  async syncOnFocus(): Promise<void> {
+    if (!this.gateway || this.syncing)
+      return
+    const now = Date.now()
+    if (this.lastSyncAtMs > 0 && now - this.lastSyncAtMs < FOCUS_SYNC_MIN_INTERVAL_MS)
+      return
+    await this.sync(false)
+  }
+
+  async sync(force = false, options: SyncOptions = {}): Promise<void> {
     const gateway = this.gateway
     if (!gateway || this.syncing)
       return
 
+    const now = Date.now()
+    const rateLimitedUntil = this.getActiveRateLimitedUntil(now)
+    if (rateLimitedUntil !== null) {
+      this.emitStatus({
+        syncing: false,
+        enriching: false,
+        error: this.status.error || 'Rate limited by GitHub',
+        rateLimitResetAt: rateLimitedUntil,
+      })
+      this.scheduleNextPoll()
+      return
+    }
+
     const cachedItems = this.db.getNotifications()
     const hasPendingDismissedRetries = this.db.hasUnconfirmedDismissedNotificationIds()
-    const shouldStopAfterPage = this.buildIncrementalStopChecker(force, cachedItems, Date.now())
+    const shouldStopAfterPage = this.buildIncrementalStopChecker(force, cachedItems, now)
     const savedEtag = !force && !hasPendingDismissedRetries && cachedItems.length > 0
       ? (this.db.getKv(KV_NOTIFICATIONS_ETAG) ?? undefined)
       : undefined
 
     this.syncing = true
+    this.syncHitRateLimit = false
     this.syncRemovedIds.clear()
     this.syncReadAt.clear()
     this.syncRefreshedEnrichment.clear()
     this.inFlightItems = sortNotificationsByDate(cachedItems)
     const pipeline = this.createPipeline(gateway, cachedItems)
     this.syncItemsById = pipeline.fetchedById
-    this.stopPolling()
+    if (this.pollTimer) {
+      clearTimeout(this.pollTimer)
+      this.pollTimer = null
+    }
     this.emitStatus({
       syncing: true,
       enriching: false,
@@ -1505,7 +1560,7 @@ export class SyncService {
 
     try {
       const listResult = await gateway.listAllNotifications({
-        force,
+        force: force || Boolean(options.bypassThrottle),
         etag: savedEtag,
         shouldStopAfterPage,
         onPage: (itemsSoFar, page) => {
@@ -1528,7 +1583,10 @@ export class SyncService {
       }
 
       if (listResult.notModified) {
+        this.lastSyncAtMs = Date.now()
         await pipeline.autoDismissCached()
+        if (!this.syncHitRateLimit)
+          this.clearPersistedRateLimit()
         this.inFlightItems = null
         this.emitStatus({
           syncing: false,
@@ -1586,7 +1644,9 @@ export class SyncService {
       }
       return true
     }
-    catch {
+    catch (error) {
+      if (isRateLimitError(error))
+        throw error
       return false
     }
   }
@@ -1681,32 +1741,17 @@ export class SyncService {
   }
 
   private async confirmDismissedIdsWithGateway(gateway: GitHubGateway, uniqueIds: string[]): Promise<void> {
-    let aborted = false
-    let rateLimitError: unknown = null
-
-    await runWithConcurrency(
-      uniqueIds,
-      AUTO_DISMISS_CONCURRENCY,
-      async (id) => {
-        if (aborted)
-          return
-        try {
-          await gateway.markDone(id)
-          this.db.markDismissedNotificationIdConfirmed(id)
-        }
-        catch (error) {
-          aborted = true
-          if (isRateLimitError(error))
-            rateLimitError ??= error
-        }
+    await runPacedMutations({
+      items: uniqueIds,
+      concurrency: AUTO_DISMISS_CONCURRENCY,
+      pacer: this.mutationPacer,
+      worker: async (id) => {
+        await gateway.markDone(id)
+        this.db.markDismissedNotificationIdConfirmed(id)
       },
-      () => aborted,
-    )
-
-    if (rateLimitError) {
-      const errorPatch = await this.buildErrorStatusPatch(gateway, rateLimitError)
-      this.emitStatus(errorPatch)
-    }
+      onRateLimit: error => this.handleRateLimitError(gateway, error),
+      abortOnAnyError: true,
+    })
   }
 
   async markDone(id: string): Promise<void> {
@@ -1781,21 +1826,27 @@ export class SyncService {
     return nextPinned
   }
 
-  private persistUpdatedItem(updated: NotificationItem): void {
-    if (this.syncItemsById?.has(updated.id))
-      this.syncItemsById.set(updated.id, updated)
+  private persistUpdatedItems(updatedItems: NotificationItem[]): void {
+    if (updatedItems.length === 0)
+      return
+    const byId = new Map<string, NotificationItem>()
+    const toUpsert: NotificationItem[] = []
+    for (const updated of updatedItems) {
+      byId.set(updated.id, updated)
+      if (this.syncItemsById?.has(updated.id))
+        this.syncItemsById.set(updated.id, updated)
+      if (this.db.hasNotification(updated.id))
+        toUpsert.push(updated)
+    }
 
-    const existsInDb = this.db.hasNotification(updated.id)
-    if (existsInDb)
-      this.db.upsertNotification(updated)
+    if (toUpsert.length > 0)
+      this.db.upsertNotifications(toUpsert)
 
     if (this.inFlightItems !== null) {
-      this.inFlightItems = this.inFlightItems.map(item => (item.id === updated.id
-        ? updated
-        : item))
+      this.inFlightItems = this.inFlightItems.map(item => byId.get(item.id) ?? item)
       this.emitNotifications(this.inFlightItems)
     }
-    else if (existsInDb) {
+    else if (toUpsert.length > 0) {
       this.emitNotifications(this.db.getNotifications())
     }
   }
@@ -1815,35 +1866,17 @@ export class SyncService {
     }
   }
 
-  private async applyRefreshedItemRules(updatedItem: NotificationItem): Promise<void> {
+  private async executeEnrichedRuleMatch(
+    updatedItem: NotificationItem,
+    match: RuleMatch,
+    now: number,
+  ): Promise<void> {
     if (this.syncing && this.syncRemovedIds.has(updatedItem.id))
       return
 
-    const settings = this.db.getSettings()
-    const customRules = this.db.getCustomRules()
-    const now = Date.now()
-    const match = evaluateNotificationRules(updatedItem, settings, customRules, now)
-
-    if (!match) {
-      this.persistUpdatedItem({ ...updatedItem, dryRunMatch: undefined })
-      return
-    }
-
-    if (settings.dryRun) {
-      this.persistUpdatedItem({ ...updatedItem, dryRunMatch: match })
-      return
-    }
-
-    if (match.action === 'markRead' && !updatedItem.unread) {
-      this.persistUpdatedItem({ ...updatedItem, dryRunMatch: undefined })
-      return
-    }
-
     const succeeded = await this.executeRuleAction(updatedItem.id, match.action)
-    if (!succeeded) {
-      this.persistUpdatedItem({ ...updatedItem, dryRunMatch: undefined })
+    if (!succeeded)
       return
-    }
 
     if ((this.syncing && this.syncRemovedIds.has(updatedItem.id)) || !this.getNotificationById(updatedItem.id))
       return
@@ -1857,23 +1890,215 @@ export class SyncService {
     if (match.action === 'markRead') {
       if (this.syncing)
         this.syncReadAt.set(updatedItem.id, nowIso)
-      this.persistUpdatedItem({
-        ...updatedItem,
-        unread: false,
-        lastReadAt: nowIso,
-        dryRunMatch: undefined,
-      })
+      this.persistUpdatedItems([
+        {
+          ...updatedItem,
+          unread: false,
+          lastReadAt: nowIso,
+          dryRunMatch: undefined,
+        },
+      ])
       return
     }
 
     this.removeRefreshedItem(updatedItem.id)
   }
 
+  private resolveEnrichedUpdate(
+    target: NotificationItem,
+    fresh: ThreadEnrichment,
+    pinnedIds: ReadonlySet<string>,
+  ): NotificationItem | null {
+    if (this.syncing)
+      this.syncRefreshedEnrichment.set(target.id, fresh)
+    if (this.syncing && this.syncRemovedIds.has(target.id))
+      return null
+
+    const latest = this.getNotificationById(target.id)
+    if (!latest)
+      return null
+
+    return {
+      ...latest,
+      pinned: pinnedIds.has(target.id),
+      enrichment: fresh,
+      subjectUrl: fresh.canonicalUrl
+        ? stripNotificationReferrer(fresh.canonicalUrl)
+        : latest.subjectUrl,
+    }
+  }
+
+  private async applyEnrichedResults(
+    gateway: GitHubGateway,
+    targets: NotificationItem[],
+    fetched: Map<string, ThreadEnrichment>,
+  ): Promise<void> {
+    if (fetched.size === 0)
+      return
+
+    this.db.setEnrichments(fetched.entries())
+
+    const settings = this.db.getSettings()
+    const customRules = this.db.getCustomRules()
+    const pinnedIds = this.db.getPinnedIds()
+    const now = Date.now()
+    const toPersist: NotificationItem[] = []
+    const toDismiss: Array<{ item: NotificationItem, match: RuleMatch }> = []
+
+    for (const target of targets) {
+      const cacheKey = getEnrichmentCacheKey(target)
+      const fresh = cacheKey
+        ? fetched.get(cacheKey)
+        : undefined
+      if (!fresh)
+        continue
+
+      const updatedItem = this.resolveEnrichedUpdate(target, fresh, pinnedIds)
+      if (!updatedItem)
+        continue
+
+      const match = evaluateNotificationRules(updatedItem, settings, customRules, now)
+      if (!match || (match.action === 'markRead' && !updatedItem.unread)) {
+        toPersist.push({ ...updatedItem, dryRunMatch: undefined })
+      }
+      else if (settings.dryRun) {
+        toPersist.push({ ...updatedItem, dryRunMatch: match })
+      }
+      else {
+        toPersist.push({ ...updatedItem, dryRunMatch: undefined })
+        toDismiss.push({ item: updatedItem, match })
+      }
+    }
+
+    this.persistUpdatedItems(toPersist)
+
+    if (toDismiss.length > 0) {
+      await runPacedMutations({
+        items: toDismiss,
+        concurrency: AUTO_DISMISS_CONCURRENCY,
+        pacer: this.mutationPacer,
+        worker: ({ item, match }) => this.executeEnrichedRuleMatch(item, match, now),
+        onRateLimit: error => this.handleRateLimitError(gateway, error),
+      })
+    }
+  }
+
+  private canRunEnrichmentResource(resource: 'core' | 'graphql', now: number): boolean {
+    if (!this.gateway || this.getActiveRateLimitedUntil(now) !== null)
+      return false
+    return !isRateLimitBudgetCritical(this.getMergedRateLimitSnapshot(now), resource, now)
+  }
+
+  private async fetchEnrichmentChunks(
+    gateway: GitHubGateway,
+    uniqueForFetch: NotificationItem[],
+  ): Promise<Map<string, ThreadEnrichment>> {
+    const includeReactions = this.db.getSettings().showReactions
+    const fetched = new Map<string, ThreadEnrichment>()
+
+    for (const chunk of chunkItems(uniqueForFetch, GRAPHQL_BATCH_SIZE)) {
+      const now = Date.now()
+      const gqlOk = this.canRunEnrichmentResource('graphql', now)
+      const coreOk = this.canRunEnrichmentResource('core', now)
+      const eligible = chunk.filter(item => (isApprovalEnrichmentItem(item)
+        ? coreOk
+        : gqlOk))
+      if (eligible.length === 0)
+        continue
+      try {
+        const batch = await gateway.enrichThreads(eligible, { includeReactions })
+        for (const [key, value] of batch.entries())
+          fetched.set(key, value)
+      }
+      catch (error) {
+        if (isRateLimitError(error)) {
+          await this.handleRateLimitError(gateway, error)
+          break
+        }
+      }
+    }
+
+    return fetched
+  }
+
+  private isIdEligibleForLazyEnrich(id: string): boolean {
+    if (!id || this.enrichingIds.has(id) || this.refreshingIds.has(id))
+      return false
+    return !(this.syncing && this.syncRemovedIds.has(id))
+  }
+
+  private collectLazyEnrichmentTargets(ids: string[], now: number): {
+    allAffected: NotificationItem[]
+    uniqueForFetch: NotificationItem[]
+  } {
+    const settings = this.db.getSettings()
+    const seenIds = new Set<string>()
+    const candidates: Array<{ item: NotificationItem, cacheKey: string }> = []
+
+    for (const id of ids) {
+      if (seenIds.has(id) || !this.isIdEligibleForLazyEnrich(id))
+        continue
+      seenIds.add(id)
+      const item = this.getNotificationById(id)
+      const cacheKey = item
+        ? getEnrichmentCacheKey(item)
+        : null
+      if (item && cacheKey && !shouldSkipApprovalFetch(item, settings, now))
+        candidates.push({ item, cacheKey })
+    }
+
+    if (candidates.length === 0)
+      return { allAffected: [], uniqueForFetch: [] }
+
+    const cachedMap = this.db.getEnrichments(candidates.map(c => c.cacheKey))
+    const allAffected: NotificationItem[] = []
+    const uniqueForFetch: NotificationItem[] = []
+    const seenKeys = new Set<string>()
+
+    for (const { item, cacheKey } of candidates) {
+      if (isEnrichmentCacheFresh(cachedMap.get(cacheKey), item.updatedAt, now))
+        continue
+      allAffected.push(item)
+      if (!seenKeys.has(cacheKey)) {
+        seenKeys.add(cacheKey)
+        uniqueForFetch.push(item)
+      }
+    }
+
+    return { allAffected, uniqueForFetch }
+  }
+
+  async enrichItems(ids: string[]): Promise<void> {
+    const gateway = this.gateway
+    const now = Date.now()
+    if (!gateway || ids.length === 0 || this.getActiveRateLimitedUntil(now) !== null)
+      return
+
+    const { allAffected, uniqueForFetch } = this.collectLazyEnrichmentTargets(ids, now)
+    if (uniqueForFetch.length === 0)
+      return
+
+    const affectedIds = allAffected.map(item => item.id)
+    for (const id of affectedIds)
+      this.enrichingIds.add(id)
+
+    try {
+      const fetched = await this.fetchEnrichmentChunks(gateway, uniqueForFetch)
+      if (fetched.size > 0)
+        await this.applyEnrichedResults(gateway, allAffected, fetched)
+    }
+    finally {
+      for (const id of affectedIds)
+        this.enrichingIds.delete(id)
+    }
+  }
+
   private isTargetRefreshBlocked(target: NotificationItem, cacheKey: string, now: number): boolean {
     const isApproval = isApprovalEnrichmentItem(target)
-    const rateLimits = this.gateway?.getRateLimitSnapshot?.()
-    const resource = isApproval ? 'core' : 'graphql'
-    if (isRateLimitBudgetCritical(rateLimits, resource, now))
+    const resource = isApproval
+      ? 'core'
+      : 'graphql'
+    if (!this.canRunEnrichmentResource(resource, now))
       return true
 
     const cached = this.db.getEnrichment(cacheKey)
@@ -1888,7 +2113,7 @@ export class SyncService {
   }
 
   private resolveRefreshTarget(id: string, now: number): { target: NotificationItem, cacheKey: string } | null {
-    if (!this.gateway || this.refreshingIds.has(id))
+    if (!this.gateway || this.refreshingIds.has(id) || this.enrichingIds.has(id))
       return null
     if (this.syncing && this.syncRemovedIds.has(id))
       return null
@@ -1908,48 +2133,87 @@ export class SyncService {
     return { target, cacheKey }
   }
 
-  async refreshItem(id: string): Promise<void> {
+  queueRefreshItem(id: string): void {
+    if (!id || !this.gateway)
+      return
+    this.pendingRefreshIds.add(id)
+    if (this.pendingRefreshIds.size >= REFRESH_BATCH_MAX_SIZE || this.refreshBatchDebounceMs <= 0) {
+      void this.flushPendingRefreshes()
+      return
+    }
+    if (this.refreshBatchTimer)
+      clearTimeout(this.refreshBatchTimer)
+    this.refreshBatchTimer = setTimeout(() => {
+      void this.flushPendingRefreshes()
+    }, this.refreshBatchDebounceMs)
+  }
+
+  async flushPendingRefreshes(): Promise<void> {
+    if (this.refreshBatchTimer) {
+      clearTimeout(this.refreshBatchTimer)
+      this.refreshBatchTimer = null
+    }
+    if (this.pendingRefreshIds.size === 0)
+      return
+    const ids = Array.from(this.pendingRefreshIds)
+    this.pendingRefreshIds.clear()
+    await this.refreshItems(ids)
+  }
+
+  private collectRefreshTargets(ids: string[], now: number): {
+    resolvedTargets: NotificationItem[]
+    uniqueForFetch: NotificationItem[]
+  } {
+    const resolvedTargets: NotificationItem[] = []
+    const uniqueForFetch: NotificationItem[] = []
+    const seenIds = new Set<string>()
+    const seenKeys = new Set<string>()
+
+    for (const id of ids) {
+      if (seenIds.has(id))
+        continue
+      seenIds.add(id)
+      const resolved = this.resolveRefreshTarget(id, now)
+      if (!resolved)
+        continue
+      resolvedTargets.push(resolved.target)
+      if (!seenKeys.has(resolved.cacheKey)) {
+        seenKeys.add(resolved.cacheKey)
+        uniqueForFetch.push(resolved.target)
+      }
+    }
+
+    return { resolvedTargets, uniqueForFetch }
+  }
+
+  async refreshItems(ids: string[]): Promise<void> {
+    const gateway = this.gateway
     const now = Date.now()
-    const resolved = this.resolveRefreshTarget(id, now)
-    if (!resolved || !this.gateway)
+    if (!gateway || ids.length === 0 || this.getActiveRateLimitedUntil(now) !== null)
       return
 
-    const { target, cacheKey } = resolved
-    this.refreshingIds.add(id)
-    this.lastRefreshedAt.set(id, now)
+    const { resolvedTargets, uniqueForFetch } = this.collectRefreshTargets(ids, now)
+    if (resolvedTargets.length === 0)
+      return
+
+    const targetIds = resolvedTargets.map(item => item.id)
+    for (const id of targetIds) {
+      this.refreshingIds.add(id)
+      this.lastRefreshedAt.set(id, now)
+    }
 
     try {
-      const fetched = await this.gateway.enrichThreads([target])
-      const fresh = fetched.get(cacheKey)
-      if (!fresh)
-        return
-
-      this.db.setEnrichment(cacheKey, fresh)
-      if (this.syncing)
-        this.syncRefreshedEnrichment.set(id, fresh)
-
-      if (this.syncing && this.syncRemovedIds.has(id))
-        return
-
-      const latest = this.getNotificationById(id)
-      if (!latest)
-        return
-
-      const updatedItem: NotificationItem = {
-        ...latest,
-        pinned: this.db.getPinnedIds().has(id),
-        enrichment: fresh,
-        subjectUrl: fresh.canonicalUrl
-          ? stripNotificationReferrer(fresh.canonicalUrl)
-          : latest.subjectUrl,
-      }
-      await this.applyRefreshedItemRules(updatedItem)
-    }
-    catch {
-      // Fail silently on transient network, rate-limit, or permission errors
+      const fetched = await this.fetchEnrichmentChunks(gateway, uniqueForFetch)
+      if (fetched.size > 0)
+        await this.applyEnrichedResults(gateway, resolvedTargets, fetched)
     }
     finally {
-      this.refreshingIds.delete(id)
+      for (const id of targetIds)
+        this.refreshingIds.delete(id)
     }
+  }
+
+  async refreshItem(id: string): Promise<void> {
+    await this.refreshItems([id])
   }
 }
