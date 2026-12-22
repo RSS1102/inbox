@@ -1,8 +1,15 @@
 <script setup lang="ts">
 import type { SubjectTypeCounts } from '../../shared/filter'
 import type { AppSettings, AuthStatus, FilterTab, SubjectTypeFilter, SyncStatus } from '../../shared/types'
-import { computed, onBeforeUnmount, shallowRef, useTemplateRef, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, shallowRef, useTemplateRef, watch } from 'vue'
 import { formatRateLimitResetLabel, formatResetCountdown, isRateLimitError } from '../../shared/rate-limit'
+import {
+  estimateFilterButtonWidth,
+  FILTER_LABEL_BREAKPOINT,
+  splitIntoBalancedRows,
+  TRAY_HORIZONTAL_INSET,
+  TRAY_ITEM_GAP,
+} from '../utils/balanced-rows'
 import { NOTIFICATION_CATEGORIES } from '../utils/categories'
 
 interface TabCounts {
@@ -132,7 +139,30 @@ const FILTER_TABS: readonly FilterTabOption[] = [
   },
 ]
 
+const headerRef = useTemplateRef<HTMLElement>('headerRef')
 const searchInput = useTemplateRef<HTMLInputElement>('searchInput')
+const headerWidth = shallowRef(0)
+
+let headerResizeObserver: ResizeObserver | null = null
+
+function updateHeaderWidth(width: number): void {
+  if (width > 0 && width !== headerWidth.value)
+    headerWidth.value = width
+}
+
+onMounted(() => {
+  const el = headerRef.value
+  if (!el)
+    return
+  updateHeaderWidth(el.getBoundingClientRect().width || el.clientWidth)
+  if (typeof ResizeObserver !== 'undefined') {
+    headerResizeObserver = new ResizeObserver((entries) => {
+      const width = entries[0]?.contentRect.width ?? el.clientWidth
+      updateHeaderWidth(width)
+    })
+    headerResizeObserver.observe(el)
+  }
+})
 
 const visibleSubjectOptions = computed<SubjectTypeOption[]>(() => {
   return SUBJECT_TYPE_OPTIONS.filter(option =>
@@ -140,6 +170,24 @@ const visibleSubjectOptions = computed<SubjectTypeOption[]>(() => {
     || props.subjectType === option.id
     || props.subjectTypeCounts[option.id] > 0,
   )
+})
+
+const showFilterLabels = computed(() => headerWidth.value >= FILTER_LABEL_BREAKPOINT)
+const trayInnerWidth = computed(() => Math.max(0, headerWidth.value - TRAY_HORIZONTAL_INSET))
+
+const filterTabRows = computed<FilterTabOption[][]>(() => {
+  const widths = FILTER_TABS.map(tab =>
+    estimateFilterButtonWidth(tab.label, props.counts[tab.id], showFilterLabels.value),
+  )
+  return splitIntoBalancedRows(FILTER_TABS, widths, trayInnerWidth.value, TRAY_ITEM_GAP)
+})
+
+const subjectOptionRows = computed<SubjectTypeOption[][]>(() => {
+  const options = visibleSubjectOptions.value
+  const widths = options.map(option =>
+    estimateFilterButtonWidth(option.label, props.subjectTypeCounts[option.id], showFilterLabels.value),
+  )
+  return splitIntoBalancedRows(options, widths, trayInnerWidth.value, TRAY_ITEM_GAP)
 })
 
 const themeIcon = computed(() => {
@@ -210,7 +258,11 @@ watch(
   { immediate: true },
 )
 
-onBeforeUnmount(clearCountdownTimer)
+onBeforeUnmount(() => {
+  clearCountdownTimer()
+  headerResizeObserver?.disconnect()
+  headerResizeObserver = null
+})
 
 const hasSyncError = computed(() => !isSyncActive.value && Boolean(props.syncStatus.error))
 
@@ -286,7 +338,7 @@ defineExpose({ focusSearch })
 </script>
 
 <template>
-  <header class="border-b panel-border bg-neutral-50/70 @container shrink-0 dark:bg-[#0d1117]">
+  <header ref="headerRef" class="border-b panel-border bg-neutral-50/70 @container shrink-0 dark:bg-[#0d1117]">
     <div
       class="app-drag pr-2.5 flex gap-2 h-[38px] select-none items-center justify-between"
       :class="hasTrafficLights ? 'pl-[88px]' : 'pl-4'"
@@ -408,73 +460,85 @@ defineExpose({ focusSearch })
       <div
         role="group"
         aria-label="Filter by mode"
-        class="mt-2 p-0.5 border border-neutral-200/80 rounded-lg bg-neutral-200/50 flex flex-wrap gap-0.5 items-center dark:border-neutral-800 dark:bg-neutral-900/90"
+        class="mt-2 p-0.5 border border-neutral-200/80 rounded-lg bg-neutral-200/50 flex flex-col gap-0.5 dark:border-neutral-800 dark:bg-neutral-900/90"
       >
-        <button
-          v-for="tab in FILTER_TABS"
-          :key="tab.id"
-          type="button"
-          class="text-[11px] font-medium px-0.75 py-1 border-0 rounded-md flex flex-auto gap-0.5 min-w-0 cursor-pointer transition-colors items-center justify-center @[480px]:px-1.5 @[480px]:gap-1"
-          :class="activeTab === tab.id
-            ? 'bg-white text-neutral-900 shadow-xs dark:bg-neutral-800 dark:text-neutral-50'
-            : 'bg-transparent text-neutral-500 hover:text-neutral-800 dark:text-neutral-400 dark:hover:text-neutral-200'"
-          :title="getTabTooltip(tab)"
-          :aria-label="getTabTooltip(tab)"
-          :aria-pressed="activeTab === tab.id"
-          @click="emit('update:activeTab', tab.id)"
+        <div
+          v-for="(row, rowIndex) in filterTabRows"
+          :key="rowIndex"
+          class="flex flex-nowrap gap-0.5 items-center"
         >
-          <span
-            class="text-[11px] shrink-0"
-            :class="[tab.icon, activeTab === tab.id ? tab.activeIconClass : '']"
-            aria-hidden="true"
-          />
-          <span class="hidden truncate @[480px]:inline">
-            {{ tab.label }}
-          </span>
-          <span
-            v-if="counts[tab.id] > 0"
-            class="text-[10px] shrink-0 tabular-nums"
-            :class="activeTab === tab.id ? 'text-neutral-500 dark:text-neutral-400' : 'opacity-70'"
+          <button
+            v-for="tab in row"
+            :key="tab.id"
+            type="button"
+            class="text-[11px] font-medium px-0.75 py-1 border-0 rounded-md flex flex-auto gap-0.5 min-w-0 cursor-pointer transition-colors items-center justify-center @[480px]:px-1.5 @[480px]:gap-1"
+            :class="activeTab === tab.id
+              ? 'bg-white text-neutral-900 shadow-xs dark:bg-neutral-800 dark:text-neutral-50'
+              : 'bg-transparent text-neutral-500 hover:text-neutral-800 dark:text-neutral-400 dark:hover:text-neutral-200'"
+            :title="getTabTooltip(tab)"
+            :aria-label="getTabTooltip(tab)"
+            :aria-pressed="activeTab === tab.id"
+            @click="emit('update:activeTab', tab.id)"
           >
-            {{ counts[tab.id] }}
-          </span>
-        </button>
+            <span
+              class="text-[11px] shrink-0"
+              :class="[tab.icon, activeTab === tab.id ? tab.activeIconClass : '']"
+              aria-hidden="true"
+            />
+            <span class="hidden truncate @[480px]:inline">
+              {{ tab.label }}
+            </span>
+            <span
+              v-if="counts[tab.id] > 0"
+              class="text-[10px] shrink-0 tabular-nums"
+              :class="activeTab === tab.id ? 'text-neutral-500 dark:text-neutral-400' : 'opacity-70'"
+            >
+              {{ counts[tab.id] }}
+            </span>
+          </button>
+        </div>
       </div>
 
       <div
         role="group"
         aria-label="Filter by notification category"
-        class="mt-1.5 p-0.5 border border-neutral-200/80 rounded-lg bg-neutral-200/50 flex flex-wrap gap-0.5 items-center dark:border-neutral-800 dark:bg-neutral-900/90"
+        class="mt-1.5 p-0.5 border border-neutral-200/80 rounded-lg bg-neutral-200/50 flex flex-col gap-0.5 dark:border-neutral-800 dark:bg-neutral-900/90"
       >
-        <button
-          v-for="option in visibleSubjectOptions"
-          :key="option.id"
-          type="button"
-          class="text-[11px] font-medium px-0.75 py-1 border-0 rounded-md flex flex-auto gap-0.5 min-w-0 cursor-pointer transition-colors items-center justify-center @[520px]:px-1.5 @[520px]:gap-1"
-          :class="subjectType === option.id
-            ? 'bg-white text-neutral-900 shadow-xs dark:bg-neutral-800 dark:text-neutral-50'
-            : 'bg-transparent text-neutral-500 hover:text-neutral-800 dark:text-neutral-400 dark:hover:text-neutral-200'"
-          :title="`${option.title} (${subjectTypeCounts[option.id]})`"
-          :aria-label="`${option.title} (${subjectTypeCounts[option.id]})`"
-          :aria-pressed="subjectType === option.id"
-          @click="emit('update:subjectType', option.id)"
+        <div
+          v-for="(row, rowIndex) in subjectOptionRows"
+          :key="rowIndex"
+          class="flex flex-nowrap gap-0.5 items-center"
         >
-          <span
-            class="text-[11px] shrink-0"
-            :class="[option.icon, subjectType === option.id ? option.iconClass : '']"
-            aria-hidden="true"
-          />
-          <span class="hidden truncate @[520px]:inline">
-            {{ option.label }}
-          </span>
-          <span
-            v-if="subjectTypeCounts[option.id] > 0"
-            class="text-[10px] shrink-0 tabular-nums"
-            :class="subjectType === option.id ? 'text-neutral-500 dark:text-neutral-400' : 'opacity-70'"
+          <button
+            v-for="option in row"
+            :key="option.id"
+            type="button"
+            class="text-[11px] font-medium px-0.75 py-1 border-0 rounded-md flex flex-auto gap-0.5 min-w-0 cursor-pointer transition-colors items-center justify-center @[480px]:px-1.5 @[480px]:gap-1"
+            :class="subjectType === option.id
+              ? 'bg-white text-neutral-900 shadow-xs dark:bg-neutral-800 dark:text-neutral-50'
+              : 'bg-transparent text-neutral-500 hover:text-neutral-800 dark:text-neutral-400 dark:hover:text-neutral-200'"
+            :title="`${option.title} (${subjectTypeCounts[option.id]})`"
+            :aria-label="`${option.title} (${subjectTypeCounts[option.id]})`"
+            :aria-pressed="subjectType === option.id"
+            @click="emit('update:subjectType', option.id)"
           >
-            {{ subjectTypeCounts[option.id] }}
-          </span>
-        </button>
+            <span
+              class="text-[11px] shrink-0"
+              :class="[option.icon, subjectType === option.id ? option.iconClass : '']"
+              aria-hidden="true"
+            />
+            <span class="hidden truncate @[480px]:inline">
+              {{ option.label }}
+            </span>
+            <span
+              v-if="subjectTypeCounts[option.id] > 0"
+              class="text-[10px] shrink-0 tabular-nums"
+              :class="subjectType === option.id ? 'text-neutral-500 dark:text-neutral-400' : 'opacity-70'"
+            >
+              {{ subjectTypeCounts[option.id] }}
+            </span>
+          </button>
+        </div>
       </div>
     </div>
   </header>
