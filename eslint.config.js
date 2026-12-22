@@ -16,4 +16,16 @@ export default antfu(
       '**/*.css',
     ],
   },
+  {
+    files: ['package.json'],
+    rules: {
+      // electron-builder validates dependencies["electron-updater"] directly with semver and rejects `catalog:` specifiers
+      'pnpm/json-enforce-catalog': [
+        'error',
+        {
+          ignores: ['@types/vscode', 'electron-updater'],
+        },
+      ],
+    },
+  },
 )
