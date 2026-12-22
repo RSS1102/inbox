@@ -73,7 +73,7 @@ async function bootstrap(): Promise<void> {
   if (!db) {
     const userDataDir = app.getPath('userData')
     mkdirSync(userDataDir, { recursive: true })
-    db = new AppDatabase(join(userDataDir, 'refined-notifications.sqlite'))
+    db = new AppDatabase(join(userDataDir, 'inbox.sqlite'))
   }
 
   const database = db

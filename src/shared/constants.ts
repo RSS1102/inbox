@@ -1,7 +1,7 @@
 import type { AppSettings, NotificationReason, ReactionCounts } from './types'
 import { DEFAULT_REFINED_GITHUB_USERSCRIPT_SETTINGS } from './refined-github-userscript'
 
-export const APP_TITLE = 'Refined Notifications'
+export const APP_TITLE = 'Inbox'
 
 const DEFAULT_DEPENDENCY_BOT_LOGINS: string[] = [
   'renovate',

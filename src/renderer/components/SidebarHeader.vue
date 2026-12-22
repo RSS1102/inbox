@@ -2,6 +2,7 @@
 import type { SubjectTypeCounts } from '../../shared/filter'
 import type { AppSettings, AuthStatus, FilterTab, SubjectTypeFilter, SyncStatus } from '../../shared/types'
 import { computed, onBeforeUnmount, onMounted, shallowRef, useTemplateRef, watch } from 'vue'
+import { APP_TITLE } from '../../shared/constants'
 import { formatRateLimitResetLabel, formatResetCountdown, isRateLimitError } from '../../shared/rate-limit'
 import {
   estimateFilterButtonWidth,
@@ -355,7 +356,7 @@ defineExpose({ focusSearch })
           class="i-octicon-bell-16 text-sm text-neutral-500 shrink-0"
         />
         <span class="text-xs text-neutral-800 tracking-tight font-semibold truncate dark:text-neutral-100">
-          {{ authStatus.login ? authStatus.login : 'Notifications' }}
+          {{ authStatus.login ? authStatus.login : APP_TITLE }}
         </span>
         <span
           v-if="settings.dryRun"

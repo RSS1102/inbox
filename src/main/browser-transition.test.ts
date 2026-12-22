@@ -9,9 +9,9 @@ import {
   normalizeUrl,
 } from './browser-transition'
 
-const URL_A = 'https://github.com/antfu/github-notifications/issues/1'
-const URL_B = 'https://github.com/antfu/github-notifications/pull/2'
-const URL_C = 'https://github.com/antfu/github-notifications/discussions/3'
+const URL_A = 'https://github.com/antfu/inbox/issues/1'
+const URL_B = 'https://github.com/antfu/inbox/pull/2'
+const URL_C = 'https://github.com/antfu/inbox/discussions/3'
 
 describe('url comparison helpers', () => {
   it('normalizes canonical URLs and compares same-document URLs across hashes and http/https upgrades', () => {
@@ -24,7 +24,7 @@ describe('url comparison helpers', () => {
     expect(isSameUrl(URL_A, `${URL_A}#issuecomment-42`)).toBe(false)
 
     expect(isSameDocument(URL_A, `${URL_A}#issuecomment-42`)).toBe(true)
-    expect(isSameDocument('http://github.com/antfu/github-notifications/issues/1', URL_A)).toBe(true)
+    expect(isSameDocument('http://github.com/antfu/inbox/issues/1', URL_A)).toBe(true)
     expect(isSameDocument(URL_A, `${URL_A}?tab=files`)).toBe(false)
     expect(isSameDocument(URL_A, URL_B)).toBe(false)
     expect(isSameDocument('', URL_A)).toBe(false)
@@ -160,8 +160,8 @@ describe('browserTransitionController', () => {
 
   it('handles server redirects and remembers the requested URL until user browses away in-pane', () => {
     const controller = new BrowserTransitionController()
-    const issueUrl = 'https://github.com/antfu/github-notifications/issues/42'
-    const redirectedPrUrl = 'https://github.com/antfu/github-notifications/pull/42'
+    const issueUrl = 'https://github.com/antfu/inbox/issues/42'
+    const redirectedPrUrl = 'https://github.com/antfu/inbox/pull/42'
 
     controller.beginOpenUrl(issueUrl, '', false)
     controller.onDidStartNavigation(issueUrl, false, true)
@@ -172,11 +172,11 @@ describe('browserTransitionController', () => {
     expect(controller.beginOpenUrl(issueUrl, redirectedPrUrl, false)).toEqual({ kind: 'noop' })
 
     // User clicks a link inside the GitHub pane to navigate elsewhere
-    expect(controller.onDidNavigate('https://github.com/antfu/github-notifications/commits/main')).toBe(false)
+    expect(controller.onDidNavigate('https://github.com/antfu/inbox/commits/main')).toBe(false)
     expect(controller.isActive()).toBe(false)
 
     // Now clicking the notification again reloads it cleanly
-    expect(controller.beginOpenUrl(issueUrl, 'https://github.com/antfu/github-notifications/commits/main', false)).toEqual({
+    expect(controller.beginOpenUrl(issueUrl, 'https://github.com/antfu/inbox/commits/main', false)).toEqual({
       kind: 'load',
       url: issueUrl,
       generation: 2,

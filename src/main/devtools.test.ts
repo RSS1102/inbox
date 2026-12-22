@@ -205,7 +205,7 @@ describe('createContextMenuTemplate', () => {
     const openExternal = vi.fn()
 
     const httpTemplate = createContextMenuTemplate(
-      makeContextParams({ linkURL: 'https://github.com/antfu/github-notifications' }),
+      makeContextParams({ linkURL: 'https://github.com/antfu/inbox' }),
       {
         copyLink,
         openExternal,
@@ -219,8 +219,8 @@ describe('createContextMenuTemplate', () => {
     expect(openItem).toBeDefined()
     copyItem?.click?.(undefined as never, undefined, undefined as never)
     openItem?.click?.(undefined as never, undefined, undefined as never)
-    expect(copyLink).toHaveBeenCalledWith('https://github.com/antfu/github-notifications')
-    expect(openExternal).toHaveBeenCalledWith('https://github.com/antfu/github-notifications')
+    expect(copyLink).toHaveBeenCalledWith('https://github.com/antfu/inbox')
+    expect(openExternal).toHaveBeenCalledWith('https://github.com/antfu/inbox')
 
     const jsTemplate = createContextMenuTemplate(
       makeContextParams({ linkURL: 'javascript:alert(1)' }),

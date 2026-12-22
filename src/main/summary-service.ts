@@ -479,7 +479,7 @@ export class SummaryService {
           'Authorization': `Bearer ${token}`,
           'Accept': 'application/vnd.github+json',
           'Content-Type': 'application/json',
-          'User-Agent': 'refined-notifications',
+          'User-Agent': 'antfu-inbox',
         },
         body: JSON.stringify(request),
         signal: AbortSignal.timeout(SUMMARY_FETCH_TIMEOUT_MS),

@@ -1,12 +1,15 @@
 {
-  "name": "github-notifications",
+  "name": "inbox",
   "type": "module",
   "version": "0.1.0",
   "private": true,
   "packageManager": "pnpm@12.21.0",
-  "description": "Refined GitHub Notifications desktop manager built with Electron, Vue, UnoCSS, and forges",
-  "author": "Anthony Fu <anthonyfu117@hotmail.com>",
+  "description": "Desktop manager for GitHub Notifications built with Electron, Vue, UnoCSS, and forges",
+  "author": "Anthony Fu <https://github.com/antfu>",
   "license": "MIT",
+  "homepage": "https://github.com/antfu/inbox#readme",
+  "repository": "https://github.com/antfu/inbox",
+  "bugs": "https://github.com/antfu/inbox/issues",
   "main": "./out/main/index.js",
   "scripts": {
     "build": "electron-vite build",

@@ -1,5 +1,5 @@
-appId: me.antfu.github-notifications
-productName: Refined Notifications
+appId: me.antfu.inbox
+productName: Inbox
 directories:
   buildResources: build
   output: release
@@ -12,13 +12,25 @@ extraResources:
 mac:
   icon: build/icon.icns
   category: public.app-category.developer-tools
+  artifactName: ${productName}-${version}-${arch}.${ext}
   target:
-    - dmg
-    - zip
+    - target: dmg
+      arch:
+        - arm64
+        - x64
+    - target: zip
+      arch:
+        - arm64
+        - x64
   hardenedRuntime: true
 win:
   icon: build/icon.ico
 linux:
   icon: build/icon.png
 dmg:
-  artifactName: ${productName}-${version}-${arch}.${ext}
+  title: Inbox
+publish:
+  provider: github
+  owner: antfu
+  repo: inbox
+  releaseType: release
