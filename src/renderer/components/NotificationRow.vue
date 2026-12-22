@@ -289,7 +289,7 @@ function onContextMenu(event: MouseEvent): void {
     class="group px-4 py-2 border-b border-neutral-200/70 bg-[var(--row-bg)] flex gap-2.5 cursor-pointer transition-colors items-start relative focus-visible:outline-none dark:border-neutral-800/70 focus-visible:ring-2 focus-visible:ring-sky-500/70 focus-visible:ring-inset"
     :class="selected
       ? '[--row-bg:#e0f4fe] dark:[--row-bg:#0b2738]'
-      : '[--row-bg:#fff] dark:[--row-bg:#0d1117] hover:[--row-bg:#f7f7f7] focus-within:[--row-bg:#f7f7f7] dark:hover:[--row-bg:#1a1c1f] dark:focus-within:[--row-bg:#1a1c1f]'"
+      : '[--row-bg:#fff] dark:[--row-bg:var(--colors-neutral-950)] hover:[--row-bg:var(--colors-neutral-50)] focus-within:[--row-bg:var(--colors-neutral-50)] dark:hover:[--row-bg:var(--colors-neutral-900)] dark:focus-within:[--row-bg:var(--colors-neutral-900)]'"
     @mouseenter="onMouseEnter"
     @mouseleave="emit('hoverEnd', item.id)"
     @mousedown="emit('hoverCancel')"

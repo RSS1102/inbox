@@ -47,7 +47,7 @@ onMounted(() => {
     aria-labelledby="unsubscribe-confirm-title"
     @click.self="emit('cancel')"
   >
-    <div class="border panel-border rounded-xl bg-white flex flex-col max-w-md w-full shadow-2xl overflow-hidden dark:bg-[#161b22]">
+    <div class="border panel-border rounded-xl bg-white flex flex-col max-w-md w-full shadow-2xl overflow-hidden dark:bg-neutral-900">
       <div class="px-5 py-3.5 border-b panel-border flex items-center justify-between">
         <div class="flex gap-2 items-center">
           <span class="i-lucide-bell-off text-sm text-red-600 dark:text-red-400" aria-hidden="true" />
@@ -72,7 +72,7 @@ onMounted(() => {
       <div class="px-5 py-4 space-y-3">
         <div
           v-if="target.kind === 'thread'"
-          class="px-3 py-2.5 border panel-border rounded-lg bg-neutral-50/80 dark:bg-[#0d1117]"
+          class="px-3 py-2.5 border panel-border rounded-lg bg-neutral-50/80 dark:bg-neutral-950"
         >
           <div class="text-[11px] text-neutral-600 flex gap-1.5 items-center dark:text-neutral-400">
             <span class="truncate">{{ target.item.repoFullName }}</span>
@@ -85,7 +85,7 @@ onMounted(() => {
 
         <div
           v-else
-          class="px-3 py-2.5 border panel-border rounded-lg bg-neutral-50/80 dark:bg-[#0d1117]"
+          class="px-3 py-2.5 border panel-border rounded-lg bg-neutral-50/80 dark:bg-neutral-950"
         >
           <div class="text-xs text-neutral-900 font-semibold flex gap-1.5 items-center dark:text-neutral-100">
             <span class="i-octicon-repo-16 text-xs text-neutral-500 shrink-0 dark:text-neutral-400" aria-hidden="true" />
@@ -121,7 +121,7 @@ onMounted(() => {
         </p>
       </div>
 
-      <div class="px-5 py-3 border-t panel-border bg-neutral-50/70 flex gap-2 items-center justify-end dark:bg-[#0d1117]">
+      <div class="px-5 py-3 border-t panel-border bg-neutral-50/70 flex gap-2 items-center justify-end dark:bg-neutral-950">
         <button
           ref="cancelButtonRef"
           type="button"
@@ -132,7 +132,7 @@ onMounted(() => {
         </button>
         <button
           type="button"
-          class="text-xs text-white font-medium px-3 py-1.5 border-0 rounded-md bg-red-600 inline-flex gap-1.5 cursor-pointer transition-colors items-center focus-visible:outline-none hover:bg-red-700 focus-visible:ring-2 focus-visible:ring-red-500/70 focus-visible:ring-offset-1 dark:hover:bg-red-500 dark:focus-visible:ring-offset-[#0d1117]"
+          class="text-xs text-white font-medium px-3 py-1.5 border-0 rounded-md bg-red-600 inline-flex gap-1.5 cursor-pointer transition-colors items-center focus-visible:outline-none hover:bg-red-700 focus-visible:ring-2 focus-visible:ring-red-500/70 focus-visible:ring-offset-1 dark:hover:bg-red-500 dark:focus-visible:ring-offset-neutral-950"
           @click="emit('confirm')"
         >
           <span class="i-lucide-bell-off text-xs" aria-hidden="true" />

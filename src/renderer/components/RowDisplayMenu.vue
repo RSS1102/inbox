@@ -244,10 +244,10 @@ onBeforeUnmount(() => {
       ref="menuRef"
       role="menu"
       aria-label="Row display options"
-      class="mt-1.5 border border-neutral-200/90 rounded-xl bg-white max-w-[calc(100cqi-3rem)] w-[276px] ring-1 ring-black/5 shadow-black/10 shadow-xl right-0 top-full absolute z-30 overflow-hidden dark:border-neutral-700/70 dark:bg-[#161b22] dark:ring-white/6 dark:shadow-black/45"
+      class="mt-1.5 border border-neutral-200/90 rounded-xl bg-white max-w-[calc(100cqi-3rem)] w-[276px] ring-1 ring-black/5 shadow-black/10 shadow-xl right-0 top-full absolute z-30 overflow-hidden dark:border-neutral-700/70 dark:bg-neutral-900 dark:ring-white/6 dark:shadow-black/45"
       @keydown="onMenuKeyDown"
     >
-      <div class="px-3 py-2 border-b border-neutral-200/80 bg-neutral-50/70 flex gap-2 items-center justify-between dark:border-neutral-800 dark:bg-[#0d1117]/60">
+      <div class="px-3 py-2 border-b border-neutral-200/80 bg-neutral-50/70 flex gap-2 items-center justify-between dark:border-neutral-700/70 dark:bg-neutral-950/60">
         <span class="text-[11px] text-neutral-700 tracking-tight font-semibold dark:text-neutral-200">
           Row display
         </span>

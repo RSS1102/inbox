@@ -62,7 +62,7 @@ function toggle(): void {
       trackSizeClass,
       decorative
         ? ''
-        : 'cursor-pointer focus-visible:outline-none disabled:opacity-45 disabled:cursor-not-allowed focus-visible:ring-2 focus-visible:ring-sky-500/70 focus-visible:ring-offset-1 dark:focus-visible:ring-offset-[#161b22]',
+        : 'cursor-pointer focus-visible:outline-none disabled:opacity-45 disabled:cursor-not-allowed focus-visible:ring-2 focus-visible:ring-sky-500/70 focus-visible:ring-offset-1 dark:focus-visible:ring-offset-neutral-900',
       modelValue
         ? 'bg-sky-600 dark:bg-sky-500'
         : 'bg-neutral-300 dark:bg-neutral-700',

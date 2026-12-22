@@ -337,7 +337,7 @@ function formatRuleSummary(rule: CustomRule): string {
     class="p-6 bg-black/45 flex items-center inset-0 justify-center fixed z-50 backdrop-blur-xs"
     @click.self="emit('close')"
   >
-    <div class="border panel-border rounded-xl bg-white flex flex-col h-[min(640px,85vh)] max-h-full max-w-2xl w-full shadow-2xl overflow-hidden dark:bg-[#161b22]">
+    <div class="border panel-border rounded-xl bg-white flex flex-col h-[min(640px,85vh)] max-h-full max-w-2xl w-full shadow-2xl overflow-hidden dark:bg-neutral-900">
       <div class="px-5 py-3.5 border-b panel-border flex shrink-0 items-center justify-between">
         <div class="flex gap-2 items-center">
           <span class="i-lucide-sliders-horizontal text-sm text-neutral-600 dark:text-neutral-400" aria-hidden="true" />
@@ -359,7 +359,7 @@ function formatRuleSummary(rule: CustomRule): string {
       <div
         role="tablist"
         aria-label="Settings sections"
-        class="px-5 py-2 border-b panel-border bg-neutral-50/70 flex shrink-0 gap-1 dark:bg-[#0d1117]"
+        class="px-5 py-2 border-b panel-border bg-neutral-50/70 flex shrink-0 gap-1 dark:bg-neutral-950"
       >
         <button
           v-for="tab in [
@@ -405,7 +405,7 @@ function formatRuleSummary(rule: CustomRule): string {
 
             <div
               v-if="authStatus.configured"
-              class="text-xs mt-2.5 px-3 py-2 rounded-md bg-neutral-100 flex items-center justify-between dark:bg-neutral-900"
+              class="text-xs mt-2.5 px-3 py-2 rounded-md bg-neutral-100 flex items-center justify-between dark:bg-neutral-950"
             >
               <div class="flex gap-2 items-center">
                 <img
@@ -443,12 +443,12 @@ function formatRuleSummary(rule: CustomRule): string {
                 type="password"
                 aria-label="Optional manual classic token"
                 placeholder="Optional manual classic token (ghp_…)"
-                class="text-xs text-neutral-800 px-2.5 py-1.5 outline-none border panel-border rounded-md bg-white flex-1 dark:text-neutral-100 placeholder:text-neutral-500 focus:border-sky-500 dark:bg-neutral-900 focus-visible:ring-2 focus-visible:ring-sky-500/70 dark:placeholder:text-neutral-400"
+                class="text-xs text-neutral-800 px-2.5 py-1.5 outline-none border panel-border rounded-md bg-white flex-1 dark:text-neutral-100 placeholder:text-neutral-500 focus:border-sky-500 dark:bg-neutral-950 focus-visible:ring-2 focus-visible:ring-sky-500/70 dark:placeholder:text-neutral-400"
                 @keydown.enter="saveToken"
               >
               <button
                 type="button"
-                class="text-xs text-white font-medium px-3 py-1.5 border-0 rounded-md bg-neutral-900 cursor-pointer dark:text-neutral-900 focus-visible:outline-none dark:bg-neutral-100 disabled:opacity-40 hover:opacity-90 focus-visible:ring-2 focus-visible:ring-sky-500/70 focus-visible:ring-offset-1 dark:focus-visible:ring-offset-[#161b22]"
+                class="text-xs text-white font-medium px-3 py-1.5 border-0 rounded-md bg-neutral-900 cursor-pointer dark:text-neutral-900 focus-visible:outline-none dark:bg-neutral-100 disabled:opacity-40 hover:opacity-90 focus-visible:ring-2 focus-visible:ring-sky-500/70 focus-visible:ring-offset-1 dark:focus-visible:ring-offset-neutral-900"
                 :disabled="!tokenInput.trim()"
                 @click="saveToken"
               >
@@ -541,7 +541,7 @@ function formatRuleSummary(rule: CustomRule): string {
               <button
                 v-if="updateState.status === 'downloaded'"
                 type="button"
-                class="text-xs text-white font-medium px-3 py-1.25 border-0 rounded-md bg-emerald-700 inline-flex gap-1.5 cursor-pointer items-center focus-visible:outline-none dark:bg-emerald-600 hover:bg-emerald-600 focus-visible:ring-2 focus-visible:ring-sky-500/70 focus-visible:ring-offset-1 dark:hover:bg-emerald-500 dark:focus-visible:ring-offset-[#161b22]"
+                class="text-xs text-white font-medium px-3 py-1.25 border-0 rounded-md bg-emerald-700 inline-flex gap-1.5 cursor-pointer items-center focus-visible:outline-none dark:bg-emerald-600 hover:bg-emerald-600 focus-visible:ring-2 focus-visible:ring-sky-500/70 focus-visible:ring-offset-1 dark:hover:bg-emerald-500 dark:focus-visible:ring-offset-neutral-900"
                 @click="emit('installUpdate')"
               >
                 <span class="i-lucide-rotate-ccw text-xs" aria-hidden="true" />
@@ -552,7 +552,7 @@ function formatRuleSummary(rule: CustomRule): string {
                 <button
                   v-if="updateState.canAutoInstall"
                   type="button"
-                  class="text-xs text-white font-medium px-3 py-1.25 border-0 rounded-md bg-neutral-900 inline-flex gap-1.5 cursor-pointer items-center dark:text-neutral-900 focus-visible:outline-none dark:bg-neutral-100 hover:opacity-90 focus-visible:ring-2 focus-visible:ring-sky-500/70 focus-visible:ring-offset-1 dark:focus-visible:ring-offset-[#161b22]"
+                  class="text-xs text-white font-medium px-3 py-1.25 border-0 rounded-md bg-neutral-900 inline-flex gap-1.5 cursor-pointer items-center dark:text-neutral-900 focus-visible:outline-none dark:bg-neutral-100 hover:opacity-90 focus-visible:ring-2 focus-visible:ring-sky-500/70 focus-visible:ring-offset-1 dark:focus-visible:ring-offset-neutral-900"
                   @click="emit('downloadUpdate')"
                 >
                   <span class="i-lucide-download text-xs" aria-hidden="true" />
@@ -562,7 +562,7 @@ function formatRuleSummary(rule: CustomRule): string {
                 <button
                   v-else-if="updateState.downloadUrl"
                   type="button"
-                  class="text-xs text-white font-medium px-3 py-1.25 border-0 rounded-md bg-neutral-900 inline-flex gap-1.5 cursor-pointer items-center dark:text-neutral-900 focus-visible:outline-none dark:bg-neutral-100 hover:opacity-90 focus-visible:ring-2 focus-visible:ring-sky-500/70 focus-visible:ring-offset-1 dark:focus-visible:ring-offset-[#161b22]"
+                  class="text-xs text-white font-medium px-3 py-1.25 border-0 rounded-md bg-neutral-900 inline-flex gap-1.5 cursor-pointer items-center dark:text-neutral-900 focus-visible:outline-none dark:bg-neutral-100 hover:opacity-90 focus-visible:ring-2 focus-visible:ring-sky-500/70 focus-visible:ring-offset-1 dark:focus-visible:ring-offset-neutral-900"
                   @click="emit('openExternal', updateState.downloadUrl)"
                 >
                   <span class="i-lucide-download text-xs" aria-hidden="true" />
@@ -654,7 +654,7 @@ function formatRuleSummary(rule: CustomRule): string {
               <select
                 aria-label="Theme"
                 :value="settings.theme"
-                class="text-xs text-neutral-800 px-2.5 py-1 outline-none border panel-border rounded-md bg-white dark:text-neutral-100 focus:border-sky-500 dark:bg-neutral-900 focus-visible:ring-2 focus-visible:ring-sky-500/70"
+                class="text-xs text-neutral-800 px-2.5 py-1 outline-none border panel-border rounded-md bg-white dark:text-neutral-100 focus:border-sky-500 dark:bg-neutral-950 focus-visible:ring-2 focus-visible:ring-sky-500/70"
                 @change="emit('updateSettings', { theme: ($event.target as HTMLSelectElement).value as ThemeMode })"
               >
                 <option value="system">
@@ -832,7 +832,7 @@ function formatRuleSummary(rule: CustomRule): string {
         </div>
 
         <div v-else-if="activeSection === 'presets'" class="space-y-4">
-          <div class="px-3 py-2 border panel-border rounded-lg bg-neutral-50/80 flex gap-2 items-center dark:bg-[#0d1117]">
+          <div class="px-3 py-2 border panel-border rounded-lg bg-neutral-50/80 flex gap-2 items-center dark:bg-neutral-950">
             <span class="i-lucide-pin text-xs text-amber-600 shrink-0 dark:text-amber-400" aria-hidden="true" />
             <span class="text-xs text-neutral-600 dark:text-neutral-400">
               Pinned notifications always bypass all rules.
@@ -847,7 +847,7 @@ function formatRuleSummary(rule: CustomRule): string {
               </h3>
             </div>
 
-            <div class="border panel-border rounded-xl bg-white overflow-hidden divide-neutral-200/80 divide-y dark:bg-[#161b22] dark:divide-neutral-800/80">
+            <div class="border panel-border rounded-xl bg-white overflow-hidden divide-neutral-200/80 divide-y dark:bg-neutral-900 dark:divide-neutral-700/60">
               <div class="px-4 py-3 flex gap-4 items-center justify-between">
                 <label for="preset-closed-or-merged" class="flex-1 min-w-0 cursor-pointer">
                   <div class="text-xs text-neutral-900 font-medium dark:text-neutral-100">
@@ -885,7 +885,7 @@ function formatRuleSummary(rule: CustomRule): string {
 
                 <div
                   v-if="settings.presets.dependencyBots"
-                  class="mt-2.5 p-2.5 border panel-border rounded-lg bg-neutral-50/80 dark:bg-[#0d1117]"
+                  class="mt-2.5 p-2.5 border panel-border rounded-lg bg-neutral-50/80 dark:bg-neutral-950"
                 >
                   <div class="mb-1.5 flex gap-2 items-center justify-between">
                     <label
@@ -956,7 +956,7 @@ function formatRuleSummary(rule: CustomRule): string {
               </h3>
             </div>
 
-            <div class="border panel-border rounded-xl bg-white overflow-hidden divide-neutral-200/80 divide-y dark:bg-[#161b22] dark:divide-neutral-800/80">
+            <div class="border panel-border rounded-xl bg-white overflow-hidden divide-neutral-200/80 divide-y dark:bg-neutral-900 dark:divide-neutral-700/60">
               <div>
                 <div class="px-4 py-3 flex gap-4 items-center justify-between">
                   <label for="preset-ci-activity" class="flex-1 min-w-0 cursor-pointer">
@@ -976,7 +976,7 @@ function formatRuleSummary(rule: CustomRule): string {
                 </div>
 
                 <div
-                  class="px-4 pb-3 pt-2 border-t border-neutral-200/60 bg-neutral-50/55 transition-opacity duration-150 dark:border-neutral-800/70 dark:bg-[#0d1117]/60"
+                  class="px-4 pb-3 pt-2 border-t border-neutral-200/60 bg-neutral-50/55 transition-opacity duration-150 dark:border-neutral-700/60 dark:bg-neutral-950/60"
                   :class="settings.presets.ciActivity ? 'opacity-55' : 'opacity-100'"
                 >
                   <div class="mb-2 pl-3 flex gap-2 items-center justify-between">
@@ -991,7 +991,7 @@ function formatRuleSummary(rule: CustomRule): string {
                     </span>
                   </div>
 
-                  <div class="pl-3 border-neutral-200 border-l-2 divide-neutral-200/60 divide-y dark:border-neutral-700/80 dark:divide-neutral-800/70">
+                  <div class="pl-3 border-neutral-200 border-l-2 divide-neutral-200/60 divide-y dark:border-neutral-700/80 dark:divide-neutral-700/60">
                     <div class="pb-2.5 flex gap-4 items-center justify-between">
                       <label for="preset-cancelled-ci" class="flex-1 min-w-0 cursor-pointer">
                         <div class="text-xs text-neutral-800 font-medium dark:text-neutral-200">
@@ -1056,7 +1056,7 @@ function formatRuleSummary(rule: CustomRule): string {
               </h3>
             </div>
 
-            <div class="border panel-border rounded-xl bg-white overflow-hidden divide-neutral-200/80 divide-y dark:bg-[#161b22] dark:divide-neutral-800/80">
+            <div class="border panel-border rounded-xl bg-white overflow-hidden divide-neutral-200/80 divide-y dark:bg-neutral-900 dark:divide-neutral-700/60">
               <div class="px-4 py-3 flex gap-4 items-center justify-between">
                 <label for="preset-stale-review-ci" class="flex-1 min-w-0 cursor-pointer">
                   <div class="text-xs text-neutral-900 font-medium dark:text-neutral-100">
@@ -1078,7 +1078,7 @@ function formatRuleSummary(rule: CustomRule): string {
                       aria-label="Stale threshold in days"
                       :disabled="!settings.presets.staleReviewOrCi"
                       :value="settings.presets.staleDays"
-                      class="text-xs text-neutral-800 px-1.5 py-1 text-center outline-none border panel-border rounded-md bg-white w-13 tabular-nums dark:text-neutral-200 focus:border-sky-500 dark:bg-neutral-900 disabled:cursor-not-allowed focus-visible:ring-2 focus-visible:ring-sky-500/70"
+                      class="text-xs text-neutral-800 px-1.5 py-1 text-center outline-none border panel-border rounded-md bg-white w-13 tabular-nums dark:text-neutral-200 focus:border-sky-500 dark:bg-neutral-950 disabled:cursor-not-allowed focus-visible:ring-2 focus-visible:ring-sky-500/70"
                       @change="updatePreset('staleDays', Math.max(1, Math.min(90, Number(($event.target as HTMLInputElement).value) || 2)))"
                     >
                     <span class="text-[11.5px] text-neutral-500 dark:text-neutral-400">
@@ -1125,26 +1125,26 @@ function formatRuleSummary(rule: CustomRule): string {
                 type="text"
                 aria-label="Rule name"
                 placeholder="Rule name (required)"
-                class="text-xs text-neutral-800 px-2.5 py-1.5 outline-none border panel-border rounded bg-white col-span-2 dark:text-neutral-100 placeholder:text-neutral-500 focus:border-sky-500 dark:bg-neutral-900 focus-visible:ring-2 focus-visible:ring-sky-500/70 dark:placeholder:text-neutral-400"
+                class="text-xs text-neutral-800 px-2.5 py-1.5 outline-none border panel-border rounded bg-white col-span-2 dark:text-neutral-100 placeholder:text-neutral-500 focus:border-sky-500 dark:bg-neutral-950 focus-visible:ring-2 focus-visible:ring-sky-500/70 dark:placeholder:text-neutral-400"
               >
               <input
                 v-model="newRule.repoPattern"
                 type="text"
                 aria-label="Repository glob pattern"
                 placeholder="Repo glob (e.g. antfu/* or owner/repo)"
-                class="text-xs text-neutral-800 px-2.5 py-1.5 outline-none border panel-border rounded bg-white dark:text-neutral-100 placeholder:text-neutral-500 focus:border-sky-500 dark:bg-neutral-900 focus-visible:ring-2 focus-visible:ring-sky-500/70 dark:placeholder:text-neutral-400"
+                class="text-xs text-neutral-800 px-2.5 py-1.5 outline-none border panel-border rounded bg-white dark:text-neutral-100 placeholder:text-neutral-500 focus:border-sky-500 dark:bg-neutral-950 focus-visible:ring-2 focus-visible:ring-sky-500/70 dark:placeholder:text-neutral-400"
               >
               <input
                 v-model="newRule.titleRegex"
                 type="text"
                 aria-label="Title regular expression"
                 placeholder="Title regex (e.g. ^chore\\(release\\))"
-                class="text-xs text-neutral-800 px-2.5 py-1.5 outline-none border panel-border rounded bg-white dark:text-neutral-100 placeholder:text-neutral-500 focus:border-sky-500 dark:bg-neutral-900 focus-visible:ring-2 focus-visible:ring-sky-500/70 dark:placeholder:text-neutral-400"
+                class="text-xs text-neutral-800 px-2.5 py-1.5 outline-none border panel-border rounded bg-white dark:text-neutral-100 placeholder:text-neutral-500 focus:border-sky-500 dark:bg-neutral-950 focus-visible:ring-2 focus-visible:ring-sky-500/70 dark:placeholder:text-neutral-400"
               >
               <select
                 v-model="newRule.reason"
                 aria-label="Notification reason"
-                class="text-xs text-neutral-800 px-2 py-1.5 outline-none border panel-border rounded bg-white dark:text-neutral-100 focus:border-sky-500 dark:bg-neutral-900 focus-visible:ring-2 focus-visible:ring-sky-500/70"
+                class="text-xs text-neutral-800 px-2 py-1.5 outline-none border panel-border rounded bg-white dark:text-neutral-100 focus:border-sky-500 dark:bg-neutral-950 focus-visible:ring-2 focus-visible:ring-sky-500/70"
               >
                 <option value="">
                   Any reason
@@ -1156,7 +1156,7 @@ function formatRuleSummary(rule: CustomRule): string {
               <select
                 v-model="newRule.state"
                 aria-label="Subject state"
-                class="text-xs text-neutral-800 px-2 py-1.5 outline-none border panel-border rounded bg-white dark:text-neutral-100 focus:border-sky-500 dark:bg-neutral-900 focus-visible:ring-2 focus-visible:ring-sky-500/70"
+                class="text-xs text-neutral-800 px-2 py-1.5 outline-none border panel-border rounded bg-white dark:text-neutral-100 focus:border-sky-500 dark:bg-neutral-950 focus-visible:ring-2 focus-visible:ring-sky-500/70"
               >
                 <option value="">
                   Any state
@@ -1170,7 +1170,7 @@ function formatRuleSummary(rule: CustomRule): string {
                 type="text"
                 aria-label="Author pattern"
                 placeholder="Author pattern (e.g. *bot*)"
-                class="text-xs text-neutral-800 px-2.5 py-1.5 outline-none border panel-border rounded bg-white dark:text-neutral-100 placeholder:text-neutral-500 focus:border-sky-500 dark:bg-neutral-900 focus-visible:ring-2 focus-visible:ring-sky-500/70 dark:placeholder:text-neutral-400"
+                class="text-xs text-neutral-800 px-2.5 py-1.5 outline-none border panel-border rounded bg-white dark:text-neutral-100 placeholder:text-neutral-500 focus:border-sky-500 dark:bg-neutral-950 focus-visible:ring-2 focus-visible:ring-sky-500/70 dark:placeholder:text-neutral-400"
               >
               <input
                 v-model="newRule.olderThanDays"
@@ -1178,12 +1178,12 @@ function formatRuleSummary(rule: CustomRule): string {
                 min="1"
                 aria-label="Older than days"
                 placeholder="Older than N days"
-                class="text-xs text-neutral-800 px-2.5 py-1.5 outline-none border panel-border rounded bg-white dark:text-neutral-100 placeholder:text-neutral-500 focus:border-sky-500 dark:bg-neutral-900 focus-visible:ring-2 focus-visible:ring-sky-500/70 dark:placeholder:text-neutral-400"
+                class="text-xs text-neutral-800 px-2.5 py-1.5 outline-none border panel-border rounded bg-white dark:text-neutral-100 placeholder:text-neutral-500 focus:border-sky-500 dark:bg-neutral-950 focus-visible:ring-2 focus-visible:ring-sky-500/70 dark:placeholder:text-neutral-400"
               >
               <select
                 v-model="newRule.readState"
                 aria-label="Read state"
-                class="text-xs text-neutral-800 px-2 py-1.5 outline-none border panel-border rounded bg-white dark:text-neutral-100 focus:border-sky-500 dark:bg-neutral-900 focus-visible:ring-2 focus-visible:ring-sky-500/70"
+                class="text-xs text-neutral-800 px-2 py-1.5 outline-none border panel-border rounded bg-white dark:text-neutral-100 focus:border-sky-500 dark:bg-neutral-950 focus-visible:ring-2 focus-visible:ring-sky-500/70"
               >
                 <option value="any">
                   Read or unread
@@ -1198,7 +1198,7 @@ function formatRuleSummary(rule: CustomRule): string {
               <select
                 v-model="newRule.action"
                 aria-label="Rule action"
-                class="text-xs text-neutral-800 px-2 py-1.5 outline-none border panel-border rounded bg-white dark:text-neutral-100 focus:border-sky-500 dark:bg-neutral-900 focus-visible:ring-2 focus-visible:ring-sky-500/70"
+                class="text-xs text-neutral-800 px-2 py-1.5 outline-none border panel-border rounded bg-white dark:text-neutral-100 focus:border-sky-500 dark:bg-neutral-950 focus-visible:ring-2 focus-visible:ring-sky-500/70"
               >
                 <option value="markDone">
                   Action: Mark Done
@@ -1220,7 +1220,7 @@ function formatRuleSummary(rule: CustomRule): string {
 
               <button
                 type="button"
-                class="text-xs text-white font-medium px-3 py-1.5 border-0 rounded-md bg-neutral-900 cursor-pointer dark:text-neutral-900 focus-visible:outline-none dark:bg-neutral-100 disabled:opacity-40 hover:opacity-90 focus-visible:ring-2 focus-visible:ring-sky-500/70 focus-visible:ring-offset-1 dark:focus-visible:ring-offset-[#161b22]"
+                class="text-xs text-white font-medium px-3 py-1.5 border-0 rounded-md bg-neutral-900 cursor-pointer dark:text-neutral-900 focus-visible:outline-none dark:bg-neutral-100 disabled:opacity-40 hover:opacity-90 focus-visible:ring-2 focus-visible:ring-sky-500/70 focus-visible:ring-offset-1 dark:focus-visible:ring-offset-neutral-900"
                 :disabled="!newRule.name.trim()"
                 @click="addCustomRule"
               >

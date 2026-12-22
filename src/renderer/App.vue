@@ -304,9 +304,9 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div v-if="ready" class="bg-white flex h-screen w-screen overflow-hidden dark:bg-[#0d1117]">
+  <div v-if="ready" class="bg-white flex h-screen w-screen overflow-hidden dark:bg-neutral-950">
     <aside
-      class="border-r panel-border bg-white flex shrink-0 flex-col h-full relative dark:bg-[#0d1117]"
+      class="border-r panel-border bg-white flex shrink-0 flex-col h-full relative dark:bg-neutral-950"
       :style="{ width: `${sidebarWidth}px` }"
     >
       <SidebarHeader
@@ -391,7 +391,7 @@ onBeforeUnmount(() => {
     </aside>
 
     <main
-      class="bg-neutral-50 flex flex-1 flex-col min-w-0 dark:bg-[#090c10]"
+      class="bg-neutral-50 flex flex-1 flex-col min-w-0 dark:bg-neutral-950"
     >
       <BrowserToolbar
         :browser-state="browserState"

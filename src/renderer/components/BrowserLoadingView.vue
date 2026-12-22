@@ -66,7 +66,7 @@ const displayUrl = computed(() => props.loadError?.url || props.url || props.tar
 </script>
 
 <template>
-  <div class="bg-white h-full w-full overflow-hidden dark:bg-[#0d1117]">
+  <div class="bg-white h-full w-full overflow-hidden dark:bg-neutral-950">
     <div
       v-if="loadError"
       role="alert"
@@ -96,7 +96,7 @@ const displayUrl = computed(() => props.loadError?.url || props.url || props.tar
       <div class="mt-4 flex gap-2 items-center">
         <button
           type="button"
-          class="text-xs text-white font-medium px-3 py-1.5 border-0 rounded-md bg-sky-700 inline-flex gap-1.5 cursor-pointer transition-colors items-center focus-visible:outline-none dark:bg-sky-600 hover:bg-sky-600 focus-visible:ring-2 focus-visible:ring-sky-500/70 focus-visible:ring-offset-1 dark:hover:bg-sky-500 dark:focus-visible:ring-offset-[#0d1117]"
+          class="text-xs text-white font-medium px-3 py-1.5 border-0 rounded-md bg-sky-700 inline-flex gap-1.5 cursor-pointer transition-colors items-center focus-visible:outline-none dark:bg-sky-600 hover:bg-sky-600 focus-visible:ring-2 focus-visible:ring-sky-500/70 focus-visible:ring-offset-1 dark:hover:bg-sky-500 dark:focus-visible:ring-offset-neutral-950"
           @click="emit('retry')"
         >
           <span class="i-lucide-rotate-cw text-xs" aria-hidden="true" />

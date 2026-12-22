@@ -87,7 +87,7 @@ export class WindowManager {
       trafficLightPosition: process.platform === 'darwin'
         ? { x: 14, y: 12 }
         : undefined,
-      backgroundColor: nativeTheme.shouldUseDarkColors ? '#0a0a0a' : '#ffffff',
+      backgroundColor: nativeTheme.shouldUseDarkColors ? '#0d1117' : '#ffffff',
       webPreferences: {
         preload: join(import.meta.dirname, '../preload/index.cjs'),
         contextIsolation: true,
@@ -155,7 +155,7 @@ export class WindowManager {
     nativeTheme.on('updated', () => {
       const resolved = this.getResolvedTheme()
       this.mainWindow.setBackgroundColor(resolved === 'dark'
-        ? '#0a0a0a'
+        ? '#0d1117'
         : '#ffffff')
       this.previewOverlay.setTheme(resolved)
       this.callbacks.onThemeResolved(resolved)

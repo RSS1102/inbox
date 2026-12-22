@@ -44,18 +44,18 @@ html.${LIGHTBOX_OPEN_CLASS} body {
 }
 
 .${LIGHTBOX_CLASS} {
-  --rgu-lightbox-bg: rgb(9 9 11 / 92%);
-  --rgu-lightbox-chrome-bg: rgb(9 9 11 / 74%);
-  --rgu-lightbox-footer-bg: rgb(9 9 11 / 58%);
-  --rgu-lightbox-fg: #fafafa;
+  --rgu-lightbox-bg: rgb(13 17 23 / 92%);
+  --rgu-lightbox-chrome-bg: rgb(13 17 23 / 74%);
+  --rgu-lightbox-footer-bg: rgb(13 17 23 / 58%);
+  --rgu-lightbox-fg: #f6f8fa;
   --rgu-lightbox-muted: rgb(255 255 255 / 72%);
   --rgu-lightbox-subtle: rgb(255 255 255 / 46%);
   --rgu-lightbox-border: rgb(255 255 255 / 10%);
   --rgu-lightbox-btn-bg: rgb(255 255 255 / 8%);
   --rgu-lightbox-btn-border: rgb(255 255 255 / 14%);
   --rgu-lightbox-btn-hover: rgb(255 255 255 / 16%);
-  --rgu-lightbox-nav-bg: rgb(24 24 27 / 84%);
-  --rgu-lightbox-nav-hover: rgb(39 39 42 / 96%);
+  --rgu-lightbox-nav-bg: rgb(22 27 34 / 84%);
+  --rgu-lightbox-nav-hover: rgb(33 38 45 / 96%);
   --rgu-lightbox-img-outline: rgb(255 255 255 / 12%);
   --rgu-lightbox-shadow: 0 24px 64px rgb(0 0 0 / 65%);
 

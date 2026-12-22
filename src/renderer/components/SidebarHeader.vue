@@ -394,7 +394,7 @@ defineExpose({ focusSearch })
 </script>
 
 <template>
-  <header ref="headerRef" class="border-b panel-border bg-neutral-50/70 @container shrink-0 dark:bg-[#0d1117]">
+  <header ref="headerRef" class="border-b panel-border bg-neutral-50/70 @container shrink-0 dark:bg-neutral-950">
     <div
       class="app-drag pr-2.5 flex gap-2 h-[38px] select-none items-center justify-between"
       :class="hasTrafficLights ? 'pl-[88px]' : 'pl-4'"

@@ -14,7 +14,7 @@ function isSameExtensionUrl(url: string, extensionId: string): boolean {
 }
 
 function getOptionsBackgroundColor(): string {
-  return nativeTheme.shouldUseDarkColors ? '#1e1e1e' : '#ffffff'
+  return nativeTheme.shouldUseDarkColors ? '#0d1117' : '#ffffff'
 }
 
 function createOptionsWebPreferences(): Electron.WebPreferences {

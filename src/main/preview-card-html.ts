@@ -313,22 +313,22 @@ export function buildPreviewOverlayHtml(): string {
 <style>
   :root {
     --card-bg: #ffffff;
-    --card-border: rgba(24, 24, 27, 0.11);
+    --card-border: rgba(22, 27, 34, 0.12);
     --card-shadow: ${lightShadow};
-    --text-primary: #171717;
-    --text-secondary: #525252;
-    --text-muted: #636363;
-    --divider: rgba(24, 24, 27, 0.08);
-    --pill-bg: rgba(115, 115, 115, 0.1);
-    --avatar-ring: rgba(0, 0, 0, 0.1);
-    --role-border: rgba(24, 24, 27, 0.18);
-    --role-text: #525252;
+    --text-primary: #161b22;
+    --text-secondary: #424a53;
+    --text-muted: #59636e;
+    --divider: rgba(22, 27, 34, 0.08);
+    --pill-bg: rgba(89, 99, 110, 0.1);
+    --avatar-ring: rgba(22, 27, 34, 0.1);
+    --role-border: rgba(22, 27, 34, 0.18);
+    --role-text: #424a53;
     --diff-add: #047857;
     --diff-del: #b91c1c;
-    --comment-bg: rgba(24, 24, 27, 0.03);
-    --comment-border: rgba(24, 24, 27, 0.14);
-    --skeleton-base: rgba(115, 115, 115, 0.12);
-    --skeleton-shine: rgba(115, 115, 115, 0.22);
+    --comment-bg: rgba(22, 27, 34, 0.03);
+    --comment-border: rgba(22, 27, 34, 0.14);
+    --skeleton-base: rgba(89, 99, 110, 0.12);
+    --skeleton-shine: rgba(89, 99, 110, 0.22);
     --tone-emerald: #047857;
     --tone-emerald-bg: rgba(16, 185, 129, 0.12);
     --tone-teal: #0f766e;
@@ -355,27 +355,27 @@ export function buildPreviewOverlayHtml(): string {
     --tone-amber-bg: rgba(245, 158, 11, 0.12);
     --tone-yellow: #854d0e;
     --tone-yellow-bg: rgba(234, 179, 8, 0.14);
-    --tone-neutral: #525252;
-    --tone-neutral-bg: rgba(115, 115, 115, 0.12);
+    --tone-neutral: #424a53;
+    --tone-neutral-bg: rgba(89, 99, 110, 0.12);
   }
   html[data-theme="dark"] {
     --card-bg: #161b22;
-    --card-border: rgba(240, 246, 252, 0.12);
+    --card-border: rgba(246, 248, 250, 0.12);
     --card-shadow: ${darkShadow};
-    --text-primary: #f0f6fc;
-    --text-secondary: #b1bac4;
-    --text-muted: #9ca3af;
-    --divider: rgba(240, 246, 252, 0.08);
-    --pill-bg: rgba(139, 148, 158, 0.15);
-    --avatar-ring: rgba(255, 255, 255, 0.12);
-    --role-border: rgba(240, 246, 252, 0.18);
-    --role-text: #a3a3a3;
+    --text-primary: #f6f8fa;
+    --text-secondary: #cfd7df;
+    --text-muted: #959da5;
+    --divider: rgba(246, 248, 250, 0.08);
+    --pill-bg: rgba(149, 157, 165, 0.15);
+    --avatar-ring: rgba(246, 248, 250, 0.12);
+    --role-border: rgba(246, 248, 250, 0.18);
+    --role-text: #959da5;
     --diff-add: #34d399;
     --diff-del: #f87171;
-    --comment-bg: rgba(240, 246, 252, 0.04);
-    --comment-border: rgba(240, 246, 252, 0.16);
-    --skeleton-base: rgba(139, 148, 158, 0.14);
-    --skeleton-shine: rgba(139, 148, 158, 0.28);
+    --comment-bg: rgba(246, 248, 250, 0.04);
+    --comment-border: rgba(246, 248, 250, 0.16);
+    --skeleton-base: rgba(149, 157, 165, 0.14);
+    --skeleton-shine: rgba(149, 157, 165, 0.28);
     --tone-emerald: #6ee7b7;
     --tone-emerald-bg: rgba(16, 185, 129, 0.14);
     --tone-teal: #5eead4;
@@ -402,8 +402,8 @@ export function buildPreviewOverlayHtml(): string {
     --tone-amber-bg: rgba(245, 158, 11, 0.14);
     --tone-yellow: #fde047;
     --tone-yellow-bg: rgba(234, 179, 8, 0.14);
-    --tone-neutral: #d4d4d4;
-    --tone-neutral-bg: rgba(115, 115, 115, 0.16);
+    --tone-neutral: #cfd7df;
+    --tone-neutral-bg: rgba(149, 157, 165, 0.16);
   }
   * { box-sizing: border-box; }
   html, body {

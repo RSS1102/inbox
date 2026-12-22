@@ -33,12 +33,12 @@ body,
 }
 
 ::-webkit-scrollbar-thumb {
-  background: rgba(128, 128, 128, 0.25);
+  background: rgb(149 157 165 / 0.28);
   border-radius: 9999px;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: rgba(128, 128, 128, 0.45);
+  background: rgb(149 157 165 / 0.48);
 }
 
 @keyframes browser-progress-indeterminate {
