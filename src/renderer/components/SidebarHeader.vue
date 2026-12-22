@@ -2,7 +2,7 @@
 import type { SubjectTypeCounts } from '../../shared/filter'
 import type { AppSettings, AuthStatus, FilterTab, SubjectTypeFilter, SyncStatus } from '../../shared/types'
 import { computed, onBeforeUnmount, shallowRef, useTemplateRef, watch } from 'vue'
-import { formatRateLimitResetLabel, isRateLimitError } from '../../shared/rate-limit'
+import { formatRateLimitResetLabel, formatResetCountdown, isRateLimitError } from '../../shared/rate-limit'
 import { NOTIFICATION_CATEGORIES } from '../utils/categories'
 
 interface TabCounts {
@@ -212,6 +212,8 @@ watch(
 
 onBeforeUnmount(clearCountdownTimer)
 
+const hasSyncError = computed(() => !isSyncActive.value && Boolean(props.syncStatus.error))
+
 const isRateLimited = computed(() => activeResetAt.value !== null || isRateLimitError(props.syncStatus.error))
 
 const resetCountdownLabel = computed(() => {
@@ -220,13 +222,38 @@ const resetCountdownLabel = computed(() => {
     : ''
 })
 
+const compactResetCountdown = computed(() => {
+  if (activeResetAt.value === null)
+    return ''
+  const countdown = formatResetCountdown(activeResetAt.value, now.value)
+  return countdown === 'now'
+    ? 'Soon'
+    : countdown
+})
+
+const inlineErrorLabel = computed(() => {
+  if (isRateLimited.value)
+    return 'Rate limited'
+  return props.syncStatus.error?.trim() || 'Sync error'
+})
+
 const errorTooltip = computed(() => {
   const error = props.syncStatus.error
   if (!error)
     return ''
-  if (activeResetAt.value !== null)
-    return `${error} (Resets at ${new Date(activeResetAt.value).toLocaleTimeString()})`
+  if (activeResetAt.value !== null && resetCountdownLabel.value) {
+    const resetTime = new Date(activeResetAt.value).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })
+    return `Rate limited by GitHub · ${resetCountdownLabel.value} (resets at ${resetTime})`
+  }
   return error
+})
+
+const syncButtonTooltip = computed(() => {
+  if (isSyncActive.value)
+    return syncStatusTooltip.value
+  if (hasSyncError.value)
+    return `${errorTooltip.value} · Click to retry (r)`
+  return 'Force refresh (r)'
 })
 
 function getTabTooltip(tab: FilterTabOption): string {
@@ -295,10 +322,24 @@ defineExpose({ focusSearch })
           {{ syncStatusText }}
         </span>
 
+        <span
+          v-else-if="hasSyncError"
+          class="text-[11px] text-red-600 mr-1 gap-1 max-w-[72px] hidden items-center tabular-nums dark:text-red-400 @[300px]:inline-flex @[360px]:max-w-[115px] @[420px]:max-w-[180px]"
+          :title="errorTooltip"
+        >
+          <span class="i-lucide-alert-circle text-xs shrink-0" aria-hidden="true" />
+          <template v-if="resetCountdownLabel">
+            <span class="truncate @[360px]:hidden">{{ compactResetCountdown }}</span>
+            <span class="hidden truncate @[360px]:inline">{{ resetCountdownLabel }}</span>
+          </template>
+          <span v-else class="truncate">{{ inlineErrorLabel }}</span>
+        </span>
+
         <button
           type="button"
           class="icon-btn"
-          :title="isSyncActive ? syncStatusTooltip : 'Force refresh (r)'"
+          :class="hasSyncError ? 'bg-red-500/10 text-red-600! hover:bg-red-500/15! hover:text-red-700! dark:text-red-400! dark:hover:bg-red-500/20! dark:hover:text-red-300!' : ''"
+          :title="syncButtonTooltip"
           :disabled="syncStatus.syncing || !authStatus.configured"
           @click="emit('sync')"
         >
@@ -441,22 +482,6 @@ defineExpose({ focusSearch })
           </span>
         </button>
       </div>
-    </div>
-
-    <div
-      v-if="syncStatus.error"
-      class="text-[11px] text-red-600 px-4 py-1.5 border-t border-red-500/20 bg-red-500/10 flex gap-1.5 items-center dark:text-red-400"
-      :title="errorTooltip"
-    >
-      <span class="i-lucide-alert-circle text-xs shrink-0" />
-      <template v-if="isRateLimited">
-        <span class="truncate">Rate limited by GitHub</span>
-        <template v-if="resetCountdownLabel">
-          <span class="opacity-60 shrink-0">·</span>
-          <span class="shrink-0 tabular-nums">{{ resetCountdownLabel }}</span>
-        </template>
-      </template>
-      <span v-else class="truncate">{{ syncStatus.error }}</span>
     </div>
   </header>
 </template>
