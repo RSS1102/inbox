@@ -2,9 +2,19 @@
 import type { BrowserBounds, BrowserPaneState, ThemeMode, WindowLayoutState } from '../shared/types'
 import { join } from 'node:path'
 import process from 'node:process'
-import { BrowserWindow, clipboard, Menu, nativeTheme, shell, WebContentsView } from 'electron'
+import { BrowserWindow, clipboard, Menu, nativeTheme, session, shell, WebContentsView } from 'electron'
 import { MINIMAL_GITHUB_CSS } from '../shared/constants'
 import { isGitHubUrl } from '../shared/url'
+import {
+  decideNavigation,
+  decideWindowOpen,
+  GITHUB_PARTITION,
+  isAllowedPopupUrl,
+  isGitHubAuthUrl,
+  resolveAuthFlowAfterCommit,
+  resolveAuthFlowOnRedirect,
+  sanitizeBrowserUserAgent,
+} from './browser-navigation'
 import { createContextMenuTemplate, matchDevToolsShortcut } from './devtools'
 
 const BROWSER_DEVTOOLS_TITLE = 'DevTools - GitHub Pane'
@@ -24,6 +34,7 @@ export class WindowManager {
   private injectMinimalCss: boolean
   private injectedCssKey: string | null = null
   private browserVisible = false
+  private authFlowActive = false
   private currentBounds: BrowserBounds = {
     x: 360,
     y: 38,
@@ -72,20 +83,11 @@ export class WindowManager {
       },
     })
 
+    const githubSession = session.fromPartition(GITHUB_PARTITION)
+    githubSession.setUserAgent(sanitizeBrowserUserAgent(githubSession.getUserAgent()))
+
     this.browserView = new WebContentsView({
-      webPreferences: {
-        partition: 'persist:github',
-        contextIsolation: true,
-        nodeIntegration: false,
-        sandbox: true,
-        devTools: true,
-        // macOS Electron cannot access system/iCloud passkeys for github.com and lacks
-        // Chromium Views WebAuthn dialogs; hiding PublicKeyCredential prevents GitHub's
-        // "partial passkey support" warning and infinite hang so it falls back to password + 2FA / GitHub Mobile.
-        disableBlinkFeatures: process.platform === 'darwin'
-          ? 'WebAuth'
-          : undefined,
-      },
+      webPreferences: this.createGitHubWebPreferences(),
     })
 
     this.mainWindow.contentView.addChildView(this.browserView)
@@ -139,21 +141,54 @@ export class WindowManager {
 
     this.attachContextMenu(wc, true)
 
-    wc.setWindowOpenHandler(({ url }) => {
-      if (isGitHubUrl(url)) {
-        void wc.loadURL(url)
+    wc.setWindowOpenHandler((details) => {
+      const { decision, nextAuthFlowActive } = decideWindowOpen(
+        details,
+        wc.getURL(),
+        this.authFlowActive,
+      )
+      this.authFlowActive = nextAuthFlowActive
+
+      if (decision.action === 'allow-popup')
+        return this.createAuthPopupResponse()
+
+      if (decision.action === 'load-in-pane') {
+        void wc.loadURL(decision.url, decision.options).catch(() => {})
+        return { action: 'deny' }
       }
-      else if (url.startsWith('http://') || url.startsWith('https://')) {
-        void shell.openExternal(url)
-      }
+
+      if (decision.action === 'open-external')
+        void shell.openExternal(decision.url)
+
       return { action: 'deny' }
     })
 
-    wc.on('will-navigate', (event, url) => {
-      if (!isGitHubUrl(url) && (url.startsWith('http://') || url.startsWith('https://'))) {
-        event.preventDefault()
-        void shell.openExternal(url)
+    wc.on('did-create-window', (childWindow) => {
+      this.configureAuthPopupWindow(childWindow)
+    })
+
+    wc.on('will-navigate', (details) => {
+      const { decision, nextAuthFlowActive } = decideNavigation(
+        details.url,
+        wc.getURL(),
+        this.authFlowActive,
+      )
+      this.authFlowActive = nextAuthFlowActive
+
+      if (decision === 'open-external') {
+        details.preventDefault()
+        void shell.openExternal(details.url)
       }
+    })
+
+    wc.on('will-redirect', (details) => {
+      if (!details.isMainFrame)
+        return
+      this.authFlowActive = resolveAuthFlowOnRedirect(
+        details.url,
+        wc.getURL(),
+        this.authFlowActive,
+      )
     })
 
     wc.on('did-start-loading', () => {
@@ -171,6 +206,7 @@ export class WindowManager {
     })
 
     wc.on('did-navigate', (_event, url) => {
+      this.authFlowActive = resolveAuthFlowAfterCommit(url)
       this.updateBrowserState({
         url,
         title: wc.getTitle(),
@@ -198,9 +234,73 @@ export class WindowManager {
     })
   }
 
-  private attachContextMenu(wc: Electron.WebContents, detachDevTools: boolean): void {
+  private createGitHubWebPreferences(): Electron.WebPreferences {
+    return {
+      partition: GITHUB_PARTITION,
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true,
+      devTools: true,
+      // macOS Electron cannot access system/iCloud passkeys for github.com and lacks
+      // Chromium Views WebAuthn dialogs; hiding PublicKeyCredential prevents GitHub's
+      // "partial passkey support" warning and infinite hang so it falls back to password + 2FA / GitHub Mobile.
+      disableBlinkFeatures: process.platform === 'darwin'
+        ? 'WebAuth'
+        : undefined,
+    }
+  }
+
+  private createAuthPopupResponse(): Electron.WindowOpenHandlerResponse {
+    return {
+      action: 'allow',
+      outlivesOpener: false,
+      overrideBrowserWindowOptions: {
+        parent: this.mainWindow,
+        width: 560,
+        height: 720,
+        minWidth: 420,
+        minHeight: 500,
+        autoHideMenuBar: true,
+        backgroundColor: nativeTheme.shouldUseDarkColors
+          ? '#0d1117'
+          : '#ffffff',
+        webPreferences: this.createGitHubWebPreferences(),
+      },
+    }
+  }
+
+  private configureAuthPopupWindow(childWindow: BrowserWindow): void {
+    const childWc = childWindow.webContents
+    this.attachContextMenu(childWc, false, childWindow)
+
+    childWc.setWindowOpenHandler(({ url }) => {
+      if (isAllowedPopupUrl(url))
+        return this.createAuthPopupResponse()
+      return { action: 'deny' }
+    })
+
+    childWc.on('did-create-window', (nestedWindow) => {
+      this.configureAuthPopupWindow(nestedWindow)
+    })
+
+    childWc.on('will-navigate', (details) => {
+      if (!isAllowedPopupUrl(details.url))
+        details.preventDefault()
+    })
+
+    childWc.on('will-redirect', (details) => {
+      if (details.isMainFrame && !isAllowedPopupUrl(details.url))
+        details.preventDefault()
+    })
+  }
+
+  private attachContextMenu(
+    wc: Electron.WebContents,
+    detachDevTools: boolean,
+    hostWindow: BrowserWindow = this.mainWindow,
+  ): void {
     wc.on('context-menu', (_event, params) => {
-      if (wc.isDestroyed() || this.mainWindow.isDestroyed())
+      if (wc.isDestroyed() || hostWindow.isDestroyed())
         return
       const template = createContextMenuTemplate(params, {
         copyLink: url => clipboard.writeText(url),
@@ -217,7 +317,7 @@ export class WindowManager {
             wc.devToolsWebContents.focus()
         },
       })
-      Menu.buildFromTemplate(template).popup({ window: this.mainWindow })
+      Menu.buildFromTemplate(template).popup({ window: hostWindow })
     })
   }
 
@@ -274,7 +374,7 @@ export class WindowManager {
   private async applyMinimalCssIfEnabled(): Promise<void> {
     const wc = this.browserView.webContents
     const currentUrl = wc.getURL()
-    if (!isGitHubUrl(currentUrl))
+    if (!isGitHubUrl(currentUrl) || isGitHubAuthUrl(currentUrl))
       return
 
     if (this.injectedCssKey) {
@@ -329,6 +429,7 @@ export class WindowManager {
   async openUrl(url: string): Promise<void> {
     if (!url.startsWith('http://') && !url.startsWith('https://'))
       return
+    this.authFlowActive = resolveAuthFlowAfterCommit(url)
     this.updateBrowserState({ url, loading: true })
     await this.browserView.webContents.loadURL(url).catch(() => {})
   }
