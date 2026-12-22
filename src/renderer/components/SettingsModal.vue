@@ -9,7 +9,7 @@ import type {
   RuleAction,
   ThemeMode,
 } from '../../shared/types'
-import { computed, ref, shallowRef } from 'vue'
+import { computed, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
 import {
   areAllUserscriptFeaturesEnabled,
   isAnyUserscriptFeatureEnabled,
@@ -17,6 +17,7 @@ import {
   REFINED_GITHUB_USERSCRIPT_REPO_URL,
   setAllUserscriptFeatures,
 } from '../../shared/refined-github-userscript'
+import ToggleSwitch from './ToggleSwitch.vue'
 
 interface Props {
   settings: AppSettings
@@ -39,6 +40,33 @@ const emit = defineEmits<Emits>()
 const activeSection = shallowRef<'general' | 'userscript' | 'presets' | 'custom'>('general')
 const tokenInput = shallowRef('')
 const botLoginsDraft = shallowRef(props.settings.presets.dependencyBotLogins.join(', '))
+const botLoginsSaved = shallowRef(false)
+let botLoginsSavedTimer: ReturnType<typeof setTimeout> | null = null
+
+function parseBotLogins(raw: string): string[] {
+  return raw
+    .split(',')
+    .map(s => s.trim())
+    .filter(Boolean)
+}
+
+const botLoginsDirty = computed(() => {
+  const draft = parseBotLogins(botLoginsDraft.value)
+  const saved = props.settings.presets.dependencyBotLogins
+  return draft.length !== saved.length || draft.some((login, index) => login !== saved[index])
+})
+
+watch(
+  () => props.settings.presets.dependencyBotLogins,
+  (logins) => {
+    botLoginsDraft.value = logins.join(', ')
+  },
+)
+
+onBeforeUnmount(() => {
+  if (botLoginsSavedTimer)
+    clearTimeout(botLoginsSavedTimer)
+})
 
 const allUserscriptFeaturesEnabled = computed(() => {
   return areAllUserscriptFeaturesEnabled(props.settings.refinedGitHubUserscript)
@@ -128,11 +156,18 @@ function toggleAllUserscriptFeatures(enabled: boolean): void {
 }
 
 function saveBotLogins(): void {
-  const parsed = botLoginsDraft.value
-    .split(',')
-    .map(s => s.trim())
-    .filter(Boolean)
+  if (!botLoginsDirty.value)
+    return
+  const parsed = parseBotLogins(botLoginsDraft.value)
+  botLoginsDraft.value = parsed.join(', ')
   updatePreset('dependencyBotLogins', parsed)
+  botLoginsSaved.value = true
+  if (botLoginsSavedTimer)
+    clearTimeout(botLoginsSavedTimer)
+  botLoginsSavedTimer = setTimeout(() => {
+    botLoginsSaved.value = false
+    botLoginsSavedTimer = null
+  }, 1600)
 }
 
 function addCustomRule(): void {
@@ -502,150 +537,285 @@ function formatRuleSummary(rule: CustomRule): string {
           </div>
         </div>
 
-        <div v-else-if="activeSection === 'presets'" class="space-y-3">
-          <p class="text-xs text-neutral-500 m-0">
-            Rules adapted from <strong>antfu/refined-github-notifications</strong>. Pinned notifications always bypass every rule.
-          </p>
-
-          <label class="p-3.5 border panel-border rounded-lg flex cursor-pointer items-center justify-between">
-            <div>
-              <div class="text-xs font-medium">Closed or merged issues & PRs</div>
-              <div class="text-[11px] text-neutral-500">Dismiss closed or merged notifications unless unread with a direct <code>mention</code></div>
-            </div>
-            <input
-              type="checkbox"
-              :checked="settings.presets.closedOrMerged"
-              @change="updatePreset('closedOrMerged', ($event.target as HTMLInputElement).checked)"
-            >
-          </label>
-
-          <div class="p-3.5 border panel-border rounded-lg">
-            <label class="flex cursor-pointer items-center justify-between">
-              <div>
-                <div class="text-xs font-medium">Renovate / Dependabot dependency PRs</div>
-                <div class="text-[11px] text-neutral-500">Dismiss dependency update PRs when you haven't participated</div>
-              </div>
-              <input
-                type="checkbox"
-                :checked="settings.presets.dependencyBots"
-                @change="updatePreset('dependencyBots', ($event.target as HTMLInputElement).checked)"
-              >
-            </label>
-            <div class="mt-2.5 flex gap-2 items-center">
-              <input
-                v-model="botLoginsDraft"
-                type="text"
-                placeholder="Comma-separated bot logins"
-                class="text-[11.5px] px-2 py-1 border panel-border rounded bg-white flex-1 dark:bg-neutral-900"
-                @blur="saveBotLogins"
-                @keydown.enter="saveBotLogins"
-              >
-              <button
-                type="button"
-                class="text-[11px] px-2.5 py-1 border panel-border rounded bg-neutral-100 cursor-pointer dark:bg-neutral-800"
-                @click="saveBotLogins"
-              >
-                Save Bots
-              </button>
-            </div>
+        <div v-else-if="activeSection === 'presets'" class="space-y-4">
+          <div class="px-3 py-2 border panel-border rounded-lg bg-neutral-50/80 flex gap-2 items-center dark:bg-[#0d1117]">
+            <span class="i-lucide-pin text-xs text-amber-500 shrink-0 dark:text-amber-400" />
+            <span class="text-xs text-neutral-600 dark:text-neutral-400">
+              Pinned notifications always bypass all rules.
+            </span>
           </div>
 
-          <label class="p-3.5 border panel-border rounded-lg flex cursor-pointer items-center justify-between">
-            <div>
-              <div class="text-xs font-medium">New commits pushed to PR</div>
-              <div class="text-[11px] text-neutral-500">Dismiss silent commit pushes on subscribed PRs with no new comment</div>
+          <section class="space-y-1.5">
+            <div class="px-1 flex gap-1.5 items-center">
+              <span class="i-lucide-git-pull-request text-xs text-neutral-400 dark:text-neutral-500" />
+              <h3 class="text-[11px] text-neutral-500 tracking-wide font-semibold m-0 uppercase dark:text-neutral-400">
+                Issues & Pull Requests
+              </h3>
             </div>
-            <input
-              type="checkbox"
-              :checked="settings.presets.prCommitPushed"
-              @change="updatePreset('prCommitPushed', ($event.target as HTMLInputElement).checked)"
-            >
-          </label>
 
-          <label class="p-3.5 border panel-border rounded-lg flex cursor-pointer items-center justify-between">
-            <div>
-              <div class="text-xs font-medium">CI activity & workflow runs</div>
-              <div class="text-[11px] text-neutral-500">Dismiss <code>ci_activity</code> and GitHub Actions workflow run notifications</div>
-            </div>
-            <input
-              type="checkbox"
-              :checked="settings.presets.ciActivity"
-              @change="updatePreset('ciActivity', ($event.target as HTMLInputElement).checked)"
-            >
-          </label>
-
-          <label class="p-3.5 border panel-border rounded-lg flex cursor-pointer items-center justify-between">
-            <div>
-              <div class="text-xs font-medium">Cancelled CI workflow runs</div>
-              <div class="text-[11px] text-neutral-500">Dismiss <code>ci_activity</code> notifications matching "workflow run cancelled"</div>
-            </div>
-            <input
-              type="checkbox"
-              :checked="settings.presets.cancelledCi"
-              @change="updatePreset('cancelledCi', ($event.target as HTMLInputElement).checked)"
-            >
-          </label>
-
-          <label class="p-3.5 border panel-border rounded-lg flex cursor-pointer items-center justify-between">
-            <div>
-              <div class="text-xs font-medium">Outdated CI workflow runs</div>
-              <div class="text-[11px] text-neutral-500">Dismiss CI activity runs superseded by a newer run or newer commit on the same branch</div>
-            </div>
-            <input
-              type="checkbox"
-              :checked="settings.presets.outdatedCi"
-              @change="updatePreset('outdatedCi', ($event.target as HTMLInputElement).checked)"
-            >
-          </label>
-
-          <div class="p-3.5 border panel-border rounded-lg flex items-center justify-between">
-            <label class="flex flex-1 gap-3 cursor-pointer items-center">
-              <input
-                type="checkbox"
-                :checked="settings.presets.staleReviewOrCi"
-                @change="updatePreset('staleReviewOrCi', ($event.target as HTMLInputElement).checked)"
-              >
-              <div>
-                <div class="text-xs font-medium">Stale review requests & CI activity</div>
-                <div class="text-[11px] text-neutral-500">Dismiss older than configured days</div>
+            <div class="border panel-border rounded-xl bg-white overflow-hidden divide-neutral-200/80 divide-y dark:bg-[#161b22] dark:divide-neutral-800/80">
+              <div class="px-4 py-3 flex gap-4 items-center justify-between">
+                <label for="preset-closed-or-merged" class="flex-1 min-w-0 cursor-pointer">
+                  <div class="text-xs text-neutral-900 font-medium dark:text-neutral-100">
+                    Closed or merged
+                  </div>
+                  <div class="text-[11.5px] text-neutral-500 leading-snug mt-0.5 dark:text-neutral-400">
+                    Dismiss closed issues and merged or closed PRs (keeps unread direct @mentions).
+                  </div>
+                </label>
+                <ToggleSwitch
+                  id="preset-closed-or-merged"
+                  :model-value="settings.presets.closedOrMerged"
+                  aria-label="Closed or merged"
+                  @update:model-value="updatePreset('closedOrMerged', $event)"
+                />
               </div>
-            </label>
-            <div class="text-xs flex gap-1.5 items-center">
-              <input
-                type="number"
-                min="1"
-                max="90"
-                :value="settings.presets.staleDays"
-                class="text-xs px-2 py-1 text-center border panel-border rounded bg-white w-16 dark:bg-neutral-900"
-                @change="updatePreset('staleDays', Math.max(1, Number(($event.target as HTMLInputElement).value) || 2))"
-              >
-              <span class="text-neutral-500">days</span>
-            </div>
-          </div>
 
-          <label class="p-3.5 border panel-border rounded-lg flex cursor-pointer items-center justify-between">
-            <div>
-              <div class="text-xs font-medium">Older release tags</div>
-              <div class="text-[11px] text-neutral-500">Dismiss older release notifications when a newer semver release exists for the same repo or package</div>
-            </div>
-            <input
-              type="checkbox"
-              :checked="settings.presets.olderReleases"
-              @change="updatePreset('olderReleases', ($event.target as HTMLInputElement).checked)"
-            >
-          </label>
+              <div class="px-4 py-3">
+                <div class="flex gap-4 items-center justify-between">
+                  <label for="preset-dependency-bots" class="flex-1 min-w-0 cursor-pointer">
+                    <div class="text-xs text-neutral-900 font-medium dark:text-neutral-100">
+                      Dependency bot PRs
+                    </div>
+                    <div class="text-[11.5px] text-neutral-500 leading-snug mt-0.5 dark:text-neutral-400">
+                      Dismiss automated dependency PRs you haven't participated in.
+                    </div>
+                  </label>
+                  <ToggleSwitch
+                    id="preset-dependency-bots"
+                    :model-value="settings.presets.dependencyBots"
+                    aria-label="Dependency bot PRs"
+                    @update:model-value="updatePreset('dependencyBots', $event)"
+                  />
+                </div>
 
-          <label class="p-3.5 border panel-border rounded-lg flex cursor-pointer items-center justify-between">
-            <div>
-              <div class="text-xs font-medium">Stale or resolved deployment approvals</div>
-              <div class="text-[11px] text-neutral-500">Dismiss <code>approval_requested</code> notifications older than 24h or already approved/resolved</div>
+                <div
+                  v-if="settings.presets.dependencyBots"
+                  class="mt-2.5 p-2.5 border panel-border rounded-lg bg-neutral-50/80 dark:bg-[#0d1117]"
+                >
+                  <div class="mb-1.5 flex gap-2 items-center justify-between">
+                    <label
+                      for="preset-bot-logins"
+                      class="text-[11px] text-neutral-500 font-medium dark:text-neutral-400"
+                    >
+                      Matched bot logins
+                    </label>
+                    <span
+                      v-if="botLoginsSaved && !botLoginsDirty"
+                      class="text-[11px] text-emerald-600 font-medium inline-flex gap-1 items-center dark:text-emerald-400"
+                    >
+                      <span class="i-lucide-check text-xs" />
+                      <span>Saved</span>
+                    </span>
+                  </div>
+                  <div class="flex gap-2 items-center">
+                    <input
+                      id="preset-bot-logins"
+                      v-model="botLoginsDraft"
+                      type="text"
+                      placeholder="renovate, dependabot, …"
+                      class="text-[11.5px] text-neutral-800 px-2.5 py-1.25 outline-none border panel-border rounded-md bg-white flex-1 min-w-0 transition-colors dark:text-neutral-200 focus:border-sky-500 dark:bg-neutral-900"
+                      @blur="saveBotLogins"
+                      @keydown.enter="saveBotLogins"
+                    >
+                    <button
+                      type="button"
+                      class="text-[11px] font-medium px-2.5 py-1.25 border rounded-md shrink-0 transition-colors"
+                      :class="botLoginsDirty
+                        ? 'border-transparent bg-neutral-900 text-white cursor-pointer hover:opacity-90 dark:bg-neutral-100 dark:text-neutral-900'
+                        : 'panel-border bg-white text-neutral-400 cursor-default dark:bg-neutral-900 dark:text-neutral-500'"
+                      :disabled="!botLoginsDirty"
+                      @click="saveBotLogins"
+                    >
+                      Save
+                    </button>
+                  </div>
+                </div>
+              </div>
+
+              <div class="px-4 py-3 flex gap-4 items-center justify-between">
+                <label for="preset-pr-commit-pushed" class="flex-1 min-w-0 cursor-pointer">
+                  <div class="text-xs text-neutral-900 font-medium dark:text-neutral-100">
+                    Silent PR commits
+                  </div>
+                  <div class="text-[11.5px] text-neutral-500 leading-snug mt-0.5 dark:text-neutral-400">
+                    Dismiss notifications when new commits are pushed to a PR without a comment.
+                  </div>
+                </label>
+                <ToggleSwitch
+                  id="preset-pr-commit-pushed"
+                  :model-value="settings.presets.prCommitPushed"
+                  aria-label="Silent PR commits"
+                  @update:model-value="updatePreset('prCommitPushed', $event)"
+                />
+              </div>
             </div>
-            <input
-              type="checkbox"
-              :checked="settings.presets.staleOrResolvedApprovals"
-              @change="updatePreset('staleOrResolvedApprovals', ($event.target as HTMLInputElement).checked)"
-            >
-          </label>
+          </section>
+
+          <section class="space-y-1.5">
+            <div class="px-1 flex gap-1.5 items-center">
+              <span class="i-lucide-workflow text-xs text-neutral-400 dark:text-neutral-500" />
+              <h3 class="text-[11px] text-neutral-500 tracking-wide font-semibold m-0 uppercase dark:text-neutral-400">
+                CI & Deployments
+              </h3>
+            </div>
+
+            <div class="border panel-border rounded-xl bg-white overflow-hidden divide-neutral-200/80 divide-y dark:bg-[#161b22] dark:divide-neutral-800/80">
+              <div>
+                <div class="px-4 py-3 flex gap-4 items-center justify-between">
+                  <label for="preset-ci-activity" class="flex-1 min-w-0 cursor-pointer">
+                    <div class="text-xs text-neutral-900 font-medium dark:text-neutral-100">
+                      All CI workflow runs
+                    </div>
+                    <div class="text-[11.5px] text-neutral-500 leading-snug mt-0.5 dark:text-neutral-400">
+                      Dismiss all GitHub Actions workflow run notifications immediately.
+                    </div>
+                  </label>
+                  <ToggleSwitch
+                    id="preset-ci-activity"
+                    :model-value="settings.presets.ciActivity"
+                    aria-label="All CI workflow runs"
+                    @update:model-value="updatePreset('ciActivity', $event)"
+                  />
+                </div>
+
+                <div
+                  class="px-4 pb-3 pt-2 border-t border-neutral-200/60 bg-neutral-50/55 transition-opacity duration-150 dark:border-neutral-800/70 dark:bg-[#0d1117]/60"
+                  :class="settings.presets.ciActivity ? 'opacity-55' : 'opacity-100'"
+                >
+                  <div class="mb-2 pl-3 flex gap-2 items-center justify-between">
+                    <span class="text-[10.5px] text-neutral-500 tracking-wide font-medium uppercase dark:text-neutral-400">
+                      Fine-grained CI filters
+                    </span>
+                    <span
+                      v-if="settings.presets.ciActivity"
+                      class="text-[10.5px] text-neutral-500 font-medium px-1.75 py-0.25 border panel-border rounded-full bg-white dark:text-neutral-400 dark:bg-neutral-900"
+                    >
+                      Covered by All CI
+                    </span>
+                  </div>
+
+                  <div class="pl-3 border-neutral-200 border-l-2 divide-neutral-200/60 divide-y dark:border-neutral-700/80 dark:divide-neutral-800/70">
+                    <div class="pb-2.5 flex gap-4 items-center justify-between">
+                      <label for="preset-cancelled-ci" class="flex-1 min-w-0 cursor-pointer">
+                        <div class="text-xs text-neutral-800 font-medium dark:text-neutral-200">
+                          Cancelled runs
+                        </div>
+                        <div class="text-[11px] text-neutral-500 leading-snug mt-0.5 dark:text-neutral-400">
+                          Dismiss workflow runs that were cancelled before completing.
+                        </div>
+                      </label>
+                      <ToggleSwitch
+                        id="preset-cancelled-ci"
+                        :model-value="settings.presets.cancelledCi"
+                        aria-label="Cancelled runs"
+                        @update:model-value="updatePreset('cancelledCi', $event)"
+                      />
+                    </div>
+
+                    <div class="pt-2.5 flex gap-4 items-center justify-between">
+                      <label for="preset-outdated-ci" class="flex-1 min-w-0 cursor-pointer">
+                        <div class="text-xs text-neutral-800 font-medium dark:text-neutral-200">
+                          Outdated runs
+                        </div>
+                        <div class="text-[11px] text-neutral-500 leading-snug mt-0.5 dark:text-neutral-400">
+                          Dismiss runs superseded by a newer run or commit on the same branch.
+                        </div>
+                      </label>
+                      <ToggleSwitch
+                        id="preset-outdated-ci"
+                        :model-value="settings.presets.outdatedCi"
+                        aria-label="Outdated runs"
+                        @update:model-value="updatePreset('outdatedCi', $event)"
+                      />
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              <div class="px-4 py-3 flex gap-4 items-center justify-between">
+                <label for="preset-stale-approvals" class="flex-1 min-w-0 cursor-pointer">
+                  <div class="text-xs text-neutral-900 font-medium dark:text-neutral-100">
+                    Deployment approval requests
+                  </div>
+                  <div class="text-[11.5px] text-neutral-500 leading-snug mt-0.5 dark:text-neutral-400">
+                    Dismiss deployment approvals that are already approved or older than 24 hours.
+                  </div>
+                </label>
+                <ToggleSwitch
+                  id="preset-stale-approvals"
+                  :model-value="settings.presets.staleOrResolvedApprovals"
+                  aria-label="Deployment approval requests"
+                  @update:model-value="updatePreset('staleOrResolvedApprovals', $event)"
+                />
+              </div>
+            </div>
+          </section>
+
+          <section class="space-y-1.5">
+            <div class="px-1 flex gap-1.5 items-center">
+              <span class="i-lucide-clock text-xs text-neutral-400 dark:text-neutral-500" />
+              <h3 class="text-[11px] text-neutral-500 tracking-wide font-semibold m-0 uppercase dark:text-neutral-400">
+                Stale & Releases
+              </h3>
+            </div>
+
+            <div class="border panel-border rounded-xl bg-white overflow-hidden divide-neutral-200/80 divide-y dark:bg-[#161b22] dark:divide-neutral-800/80">
+              <div class="px-4 py-3 flex gap-4 items-center justify-between">
+                <label for="preset-stale-review-ci" class="flex-1 min-w-0 cursor-pointer">
+                  <div class="text-xs text-neutral-900 font-medium dark:text-neutral-100">
+                    Stale review & CI notifications
+                  </div>
+                  <div class="text-[11.5px] text-neutral-500 leading-snug mt-0.5 dark:text-neutral-400">
+                    Dismiss review requests and CI alerts older than the set number of days.
+                  </div>
+                </label>
+                <div class="flex shrink-0 gap-3 items-center">
+                  <div
+                    class="flex gap-1.5 transition-opacity items-center"
+                    :class="settings.presets.staleReviewOrCi ? 'opacity-100' : 'opacity-45'"
+                  >
+                    <input
+                      type="number"
+                      min="1"
+                      max="90"
+                      aria-label="Stale threshold in days"
+                      :disabled="!settings.presets.staleReviewOrCi"
+                      :value="settings.presets.staleDays"
+                      class="text-xs text-neutral-800 px-1.5 py-1 text-center outline-none border panel-border rounded-md bg-white w-13 tabular-nums dark:text-neutral-200 focus:border-sky-500 dark:bg-neutral-900 disabled:cursor-not-allowed"
+                      @change="updatePreset('staleDays', Math.max(1, Math.min(90, Number(($event.target as HTMLInputElement).value) || 2)))"
+                    >
+                    <span class="text-[11.5px] text-neutral-500 dark:text-neutral-400">
+                      {{ settings.presets.staleDays === 1 ? 'day' : 'days' }}
+                    </span>
+                  </div>
+                  <ToggleSwitch
+                    id="preset-stale-review-ci"
+                    :model-value="settings.presets.staleReviewOrCi"
+                    aria-label="Stale review and CI notifications"
+                    @update:model-value="updatePreset('staleReviewOrCi', $event)"
+                  />
+                </div>
+              </div>
+
+              <div class="px-4 py-3 flex gap-4 items-center justify-between">
+                <label for="preset-older-releases" class="flex-1 min-w-0 cursor-pointer">
+                  <div class="text-xs text-neutral-900 font-medium dark:text-neutral-100">
+                    Older release tags
+                  </div>
+                  <div class="text-[11.5px] text-neutral-500 leading-snug mt-0.5 dark:text-neutral-400">
+                    Keep only the latest release tag per repository or package and dismiss older tags.
+                  </div>
+                </label>
+                <ToggleSwitch
+                  id="preset-older-releases"
+                  :model-value="settings.presets.olderReleases"
+                  aria-label="Older release tags"
+                  @update:model-value="updatePreset('olderReleases', $event)"
+                />
+              </div>
+            </div>
+          </section>
         </div>
 
         <div v-else class="space-y-4">
