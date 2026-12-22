@@ -1,70 +1,83 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="96 96 832 832" fill="none">
   <defs>
+    <path
+      id="squircle-shape"
+      d="M 327.42 100 L 696.58 100 C 802.05 100 839.95 124.72 869.62 154.38 C 899.28 184.05 924 221.95 924 327.42 L 924 696.58 C 924 802.05 899.28 839.95 869.62 869.62 C 839.95 899.28 802.05 924 696.58 924 L 327.42 924 C 221.95 924 184.05 899.28 154.38 869.62 C 124.72 839.95 100 802.05 100 696.58 L 100 327.42 C 100 221.95 124.72 184.05 154.38 154.38 C 184.05 124.72 221.95 100 327.42 100 Z"
+    />
+    <path
+      id="tray-outer"
+      d="M 346 266 L 678 266 C 716 266 740 286 750 324 L 808 504 C 812 518 814 532 814 548 L 814 680 C 814 724 778 760 734 760 L 290 760 C 246 760 210 724 210 680 L 210 548 C 210 532 212 518 216 504 L 274 324 C 284 286 308 266 346 266 Z"
+    />
+    <path
+      id="tray-cavity"
+      d="M 354 294 L 670 294 C 698 294 716 308 724 336 L 780 518 L 780 650 L 244 650 L 244 518 L 300 336 C 308 308 326 294 354 294 Z"
+    />
     <linearGradient id="bg-grad" x1="512" y1="100" x2="512" y2="924" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#222a36" />
-      <stop offset="52%" stop-color="#141a23" />
-      <stop offset="100%" stop-color="#0b0f16" />
+      <stop offset="0%" stop-color="#20293d" />
+      <stop offset="46%" stop-color="#121826" />
+      <stop offset="100%" stop-color="#090d16" />
     </linearGradient>
-    <radialGradient id="dot-ambient-glow" cx="642" cy="356" r="280" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#388bfd" stop-opacity="0.28" />
-      <stop offset="55%" stop-color="#1f6feb" stop-opacity="0.08" />
-      <stop offset="100%" stop-color="#1f6feb" stop-opacity="0" />
+    <radialGradient id="bg-sapphire-aura" cx="512" cy="436" r="410" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#3b82f6" stop-opacity="0.30" />
+      <stop offset="50%" stop-color="#2563eb" stop-opacity="0.10" />
+      <stop offset="100%" stop-color="#1d4ed8" stop-opacity="0" />
     </radialGradient>
-    <linearGradient id="bell-grad" x1="502" y1="264" x2="502" y2="758" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#ffffff" />
-      <stop offset="65%" stop-color="#e8eef6" />
-      <stop offset="100%" stop-color="#cad4e2" />
+    <linearGradient id="tray-shell-grad" x1="512" y1="266" x2="512" y2="528" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#f6f9fd" />
+      <stop offset="100%" stop-color="#d2ddec" />
     </linearGradient>
-    <linearGradient id="dot-grad" x1="590" y1="292" x2="696" y2="424" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#79c0ff" />
-      <stop offset="48%" stop-color="#2f81f7" />
-      <stop offset="100%" stop-color="#1a56db" />
+    <linearGradient id="cavity-grad" x1="512" y1="294" x2="512" y2="640" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#061024" />
+      <stop offset="100%" stop-color="#17387a" />
+    </linearGradient>
+    <linearGradient id="card-back-grad" x1="512" y1="334" x2="512" y2="540" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#60a5fa" stop-opacity="0.80" />
+      <stop offset="100%" stop-color="#1e3a8a" stop-opacity="0.50" />
+    </linearGradient>
+    <linearGradient id="card-front-grad" x1="512" y1="382" x2="512" y2="632" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#e0f2fe" />
+      <stop offset="22%" stop-color="#7dd3fc" />
+      <stop offset="60%" stop-color="#3b82f6" />
+      <stop offset="100%" stop-color="#1d4ed8" />
+    </linearGradient>
+    <linearGradient id="front-wall-grad" x1="512" y1="516" x2="512" y2="760" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#ffffff" />
+      <stop offset="65%" stop-color="#e4ecf6" />
+      <stop offset="100%" stop-color="#c2d0e2" />
     </linearGradient>
     <clipPath id="squircle-clip">
-      <rect x="100" y="100" width="824" height="824" rx="186" />
+      <use href="#squircle-shape" />
     </clipPath>
-    <mask id="bell-cutout">
-      <rect x="0" y="0" width="1024" height="1024" fill="#ffffff" />
-      <circle cx="642" cy="356" r="102" fill="#000000" />
-    </mask>
+    <clipPath id="tray-outer-clip">
+      <use href="#tray-outer" />
+    </clipPath>
+    <clipPath id="tray-cavity-clip">
+      <use href="#tray-cavity" />
+    </clipPath>
   </defs>
 
-  <rect x="100" y="100" width="824" height="824" rx="186" fill="url(#bg-grad)" />
+  <use href="#squircle-shape" fill="url(#bg-grad)" />
   <g clip-path="url(#squircle-clip)">
-    <rect x="100" y="100" width="824" height="824" fill="url(#dot-ambient-glow)" />
+    <rect x="100" y="100" width="824" height="824" fill="url(#bg-sapphire-aura)" />
   </g>
-  <rect x="104" y="104" width="816" height="816" rx="182" stroke="#ffffff" stroke-opacity="0.14" stroke-width="8" />
+  <use href="#squircle-shape" stroke="#ffffff" stroke-opacity="0.16" stroke-width="10" clip-path="url(#squircle-clip)" />
 
-  <g mask="url(#bell-cutout)">
+  <use href="#tray-outer" fill="url(#tray-shell-grad)" />
+  <g clip-path="url(#tray-cavity-clip)">
+    <use href="#tray-cavity" fill="url(#cavity-grad)" />
     <path
-      fill="url(#bell-grad)"
-      d="M502 262
-         C484 262 470 276 470 294
-         V308
-         C390 323 340 392 340 480
-         V546
-         C340 584 326 614 301 633
-         C292 640 288 651 290 662
-         C293 674 304 682 316 682
-         H688
-         C700 682 711 674 714 662
-         C716 651 712 640 703 633
-         C678 614 664 584 664 546
-         V480
-         C664 392 614 323 534 308
-         V294
-         C534 276 520 262 502 262
-         Z"
+      d="M 358 334 L 666 334 C 682 334 694 344 698 360 L 724 540 L 300 540 L 326 360 C 330 344 342 334 358 334 Z"
+      fill="url(#card-back-grad)"
     />
     <path
-      fill="url(#bell-grad)"
-      d="M446 706
-         H558
-         C554 740 530 762 502 762
-         C474 762 450 740 446 706
-         Z"
+      d="M 314 382 L 710 382 C 728 382 741 394 745 412 L 764 636 L 260 636 L 279 412 C 283 394 296 382 314 382 Z"
+      fill="url(#card-front-grad)"
     />
   </g>
-
-  <circle cx="642" cy="356" r="78" fill="url(#dot-grad)" />
+  <g clip-path="url(#tray-outer-clip)">
+    <path
+      fill="url(#front-wall-grad)"
+      d="M 206 516 L 348 516 C 386 516 401 536 413 564 C 425 591 442 608 472 608 L 552 608 C 582 608 599 591 611 564 C 623 536 638 516 676 516 L 818 516 L 818 766 L 206 766 Z"
+    />
+  </g>
 </svg>
