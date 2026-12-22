@@ -11,6 +11,11 @@ export interface NotificationCategoryMeta {
   iconClass: string
 }
 
+export interface RepoBadgeColumn {
+  id: NotificationCategory
+  maxCount: number
+}
+
 export const NOTIFICATION_CATEGORIES: readonly NotificationCategoryMeta[] = [
   {
     id: 'prs',
@@ -72,7 +77,13 @@ export const NOTIFICATION_CATEGORIES: readonly NotificationCategoryMeta[] = [
     title: 'Commits & other notifications',
     singular: 'other',
     plural: 'others',
-    icon: 'i-octicon-kebab-horizontal-16',
+    icon: 'i-octicon-bell-16',
     iconClass: 'text-neutral-500 dark:text-neutral-400',
   },
 ]
+
+export const BADGE_CATEGORIES: readonly NotificationCategoryMeta[] = [...NOTIFICATION_CATEGORIES].reverse()
+
+export const NOTIFICATION_CATEGORIES_BY_ID: ReadonlyMap<NotificationCategory, NotificationCategoryMeta> = new Map(
+  NOTIFICATION_CATEGORIES.map(category => [category.id, category]),
+)

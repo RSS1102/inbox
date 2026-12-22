@@ -98,7 +98,7 @@ watch(() => props.selectedId, (nextId) => {
 </script>
 
 <template>
-  <div class="flex flex-1 flex-col min-h-0 overflow-hidden">
+  <div class="@container flex flex-1 flex-col min-h-0 overflow-hidden">
     <div
       ref="scrollRef"
       class="flex-1 min-h-0 [scrollbar-gutter:stable] overflow-y-auto"
