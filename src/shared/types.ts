@@ -205,6 +205,9 @@ export interface RepoGroup {
   repoOwnerAvatarUrl?: string
   items: NotificationItem[]
   unreadCount: number
+  prCount: number
+  issueCount: number
+  otherCount: number
 }
 
 export interface InitialStatePayload {

@@ -75,6 +75,40 @@ describe('filter & grouping helpers', () => {
     ])
     expect(groups[0]?.repoOwnerAvatarUrl).toBe('https://github.com/antfu.png?size=40')
     expect(groups[1]?.repoOwnerAvatarUrl).toBe('https://github.com/vitejs.png?size=40')
+    expect(groups[0]).toMatchObject({ prCount: 2, issueCount: 0, otherCount: 0 })
+    expect(groups[1]).toMatchObject({ prCount: 0, issueCount: 1, otherCount: 0 })
+  })
+
+  it('tracks prCount, issueCount, and otherCount per repository group', () => {
+    const items: NotificationItem[] = [
+      { ...sampleItems[0], id: 'p1', subjectKind: 'pull_request' },
+      { ...sampleItems[0], id: 'p2', subjectKind: 'pull_request' },
+      { ...sampleItems[0], id: 'i1', subjectKind: 'issue' },
+      { ...sampleItems[0], id: 'd1', subjectKind: 'discussion' },
+      { ...sampleItems[0], id: 'r1', subjectKind: 'release' },
+      { ...sampleItems[0], id: 'c1', subjectKind: 'commit' },
+      { ...sampleItems[0], id: 'cs1', subjectKind: 'check_suite' },
+      { ...sampleItems[0], id: 's1', subjectKind: 'security_alert' },
+      { ...sampleItems[0], id: 'o1', subjectKind: 'other' },
+      { ...sampleItems[1], id: 'v1', subjectKind: 'discussion' },
+    ]
+
+    const groups = groupNotificationsByRepo(items)
+    expect(groups).toHaveLength(2)
+    expect(groups[0]).toMatchObject({
+      repoFullName: 'antfu/unocss',
+      prCount: 2,
+      issueCount: 1,
+      otherCount: 6,
+    })
+    expect(groups[0]?.items).toHaveLength(9)
+    expect(groups[1]).toMatchObject({
+      repoFullName: 'vitejs/vite',
+      prCount: 0,
+      issueCount: 0,
+      otherCount: 1,
+    })
+    expect(groups[1]?.items).toHaveLength(1)
   })
 
   it('prefers explicit repo owner avatar URL and breaks group count ties by latest activity', () => {

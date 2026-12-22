@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import type { RepoGroup } from '../../shared/types'
 import { nextTick, onMounted, shallowRef, useTemplateRef, watch } from 'vue'
+import RepoCountBadge from './RepoCountBadge.vue'
 
 interface Props {
   groups: RepoGroup[]
@@ -84,14 +85,10 @@ onMounted(() => {
           </span>
         </div>
 
-        <span
-          class="text-[11px] leading-none font-medium px-2 py-1 text-center rounded-full shrink-0 min-w-6 tabular-nums"
-          :class="highlightedRepo === group.repoFullName
-            ? 'bg-neutral-300/75 text-neutral-900 dark:bg-neutral-700/90 dark:text-neutral-100'
-            : 'bg-neutral-200/70 text-neutral-700 dark:bg-neutral-800 dark:text-neutral-300'"
-        >
-          {{ group.items.length }}
-        </span>
+        <RepoCountBadge
+          :group="group"
+          :highlighted="highlightedRepo === group.repoFullName"
+        />
       </button>
     </div>
   </div>

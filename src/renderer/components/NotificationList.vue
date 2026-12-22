@@ -4,6 +4,7 @@ import type { AppSettings, NotificationItem, RepoGroup } from '../../shared/type
 import { computed, shallowRef, useTemplateRef, watch } from 'vue'
 import { useVirtualList } from '../composables/useVirtualList'
 import NotificationRow from './NotificationRow.vue'
+import RepoCountBadge from './RepoCountBadge.vue'
 import RepoList from './RepoList.vue'
 
 interface Props {
@@ -140,9 +141,7 @@ watch(() => props.selectedId, (nextId) => {
               </span>
             </button>
 
-            <span class="text-[11px] text-neutral-700 leading-none font-medium px-2 py-1 text-center rounded-full bg-neutral-200/80 shrink-0 min-w-6 tabular-nums dark:text-neutral-300 dark:bg-neutral-800">
-              {{ activeRepoGroup.items.length }}
-            </span>
+            <RepoCountBadge :group="activeRepoGroup" />
           </div>
         </div>
 

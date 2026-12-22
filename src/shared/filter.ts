@@ -187,6 +187,17 @@ export function resolveRepoAvatarUrl(repoOwner: string, avatarUrl?: string): str
     : undefined
 }
 
+function incrementGroupCounts(group: RepoGroup, item: NotificationItem): void {
+  if (item.unread)
+    group.unreadCount++
+  if (item.subjectKind === 'pull_request')
+    group.prCount++
+  else if (item.subjectKind === 'issue')
+    group.issueCount++
+  else
+    group.otherCount++
+}
+
 export function groupNotificationsByRepo(items: NotificationItem[]): RepoGroup[] {
   const groups = new Map<string, { group: RepoGroup, latestUpdatedAt: number }>()
 
@@ -202,6 +213,9 @@ export function groupNotificationsByRepo(items: NotificationItem[]): RepoGroup[]
           repoOwnerAvatarUrl: item.repoOwnerAvatarUrl,
           items: [],
           unreadCount: 0,
+          prCount: 0,
+          issueCount: 0,
+          otherCount: 0,
         },
         latestUpdatedAt: Number.NEGATIVE_INFINITY,
       }
@@ -210,8 +224,7 @@ export function groupNotificationsByRepo(items: NotificationItem[]): RepoGroup[]
     if (!entry.group.repoOwnerAvatarUrl && item.repoOwnerAvatarUrl)
       entry.group.repoOwnerAvatarUrl = item.repoOwnerAvatarUrl
     entry.group.items.push(item)
-    if (item.unread)
-      entry.group.unreadCount++
+    incrementGroupCounts(entry.group, item)
     const ts = getUpdatedAtMs(item)
     if (!Number.isNaN(ts) && ts > entry.latestUpdatedAt)
       entry.latestUpdatedAt = ts

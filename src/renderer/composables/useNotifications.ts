@@ -136,6 +136,9 @@ export function useNotifications() {
       repoOwnerAvatarUrl: resolveRepoAvatarUrl(fallbackItem.repoOwner, fallbackItem.repoOwnerAvatarUrl),
       items: [],
       unreadCount: 0,
+      prCount: 0,
+      issueCount: 0,
+      otherCount: 0,
     }
   })
 
