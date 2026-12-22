@@ -495,6 +495,18 @@ function formatRuleSummary(rule: CustomRule): string {
               <span class="text-neutral-500">days</span>
             </div>
           </div>
+
+          <label class="p-3.5 border panel-border rounded-lg flex cursor-pointer items-center justify-between">
+            <div>
+              <div class="text-xs font-medium">Older release tags</div>
+              <div class="text-[11px] text-neutral-500">Dismiss older release notifications when a newer semver release exists for the same repo or package</div>
+            </div>
+            <input
+              type="checkbox"
+              :checked="settings.presets.olderReleases"
+              @change="updatePreset('olderReleases', ($event.target as HTMLInputElement).checked)"
+            >
+          </label>
         </div>
 
         <div v-else class="space-y-4">

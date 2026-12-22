@@ -1330,4 +1330,256 @@ describe('syncService', () => {
     expect(markDone).toHaveBeenCalledTimes(2)
     expect(db.getDismissedLog().map(e => e.notificationId).sort()).toEqual(['par-2', 'par-3'])
   })
+
+  it('auto-dismisses older release tags across multi-page streaming sync in both arrival orders', async () => {
+    const makeRelease = (id: string, tag: string, updatedAt: string): NotificationItem => ({
+      id,
+      repoOwner: 'antfu',
+      repoName: 'eslint-config',
+      repoFullName: 'antfu/eslint-config',
+      title: tag,
+      reason: 'subscribed',
+      unread: true,
+      subjectKind: 'release',
+      subjectUrl: `https://github.com/antfu/eslint-config/releases/tag/${encodeURIComponent(tag)}`,
+      updatedAt,
+      pinned: false,
+    })
+
+    // Case 1: v0.9.2 on page 1, v0.9.1 & v0.9.0 on page 2
+    const db1 = makeDb()
+    const r2 = makeRelease('rel-092', 'v0.9.2', '2026-12-12T10:00:00.000Z')
+    const r1 = makeRelease('rel-091', 'v0.9.1', '2026-12-03T10:00:00.000Z')
+    const r0 = makeRelease('rel-090', 'v0.9.0', '2026-12-02T10:00:00.000Z')
+    const markDone1 = vi.fn().mockResolvedValue(undefined)
+    const gateway1: GitHubGateway = {
+      getViewer: vi.fn().mockResolvedValue({ login: 'antfu' }),
+      listAllNotifications: vi.fn().mockImplementation(async (options) => {
+        options?.onPage?.([r2], 1)
+        await Promise.resolve()
+        options?.onPage?.([r2, r1, r0], 2)
+        return {
+          items: [r2, r1, r0],
+          throttled: false,
+        }
+      }),
+      enrichThreads: vi.fn().mockResolvedValue(new Map()),
+      markRead: vi.fn().mockResolvedValue(undefined),
+      markDone: markDone1,
+      unsubscribe: vi.fn().mockResolvedValue(undefined),
+    }
+    const service1 = new SyncService(db1, {
+      onNotifications: vi.fn(),
+      onDismissed: vi.fn(),
+      onSyncStatus: vi.fn(),
+      onUnreadCount: vi.fn(),
+    })
+    service1.setGateway(gateway1)
+    await service1.sync(true)
+    service1.stopPolling()
+
+    expect(markDone1).toHaveBeenCalledTimes(2)
+    expect(db1.getNotifications().map(i => i.id)).toEqual(['rel-092'])
+    expect(db1.getDismissedLog().map(e => e.notificationId).sort()).toEqual(['rel-090', 'rel-091'])
+    expect(db1.getDismissedLog().every(e => e.ruleId === 'preset:older-releases')).toBe(true)
+
+    // Case 2: reverse order (v0.9.1 & v0.9.0 on page 1, v0.9.2 on page 2)
+    const db2 = makeDb()
+    const markDone2 = vi.fn().mockResolvedValue(undefined)
+    const gateway2: GitHubGateway = {
+      getViewer: vi.fn().mockResolvedValue({ login: 'antfu' }),
+      listAllNotifications: vi.fn().mockImplementation(async (options) => {
+        options?.onPage?.([r1, r0], 1)
+        await Promise.resolve()
+        options?.onPage?.([r1, r0, r2], 2)
+        return {
+          items: [r1, r0, r2],
+          throttled: false,
+        }
+      }),
+      enrichThreads: vi.fn().mockResolvedValue(new Map()),
+      markRead: vi.fn().mockResolvedValue(undefined),
+      markDone: markDone2,
+      unsubscribe: vi.fn().mockResolvedValue(undefined),
+    }
+    const service2 = new SyncService(db2, {
+      onNotifications: vi.fn(),
+      onDismissed: vi.fn(),
+      onSyncStatus: vi.fn(),
+      onUnreadCount: vi.fn(),
+    })
+    service2.setGateway(gateway2)
+    await service2.sync(true)
+    service2.stopPolling()
+
+    expect(markDone2).toHaveBeenCalledTimes(2)
+    expect(db2.getNotifications().map(i => i.id)).toEqual(['rel-092'])
+    expect(db2.getDismissedLog().map(e => e.notificationId).sort()).toEqual(['rel-090', 'rel-091'])
+  })
+
+  it('applies dryRun badges on superseded releases and updates them on reEvaluateDryRunBadges', async () => {
+    const db = makeDb()
+    db.saveSettings({
+      ...db.getSettings(),
+      dryRun: true,
+    })
+
+    const releases: NotificationItem[] = [
+      {
+        id: 'rel-2',
+        repoOwner: 'antfu',
+        repoName: 'eslint-config',
+        repoFullName: 'antfu/eslint-config',
+        title: 'v0.9.2',
+        reason: 'subscribed',
+        unread: true,
+        subjectKind: 'release',
+        subjectUrl: 'https://github.com/antfu/eslint-config/releases/tag/v0.9.2',
+        updatedAt: '2026-12-12T10:00:00.000Z',
+        pinned: false,
+      },
+      {
+        id: 'rel-1',
+        repoOwner: 'antfu',
+        repoName: 'eslint-config',
+        repoFullName: 'antfu/eslint-config',
+        title: 'v0.9.1',
+        reason: 'subscribed',
+        unread: true,
+        subjectKind: 'release',
+        subjectUrl: 'https://github.com/antfu/eslint-config/releases/tag/v0.9.1',
+        updatedAt: '2026-12-03T10:00:00.000Z',
+        pinned: false,
+      },
+      {
+        id: 'rel-0',
+        repoOwner: 'antfu',
+        repoName: 'eslint-config',
+        repoFullName: 'antfu/eslint-config',
+        title: 'v0.9.0',
+        reason: 'subscribed',
+        unread: true,
+        subjectKind: 'release',
+        subjectUrl: 'https://github.com/antfu/eslint-config/releases/tag/v0.9.0',
+        updatedAt: '2026-12-02T10:00:00.000Z',
+        pinned: false,
+      },
+    ]
+
+    db.setPinned('rel-1', true)
+
+    const markDone = vi.fn().mockResolvedValue(undefined)
+    const gateway: GitHubGateway = {
+      getViewer: vi.fn().mockResolvedValue({ login: 'antfu' }),
+      listAllNotifications: vi.fn().mockResolvedValue({
+        items: releases,
+        throttled: false,
+      }),
+      enrichThreads: vi.fn().mockResolvedValue(new Map()),
+      markRead: vi.fn().mockResolvedValue(undefined),
+      markDone,
+      unsubscribe: vi.fn().mockResolvedValue(undefined),
+    }
+
+    const service = new SyncService(db, {
+      onNotifications: vi.fn(),
+      onDismissed: vi.fn(),
+      onSyncStatus: vi.fn(),
+      onUnreadCount: vi.fn(),
+    })
+    service.setGateway(gateway)
+
+    await service.sync(true)
+    service.stopPolling()
+
+    expect(markDone).not.toHaveBeenCalled()
+    const afterSync = db.getNotifications()
+    expect(afterSync.find(i => i.id === 'rel-2')?.dryRunMatch).toBeUndefined()
+    expect(afterSync.find(i => i.id === 'rel-1')?.dryRunMatch).toBeUndefined()
+    expect(afterSync.find(i => i.id === 'rel-0')?.dryRunMatch).toEqual({
+      ruleId: 'preset:older-releases',
+      ruleName: 'Superseded by v0.9.2',
+      action: 'markDone',
+    })
+
+    // Disabling olderReleases clears the dryRun badge
+    const settings = db.getSettings()
+    db.saveSettings({
+      ...settings,
+      presets: { ...settings.presets, olderReleases: false },
+    })
+    service.reEvaluateDryRunBadges()
+    expect(db.getNotifications().find(i => i.id === 'rel-0')?.dryRunMatch).toBeUndefined()
+
+    // Re-enabling olderReleases restores the dryRun badge
+    db.saveSettings({
+      ...settings,
+      presets: { ...settings.presets, olderReleases: true },
+    })
+    service.reEvaluateDryRunBadges()
+    expect(db.getNotifications().find(i => i.id === 'rel-0')?.dryRunMatch?.ruleId).toBe('preset:older-releases')
+  })
+
+  it('auto-dismisses cached older releases when sync receives notModified', async () => {
+    const db = makeDb()
+    const cachedReleases: NotificationItem[] = [
+      {
+        id: 'c-old',
+        repoOwner: 'antfu',
+        repoName: 'eslint-config',
+        repoFullName: 'antfu/eslint-config',
+        title: 'v0.9.0',
+        reason: 'subscribed',
+        unread: true,
+        subjectKind: 'release',
+        subjectUrl: 'https://github.com/antfu/eslint-config/releases/tag/v0.9.0',
+        updatedAt: '2026-12-02T10:00:00.000Z',
+        pinned: false,
+      },
+      {
+        id: 'c-new',
+        repoOwner: 'antfu',
+        repoName: 'eslint-config',
+        repoFullName: 'antfu/eslint-config',
+        title: 'v0.9.2',
+        reason: 'subscribed',
+        unread: true,
+        subjectKind: 'release',
+        subjectUrl: 'https://github.com/antfu/eslint-config/releases/tag/v0.9.2',
+        updatedAt: '2026-12-12T10:00:00.000Z',
+        pinned: false,
+      },
+    ]
+    db.replaceNotifications(cachedReleases)
+
+    const markDone = vi.fn().mockResolvedValue(undefined)
+    const gateway: GitHubGateway = {
+      getViewer: vi.fn().mockResolvedValue({ login: 'antfu' }),
+      listAllNotifications: vi.fn().mockResolvedValue({
+        items: [],
+        throttled: false,
+        notModified: true,
+      }),
+      enrichThreads: vi.fn().mockResolvedValue(new Map()),
+      markRead: vi.fn().mockResolvedValue(undefined),
+      markDone,
+      unsubscribe: vi.fn().mockResolvedValue(undefined),
+    }
+
+    const service = new SyncService(db, {
+      onNotifications: vi.fn(),
+      onDismissed: vi.fn(),
+      onSyncStatus: vi.fn(),
+      onUnreadCount: vi.fn(),
+    })
+    service.setGateway(gateway)
+
+    await service.sync(false)
+    service.stopPolling()
+
+    expect(markDone).toHaveBeenCalledTimes(1)
+    expect(markDone).toHaveBeenCalledWith('c-old')
+    expect(db.getNotifications().map(i => i.id)).toEqual(['c-new'])
+    expect(db.getDismissedLog()[0]?.ruleId).toBe('preset:older-releases')
+  })
 })

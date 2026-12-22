@@ -26,6 +26,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
     cancelledCi: true,
     staleReviewOrCi: true,
     staleDays: 2,
+    olderReleases: true,
   },
 }
 

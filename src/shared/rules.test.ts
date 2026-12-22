@@ -1,7 +1,12 @@
 import type { AppSettings, CustomRule, NotificationItem } from './types'
 import { describe, expect, it } from 'vitest'
 import { DEFAULT_SETTINGS, MS_PER_DAY } from './constants'
-import { evaluateNotificationRules } from './rules'
+import {
+  compareSemver,
+  evaluateNotificationRules,
+  evaluateSupersededReleases,
+  parseReleaseTag,
+} from './rules'
 
 const NOW = Date.parse('2026-12-22T12:00:00.000Z')
 
@@ -308,5 +313,221 @@ describe('evaluateNotificationRules', () => {
       ruleName: 'Mute release-please',
       action: 'unsubscribe',
     })
+  })
+})
+
+function createReleaseItem(
+  id: string,
+  title: string,
+  overrides: Partial<NotificationItem> = {},
+): NotificationItem {
+  return createItem({
+    id,
+    title,
+    reason: 'subscribed',
+    subjectKind: 'release',
+    subjectNumber: undefined,
+    subjectUrl: `https://github.com/antfu/eslint-config/releases`,
+    ...overrides,
+  })
+}
+
+describe('parseReleaseTag & compareSemver', () => {
+  it('parses standard, prerelease, release-prefixed, and monorepo scoped tags', () => {
+    expect(parseReleaseTag('v0.9.2')).toEqual({
+      packageScope: '',
+      major: 0,
+      minor: 9,
+      patch: 2,
+      prerelease: [],
+      displayVersion: 'v0.9.2',
+    })
+    expect(parseReleaseTag('0.9.2')?.packageScope).toBe('')
+    expect(parseReleaseTag('v1.2.3-beta.1')).toMatchObject({
+      packageScope: '',
+      major: 1,
+      minor: 2,
+      patch: 3,
+      prerelease: ['beta', 1],
+    })
+    expect(parseReleaseTag('@scope/a@1.2.0')).toMatchObject({
+      packageScope: '@scope/a',
+      major: 1,
+      minor: 2,
+      patch: 0,
+    })
+    expect(parseReleaseTag('pkg-a-v1.2.0')).toMatchObject({
+      packageScope: 'pkg-a',
+      major: 1,
+      minor: 2,
+      patch: 0,
+    })
+    expect(parseReleaseTag('pkg-a/v1.2.0')).toMatchObject({
+      packageScope: 'pkg-a',
+      major: 1,
+      minor: 2,
+      patch: 0,
+    })
+    expect(parseReleaseTag('Release v1.2.3', true)).toMatchObject({
+      packageScope: '',
+      major: 1,
+      minor: 2,
+      patch: 3,
+    })
+    expect(parseReleaseTag('v1.2.3 - Big update', true)).toMatchObject({
+      packageScope: '',
+      major: 1,
+      minor: 2,
+      patch: 3,
+    })
+    expect(parseReleaseTag('Nightly build 2026-12-22', true)).toBeNull()
+    expect(parseReleaseTag('Migrating from v1.0.0 to v2.0.0', true)).toBeNull()
+  })
+
+  it('compares semver precedence accurately including numeric and prerelease identifiers', () => {
+    const v = (tag: string) => parseReleaseTag(tag)!
+    expect(compareSemver(v('v0.10.0'), v('v0.9.9'))).toBeGreaterThan(0)
+    expect(compareSemver(v('v0.9.2'), v('v0.9.1'))).toBeGreaterThan(0)
+    expect(compareSemver(v('v1.0.0'), v('v1.0.0-beta.2'))).toBeGreaterThan(0)
+    expect(compareSemver(v('v1.0.0-beta.10'), v('v1.0.0-beta.2'))).toBeGreaterThan(0)
+    expect(compareSemver(v('v1.0.0-alpha.1'), v('v1.0.0-alpha'))).toBeGreaterThan(0)
+    expect(compareSemver(v('v1.0.0-alpha'), v('v1.0.0-1'))).toBeGreaterThan(0)
+    expect(compareSemver(v('v1.0.0+build.1'), v('v1.0.0+build.2'))).toBe(0)
+  })
+})
+
+describe('evaluateSupersededReleases', () => {
+  it('dismisses older releases (v0.9.1, v0.9.0) while keeping latest (v0.9.2)', () => {
+    const items = [
+      createReleaseItem('r2', 'v0.9.2'),
+      createReleaseItem('r1', 'v0.9.1'),
+      createReleaseItem('r0', 'v0.9.0'),
+    ]
+
+    const matches = evaluateSupersededReleases(items, createSettings())
+    expect(Array.from(matches.keys()).sort()).toEqual(['r0', 'r1'])
+    expect(matches.get('r1')).toEqual({
+      ruleId: 'preset:older-releases',
+      ruleName: 'Superseded by v0.9.2',
+      action: 'markDone',
+    })
+    expect(matches.get('r0')).toEqual({
+      ruleId: 'preset:older-releases',
+      ruleName: 'Superseded by v0.9.2',
+      action: 'markDone',
+    })
+  })
+
+  it('orders multi-digit minor versions correctly (v0.10.0 > v0.9.2)', () => {
+    const items = [
+      createReleaseItem('r1', 'v0.9.2'),
+      createReleaseItem('r2', 'v0.10.0'),
+    ]
+
+    const matches = evaluateSupersededReleases(items, createSettings())
+    expect(Array.from(matches.keys())).toEqual(['r1'])
+    expect(matches.get('r1')?.ruleName).toBe('Superseded by v0.10.0')
+  })
+
+  it('groups monorepo package tags separately so unrelated packages do not dismiss each other', () => {
+    const items = [
+      createReleaseItem('a-new', '@scope/a@1.2.0'),
+      createReleaseItem('a-old', '@scope/a@1.1.0'),
+      createReleaseItem('b-only', '@scope/b@0.5.0'),
+      createReleaseItem('dash-a-new', 'pkg-a-v1.2.0'),
+      createReleaseItem('dash-a-old', 'pkg-a-v1.1.0'),
+      createReleaseItem('dash-b-only', 'pkg-b-v0.5.0'),
+      createReleaseItem('slash-a-new', 'pkg-c/v2.0.0'),
+      createReleaseItem('slash-a-old', 'pkg-c/v1.9.0'),
+      createReleaseItem('slash-b-only', 'pkg-d/v0.1.0'),
+    ]
+
+    const matches = evaluateSupersededReleases(items, createSettings())
+    expect(Array.from(matches.keys()).sort()).toEqual(['a-old', 'dash-a-old', 'slash-a-old'])
+  })
+
+  it('extracts canonical tag from subjectUrl when title differs from tag', () => {
+    const items = [
+      createReleaseItem('new', 'Autumn Update', {
+        subjectUrl: 'https://github.com/antfu/eslint-config/releases/tag/v1.2.0',
+      }),
+      createReleaseItem('old', 'Summer Update', {
+        subjectUrl: 'https://github.com/antfu/eslint-config/releases/tag/v1.1.0',
+      }),
+      createReleaseItem('scoped-new', 'Scoped Release A', {
+        subjectUrl: 'https://github.com/antfu/eslint-config/releases/tag/%40scope%2Fpkg%402.0.0',
+      }),
+      createReleaseItem('scoped-old', 'Scoped Release A Old', {
+        subjectUrl: 'https://github.com/antfu/eslint-config/releases/tag/%40scope%2Fpkg%401.9.0',
+      }),
+    ]
+
+    const matches = evaluateSupersededReleases(items, createSettings())
+    expect(Array.from(matches.keys()).sort()).toEqual(['old', 'scoped-old'])
+    expect(matches.get('old')?.ruleName).toBe('Superseded by v1.2.0')
+    expect(matches.get('scoped-old')?.ruleName).toBe('Superseded by 2.0.0')
+  })
+
+  it('keeps latest stable safe from newer prereleases while superseding older prereleases', () => {
+    const items = [
+      createReleaseItem('alpha2', 'v2.0.0-alpha.2'),
+      createReleaseItem('alpha1', 'v2.0.0-alpha.1'),
+      createReleaseItem('stable-latest', 'v1.9.0'),
+      createReleaseItem('stable-old', 'v1.8.0'),
+    ]
+
+    const matches = evaluateSupersededReleases(items, createSettings())
+    expect(Array.from(matches.keys()).sort()).toEqual(['alpha1', 'stable-old'])
+    expect(matches.get('alpha1')?.ruleName).toBe('Superseded by v2.0.0-alpha.2')
+    expect(matches.get('stable-old')?.ruleName).toBe('Superseded by v1.9.0')
+
+    // Once stable v2.0.0 ships, it supersedes both v2.0.0-alpha.2 and v1.9.0
+    const withStable2 = [
+      createReleaseItem('stable2', 'v2.0.0'),
+      ...items,
+    ]
+    const matches2 = evaluateSupersededReleases(withStable2, createSettings())
+    expect(Array.from(matches2.keys()).sort()).toEqual([
+      'alpha1',
+      'alpha2',
+      'stable-latest',
+      'stable-old',
+    ])
+    expect(matches2.get('alpha2')?.ruleName).toBe('Superseded by v2.0.0')
+    expect(matches2.get('stable-latest')?.ruleName).toBe('Superseded by v2.0.0')
+  })
+
+  it('respects pinned bypass while allowing a pinned newer release to supersede unpinned older releases', () => {
+    const items = [
+      createReleaseItem('latest-pinned', 'v0.9.2', { pinned: true }),
+      createReleaseItem('mid-pinned', 'v0.9.1', { pinned: true }),
+      createReleaseItem('old-unpinned', 'v0.9.0', { pinned: false }),
+    ]
+
+    const matches = evaluateSupersededReleases(items, createSettings())
+    expect(Array.from(matches.keys())).toEqual(['old-unpinned'])
+    expect(matches.get('old-unpinned')?.ruleName).toBe('Superseded by v0.9.2')
+  })
+
+  it('ignores non-release items, different repos, non-semver releases, and disabled settings', () => {
+    const items = [
+      createReleaseItem('r-other-repo', 'v0.9.2', { repoFullName: 'antfu/unocss', repoName: 'unocss' }),
+      createReleaseItem('r-main', 'v0.9.1'),
+      createReleaseItem('r-non-semver-1', 'Autumn Release'),
+      createReleaseItem('r-non-semver-2', 'Nightly build 2026-12-22'),
+      createItem({ id: 'issue-old', title: 'v0.9.0', subjectKind: 'issue' }),
+      createItem({ id: 'issue-new', title: 'v0.9.9', subjectKind: 'issue' }),
+    ]
+
+    expect(evaluateSupersededReleases(items, createSettings()).size).toBe(0)
+
+    const comparable = [
+      createReleaseItem('r2', 'v0.9.2'),
+      createReleaseItem('r1', 'v0.9.1'),
+    ]
+    expect(evaluateSupersededReleases(comparable, createSettings({ autoDismissEnabled: false })).size).toBe(0)
+    expect(evaluateSupersededReleases(comparable, createSettings({
+      presets: { ...DEFAULT_SETTINGS.presets, olderReleases: false },
+    })).size).toBe(0)
   })
 })

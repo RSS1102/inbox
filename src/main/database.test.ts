@@ -104,7 +104,7 @@ describe('appDatabase', () => {
     db.setKv('settings', JSON.stringify({
       autoDismissEnabled: true,
       presets: {
-        closedOrMerged: true,
+        closedOrMerged: false,
         dependencyBots: true,
         prCommitPushed: true,
         cancelledCi: false,
@@ -114,7 +114,9 @@ describe('appDatabase', () => {
     }))
 
     const loaded = db.getSettings()
+    expect(loaded.presets.closedOrMerged).toBe(false)
     expect(loaded.presets.ciActivity).toBe(true)
+    expect(loaded.presets.olderReleases).toBe(true)
     expect(loaded.presets.cancelledCi).toBe(false)
     expect(loaded.presets.staleDays).toBe(5)
   })

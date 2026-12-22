@@ -216,3 +216,5 @@ export function evaluateNotificationRules(
 
   return null
 }
+
+export { compareSemver, evaluateSupersededReleases, parseReleaseTag } from './release-tags'

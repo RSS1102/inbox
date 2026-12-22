@@ -104,6 +104,7 @@ interface PresetRulesConfig {
   cancelledCi: boolean
   staleReviewOrCi: boolean
   staleDays: number
+  olderReleases: boolean
 }
 
 export interface CustomRule {

@@ -16,7 +16,7 @@ import {
   ITEM_REFRESH_COOLDOWN_MS,
 } from '../shared/constants'
 import { sortNotificationsByDate } from '../shared/filter'
-import { evaluateNotificationRules } from '../shared/rules'
+import { evaluateNotificationRules, evaluateSupersededReleases } from '../shared/rules'
 import { stripNotificationReferrer } from '../shared/url'
 import { getEnrichmentCacheKey } from './github-client'
 
@@ -162,6 +162,14 @@ function chunkItems<T>(items: T[], size: number): T[][] {
   return chunks
 }
 
+function ruleMatchesEqual(a: RuleMatch | undefined, b: RuleMatch | undefined): boolean {
+  if (a === b)
+    return true
+  if (!a || !b)
+    return false
+  return a.ruleId === b.ruleId && a.ruleName === b.ruleName && a.action === b.action
+}
+
 function createDismissedEntry(
   item: NotificationItem,
   match: RuleMatch,
@@ -202,6 +210,7 @@ interface SyncPipelineHost {
 class SyncPipeline {
   readonly fetchedById = new Map<string, NotificationItem>()
   private readonly seenIds = new Set<string>()
+  private readonly enqueuedDismissIds = new Set<string>()
   private listFinished = false
   private readonly enrichmentQueue: AsyncWorkQueue
   private readonly dismissQueue: AsyncWorkQueue
@@ -250,11 +259,56 @@ class SyncPipeline {
     return !dryRun && Boolean(match && (match.action === 'markDone' || match.action === 'unsubscribe'))
   }
 
+  private computeSupersededReleases(pinnedIds: ReadonlySet<string>): Map<string, RuleMatch> {
+    const settings = this.host.db.getSettings()
+    if (!settings.autoDismissEnabled || !settings.presets.olderReleases)
+      return new Map()
+
+    const releases: NotificationItem[] = []
+    for (const candidate of this.fetchedById.values()) {
+      if (candidate.subjectKind !== 'release' || this.host.syncRemovedIds.has(candidate.id))
+        continue
+      releases.push(this.host.applySingleLocalMutation(candidate, pinnedIds))
+    }
+    return evaluateSupersededReleases(releases, settings)
+  }
+
+  private reEvaluateExistingReleases(
+    newIds: ReadonlySet<string>,
+    supersededReleases: ReadonlyMap<string, RuleMatch>,
+  ): void {
+    for (const existing of this.fetchedById.values()) {
+      if (existing.subjectKind !== 'release' || newIds.has(existing.id) || this.host.syncRemovedIds.has(existing.id))
+        continue
+      this.evaluateAndEnqueueItem(existing, false, supersededReleases)
+    }
+  }
+
+  private dispatchIngestedItems(
+    readyForRules: Array<{ item: NotificationItem, skippedEnrichment: boolean }>,
+    toEnrich: NotificationItem[],
+    newIds: ReadonlySet<string>,
+    hasNewRelease: boolean,
+    pinnedIds: ReadonlySet<string>,
+  ): void {
+    const supersededReleases = hasNewRelease
+      ? this.computeSupersededReleases(pinnedIds)
+      : undefined
+    for (const entry of readyForRules)
+      this.evaluateAndEnqueueItem(entry.item, entry.skippedEnrichment, supersededReleases)
+    if (supersededReleases)
+      this.reEvaluateExistingReleases(newIds, supersededReleases)
+    if (toEnrich.length > 0)
+      this.enqueueEnrichment(toEnrich)
+  }
+
   ingest(rawItems: NotificationItem[], emitImmediately: boolean): void {
     const now = Date.now()
     const pinnedIds = this.host.db.getPinnedIds()
     const readyForRules: Array<{ item: NotificationItem, skippedEnrichment: boolean }> = []
     const toEnrich: NotificationItem[] = []
+    const newIds = new Set<string>()
+    let hasNewRelease = false
 
     for (const rawItem of rawItems) {
       if (this.seenIds.has(rawItem.id))
@@ -265,6 +319,9 @@ class SyncPipeline {
 
       const { item, needsFetch } = hydrateItemEnrichment(rawItem, this.host.db, pinnedIds, now)
       this.fetchedById.set(item.id, item)
+      newIds.add(item.id)
+      if (item.subjectKind === 'release')
+        hasNewRelease = true
 
       if (!needsFetch)
         readyForRules.push({ item, skippedEnrichment: false })
@@ -281,10 +338,7 @@ class SyncPipeline {
       this.host.emitNotifications(visible)
     }
 
-    for (const entry of readyForRules)
-      this.evaluateAndEnqueueItem(entry.item, entry.skippedEnrichment)
-    if (toEnrich.length > 0)
-      this.enqueueEnrichment(toEnrich)
+    this.dispatchIngestedItems(readyForRules, toEnrich, newIds, hasNewRelease, pinnedIds)
   }
 
   async autoDismissCached(): Promise<void> {
@@ -294,6 +348,8 @@ class SyncPipeline {
     const now = Date.now()
     const pinnedIds = this.host.db.getPinnedIds()
     this.listFinished = true
+    const ready: Array<{ item: NotificationItem, skippedEnrichment: boolean }> = []
+    let hasRelease = false
 
     for (const rawItem of this.cachedItems) {
       if (this.seenIds.has(rawItem.id) || this.host.syncRemovedIds.has(rawItem.id))
@@ -306,8 +362,16 @@ class SyncPipeline {
         && now - rawItem.enrichment.fetchedAt < ENRICHMENT_TTL_MS,
       )
       this.fetchedById.set(item.id, item)
-      this.evaluateAndEnqueueItem(item, needsFetch && !hasFreshInline)
+      if (item.subjectKind === 'release')
+        hasRelease = true
+      ready.push({ item, skippedEnrichment: needsFetch && !hasFreshInline })
     }
+
+    const supersededReleases = hasRelease
+      ? this.computeSupersededReleases(pinnedIds)
+      : undefined
+    for (const entry of ready)
+      this.evaluateAndEnqueueItem(entry.item, entry.skippedEnrichment, supersededReleases)
 
     if (this.hasPendingWork())
       await this.drainAll()
@@ -382,6 +446,7 @@ class SyncPipeline {
     item: NotificationItem,
     skippedEnrichment: boolean,
     now: number,
+    supersededReleases?: ReadonlyMap<string, RuleMatch>,
   ): { match: RuleMatch | null, dryRun: boolean } {
     const pinnedIds = this.host.db.getPinnedIds()
     const current = this.host.applySingleLocalMutation(item, pinnedIds)
@@ -390,8 +455,13 @@ class SyncPipeline {
     const evalTarget = skippedEnrichment
       ? { ...current, enrichment: undefined }
       : current
+    let match = evaluateNotificationRules(evalTarget, settings, customRules, now)
+    if (!match && current.subjectKind === 'release') {
+      const releaseMatches = supersededReleases ?? this.computeSupersededReleases(pinnedIds)
+      match = releaseMatches.get(current.id) ?? null
+    }
     return {
-      match: evaluateNotificationRules(evalTarget, settings, customRules, now),
+      match,
       dryRun: settings.dryRun,
     }
   }
@@ -405,7 +475,7 @@ class SyncPipeline {
     const nextDryRunMatch = dryRun
       ? (match ?? undefined)
       : undefined
-    if (item.dryRunMatch !== nextDryRunMatch) {
+    if (!ruleMatchesEqual(item.dryRunMatch, nextDryRunMatch)) {
       item.dryRunMatch = nextDryRunMatch
       this.dirtyNotifications = true
       this.scheduleFlush()
@@ -414,60 +484,72 @@ class SyncPipeline {
       this.enqueueEnrichment([item])
   }
 
-  private evaluateAndEnqueueItem(item: NotificationItem, skippedEnrichment: boolean): void {
+  private evaluateAndEnqueueItem(
+    item: NotificationItem,
+    skippedEnrichment: boolean,
+    supersededReleases?: ReadonlyMap<string, RuleMatch>,
+  ): void {
     if (this.host.syncRemovedIds.has(item.id))
       return
 
-    const { match, dryRun } = this.evaluateItem(item, skippedEnrichment, Date.now())
+    const { match, dryRun } = this.evaluateItem(item, skippedEnrichment, Date.now(), supersededReleases)
     if (!match || dryRun) {
       this.applyNonDismissOutcome(item, match, dryRun, false)
       return
     }
 
+    if (this.enqueuedDismissIds.has(item.id))
+      return
+    this.enqueuedDismissIds.add(item.id)
     this.dismissQueue.enqueue(() => this.runAutoDismiss(item.id, skippedEnrichment))
   }
 
   private async runAutoDismiss(itemId: string, skippedEnrichment: boolean): Promise<void> {
-    const latest = this.fetchedById.get(itemId)
-    if (!latest || this.host.syncRemovedIds.has(itemId))
-      return
+    try {
+      const latest = this.fetchedById.get(itemId)
+      if (!latest || this.host.syncRemovedIds.has(itemId))
+        return
 
-    const now = Date.now()
-    const { match, dryRun } = this.evaluateItem(latest, skippedEnrichment, now)
-    if (!match || dryRun) {
-      this.applyNonDismissOutcome(latest, match, dryRun, skippedEnrichment)
-      return
+      const now = Date.now()
+      const { match, dryRun } = this.evaluateItem(latest, skippedEnrichment, now)
+      if (!match || dryRun) {
+        this.applyNonDismissOutcome(latest, match, dryRun, skippedEnrichment)
+        return
+      }
+
+      const succeeded = await this.host.executeRuleAction(itemId, match.action)
+      if (!succeeded) {
+        if (skippedEnrichment && !this.host.syncRemovedIds.has(itemId))
+          this.enqueueEnrichment([latest])
+        return
+      }
+
+      if (this.host.syncRemovedIds.has(itemId))
+        return
+
+      const nowIso = new Date(now).toISOString()
+      this.dismissedTotal++
+      this.pendingDismissedEntries.push(createDismissedEntry(latest, match, now, nowIso))
+
+      if (match.action === 'markRead') {
+        this.host.syncReadAt.set(itemId, nowIso)
+        latest.unread = false
+        latest.lastReadAt = nowIso
+        latest.dryRunMatch = undefined
+        this.pendingReadItems.push({ ...latest })
+      }
+      else {
+        this.host.syncRemovedIds.add(itemId)
+        this.fetchedById.delete(itemId)
+        this.pendingRemovedIds.push(itemId)
+      }
+
+      this.dirtyNotifications = true
+      this.scheduleFlush()
     }
-
-    const succeeded = await this.host.executeRuleAction(itemId, match.action)
-    if (!succeeded) {
-      if (skippedEnrichment && !this.host.syncRemovedIds.has(itemId))
-        this.enqueueEnrichment([latest])
-      return
+    finally {
+      this.enqueuedDismissIds.delete(itemId)
     }
-
-    if (this.host.syncRemovedIds.has(itemId))
-      return
-
-    const nowIso = new Date(now).toISOString()
-    this.dismissedTotal++
-    this.pendingDismissedEntries.push(createDismissedEntry(latest, match, now, nowIso))
-
-    if (match.action === 'markRead') {
-      this.host.syncReadAt.set(itemId, nowIso)
-      latest.unread = false
-      latest.lastReadAt = nowIso
-      latest.dryRunMatch = undefined
-      this.pendingReadItems.push({ ...latest })
-    }
-    else {
-      this.host.syncRemovedIds.add(itemId)
-      this.fetchedById.delete(itemId)
-      this.pendingRemovedIds.push(itemId)
-    }
-
-    this.dirtyNotifications = true
-    this.scheduleFlush()
   }
 
   private scheduleFlush(): void {
@@ -524,6 +606,7 @@ class SyncPipeline {
   }
 
   cancel(): void {
+    this.enqueuedDismissIds.clear()
     this.enrichmentQueue.cancel()
     this.dismissQueue.cancel()
   }
@@ -814,18 +897,25 @@ export class SyncService {
     const settings = this.db.getSettings()
     const customRules = this.db.getCustomRules()
     const now = Date.now()
-    const evaluate = (item: NotificationItem): NotificationItem => {
+    const evaluateCollection = (items: NotificationItem[]): NotificationItem[] => {
       if (!settings.dryRun || !settings.autoDismissEnabled)
-        return { ...item, dryRunMatch: undefined }
-      const match = evaluateNotificationRules(item, settings, customRules, now)
-      return { ...item, dryRunMatch: match ?? undefined }
+        return items.map(item => ({ ...item, dryRunMatch: undefined }))
+      const supersededReleases = evaluateSupersededReleases(items, settings)
+      return items.map((item) => {
+        const match = evaluateNotificationRules(item, settings, customRules, now)
+          ?? supersededReleases.get(item.id)
+          ?? null
+        return { ...item, dryRunMatch: match ?? undefined }
+      })
     }
+
     if (this.syncItemsById) {
-      for (const [id, item] of this.syncItemsById.entries())
-        this.syncItemsById.set(id, evaluate(item))
+      const evaluated = evaluateCollection(Array.from(this.syncItemsById.values()))
+      for (const item of evaluated)
+        this.syncItemsById.set(item.id, item)
     }
     const source = this.inFlightItems ?? this.db.getNotifications()
-    const current = source.map(evaluate)
+    const current = evaluateCollection(source)
     if (this.inFlightItems !== null)
       this.inFlightItems = current
     else
