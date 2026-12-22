@@ -83,11 +83,11 @@ const relativeTime = computed(() => formatRelativeTime(props.item.updatedAt))
 
 <template>
   <div
-    class="group px-3 py-2 border-b border-neutral-200/70 flex gap-2.5 cursor-pointer transition-colors items-start relative dark:border-neutral-800/70"
+    class="group px-3 py-2 border-b border-neutral-200/70 bg-[var(--row-bg)] flex gap-2.5 cursor-pointer transition-colors items-start relative dark:border-neutral-800/70"
     :class="[
       selected
-        ? 'bg-sky-500/12 dark:bg-sky-500/15'
-        : 'hover:bg-neutral-100/80 dark:hover:bg-neutral-800/50',
+        ? '[--row-bg:#e0f4fe] dark:[--row-bg:#0b2738]'
+        : '[--row-bg:#fff] dark:[--row-bg:#0d1117] hover:[--row-bg:#f7f7f7] focus-within:[--row-bg:#f7f7f7] dark:hover:[--row-bg:#1a1c1f] dark:focus-within:[--row-bg:#1a1c1f]',
       !item.unread && !selected ? 'opacity-72' : '',
     ]"
     @click="emit('select', item)"
@@ -103,7 +103,7 @@ const relativeTime = computed(() => formatRelativeTime(props.item.updatedAt))
     />
 
     <div class="flex-1 min-w-0">
-      <div class="flex gap-1.5 items-start justify-between">
+      <div class="flex gap-1.5 items-start justify-between relative">
         <p
           class="text-[12.5px] leading-snug m-0 break-words line-clamp-2"
           :class="item.unread ? 'font-medium text-neutral-900 dark:text-neutral-50' : 'text-neutral-700 dark:text-neutral-300'"
@@ -117,39 +117,41 @@ const relativeTime = computed(() => formatRelativeTime(props.item.updatedAt))
           </span>
         </p>
 
-        <span class="text-[11px] text-neutral-400 mt-0.5 shrink-0 tabular-nums group-hover:hidden">
+        <span class="text-[11px] text-neutral-400 mt-0.5 shrink-0 tabular-nums group-focus-within:opacity-0 group-hover:opacity-0">
           {{ relativeTime }}
         </span>
 
-        <div
-          class="shrink-0 gap-0.5 hidden items-center group-hover:flex"
-          @click.stop
-        >
-          <button
-            type="button"
-            class="icon-btn p-1!"
-            :class="item.pinned ? 'text-amber-500!' : ''"
-            :title="item.pinned ? 'Unpin' : 'Pin (bypass auto-dismiss)'"
-            @click="emit('togglePin', item.id)"
+        <div class="pl-6 bg-[linear-gradient(to_right,transparent,var(--row-bg)_24px)] opacity-0 flex pointer-events-none items-center right-0 absolute group-focus-within:opacity-100 group-hover:opacity-100 -top-0.5">
+          <div
+            class="flex gap-0.5 items-center group-focus-within:pointer-events-auto group-hover:pointer-events-auto"
+            @click.stop
           >
-            <span class="i-lucide-pin text-xs" />
-          </button>
-          <button
-            type="button"
-            class="icon-btn p-1!"
-            title="Unsubscribe & mute"
-            @click="emit('unsubscribe', item.id)"
-          >
-            <span class="i-lucide-bell-off text-xs" />
-          </button>
-          <button
-            type="button"
-            class="icon-btn p-1! hover:text-emerald-600! dark:hover:text-emerald-400!"
-            title="Mark done (Alt+X)"
-            @click="emit('markDone', item.id)"
-          >
-            <span class="i-lucide-check text-xs" />
-          </button>
+            <button
+              type="button"
+              class="icon-btn p-1!"
+              :class="item.pinned ? 'text-amber-500!' : ''"
+              :title="item.pinned ? 'Unpin' : 'Pin (bypass auto-dismiss)'"
+              @click="emit('togglePin', item.id)"
+            >
+              <span class="i-lucide-pin text-xs" />
+            </button>
+            <button
+              type="button"
+              class="icon-btn p-1!"
+              title="Unsubscribe & mute"
+              @click="emit('unsubscribe', item.id)"
+            >
+              <span class="i-lucide-bell-off text-xs" />
+            </button>
+            <button
+              type="button"
+              class="icon-btn p-1! hover:text-emerald-600! dark:hover:text-emerald-400!"
+              title="Mark done (Alt+X)"
+              @click="emit('markDone', item.id)"
+            >
+              <span class="i-lucide-check text-xs" />
+            </button>
+          </div>
         </div>
       </div>
 
