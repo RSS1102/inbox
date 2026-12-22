@@ -148,7 +148,7 @@ async function bootstrap(): Promise<void> {
   updateDockBadge(cachedUnread)
 
   if (currentAuthStatus.configured)
-    void service.sync(true)
+    void service.sync(false)
 }
 
 const gotSingleInstanceLock = app.requestSingleInstanceLock()

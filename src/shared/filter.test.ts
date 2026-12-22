@@ -1,6 +1,7 @@
 import type { NotificationItem } from './types'
 import { describe, expect, it } from 'vitest'
 import {
+  countNotificationTabs,
   filterNotifications,
   formatRelativeTime,
   groupNotificationsByRepo,
@@ -108,5 +109,52 @@ describe('filter & grouping helpers', () => {
     expect(formatRelativeTime('2026-12-22T11:45:00.000Z', now)).toBe('15m')
     expect(formatRelativeTime('2026-12-22T09:00:00.000Z', now)).toBe('3h')
     expect(formatRelativeTime('2026-12-19T12:00:00.000Z', now)).toBe('3d')
+  })
+
+  it('computes all tab counts in a single pass and handles large lists accurately', () => {
+    const counts = countNotificationTabs(sampleItems)
+    expect(counts).toEqual({
+      inbox: 3,
+      unread: 2,
+      participating: 2,
+      mentions: 2,
+      pinned: 1,
+    })
+
+    const largeList: NotificationItem[] = Array.from({ length: 1000 }, (_, i) => ({
+      id: `bulk-${i}`,
+      repoOwner: 'org',
+      repoName: `repo-${i % 10}`,
+      repoFullName: `org/repo-${i % 10}`,
+      title: `Fix issue ${i}`,
+      reason: i % 4 === 0
+        ? 'mention'
+        : 'subscribed',
+      unread: i % 2 === 0,
+      subjectKind: 'issue',
+      subjectNumber: i + 1,
+      subjectUrl: `https://github.com/org/repo-${i % 10}/issues/${i + 1}`,
+      updatedAt: new Date(Date.parse('2026-12-22T00:00:00.000Z') + i * 1000).toISOString(),
+      pinned: i % 10 === 0,
+    }))
+
+    expect(countNotificationTabs(largeList)).toEqual({
+      inbox: 1000,
+      unread: 500,
+      participating: 250,
+      mentions: 250,
+      pinned: 100,
+    })
+
+    const sorted = sortNotificationsByDate(largeList)
+    expect(sorted[0]?.id).toBe('bulk-999')
+    expect(sorted[999]?.id).toBe('bulk-0')
+
+    const groups = groupNotificationsByRepo(sorted)
+    expect(groups).toHaveLength(10)
+    expect(groups[0]?.items).toHaveLength(100)
+
+    const matched = filterNotifications(sorted, 'mentions', 'repo-0 #101')
+    expect(matched.map(i => i.id)).toEqual(['bulk-100'])
   })
 })

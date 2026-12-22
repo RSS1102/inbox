@@ -4,7 +4,12 @@ import { RateLimitedError } from 'forges'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { AppDatabase } from './database'
 import { getEnrichmentCacheKey } from './github-client'
-import { SyncService } from './sync-service'
+import {
+  computeNextPollDelayMs,
+  isEnrichmentCacheFresh,
+  shouldStopIncrementalPagination,
+  SyncService,
+} from './sync-service'
 
 const openDbs: AppDatabase[] = []
 
@@ -35,6 +40,22 @@ function makeItem(overrides: Partial<NotificationItem> & { id: string, subjectNu
     updatedAt: '2026-12-22T10:00:00.000Z',
     pinned: false,
     ...rest,
+  }
+}
+
+function makeRelease(id: string, tag: string, updatedAt: string): NotificationItem {
+  return {
+    id,
+    repoOwner: 'antfu',
+    repoName: 'eslint-config',
+    repoFullName: 'antfu/eslint-config',
+    title: tag,
+    reason: 'subscribed',
+    unread: true,
+    subjectKind: 'release',
+    subjectUrl: `https://github.com/antfu/eslint-config/releases/tag/${encodeURIComponent(tag)}`,
+    updatedAt,
+    pinned: false,
   }
 }
 
@@ -1333,20 +1354,6 @@ describe('syncService', () => {
   })
 
   it('auto-dismisses older release tags across multi-page streaming sync in both arrival orders', async () => {
-    const makeRelease = (id: string, tag: string, updatedAt: string): NotificationItem => ({
-      id,
-      repoOwner: 'antfu',
-      repoName: 'eslint-config',
-      repoFullName: 'antfu/eslint-config',
-      title: tag,
-      reason: 'subscribed',
-      unread: true,
-      subjectKind: 'release',
-      subjectUrl: `https://github.com/antfu/eslint-config/releases/tag/${encodeURIComponent(tag)}`,
-      updatedAt,
-      pinned: false,
-    })
-
     // Case 1: v0.9.2 on page 1, v0.9.1 & v0.9.0 on page 2
     const db1 = makeDb()
     const r2 = makeRelease('rel-092', 'v0.9.2', '2026-12-12T10:00:00.000Z')
@@ -1649,5 +1656,476 @@ describe('syncService', () => {
     service.stopPolling()
     expect(service.getStatus().error).toBeUndefined()
     expect(service.getStatus().rateLimitResetAt).toBeNull()
+  })
+
+  it('caches merged PRs permanently and reuses unchanged closed/open enrichments with 0 GraphQL calls', async () => {
+    const db = makeDb()
+    const now = Date.parse('2026-12-22T12:00:00.000Z')
+    const thirtyDaysAgo = now - 1000 * 60 * 60 * 24 * 30
+    const threeDaysAgo = now - 1000 * 60 * 60 * 24 * 3
+    const twelveHoursAgo = now - 1000 * 60 * 60 * 12
+
+    // Unit-check freshness helper directly
+    expect(isEnrichmentCacheFresh({
+      state: 'merged',
+      participants: [],
+      fetchedAt: thirtyDaysAgo,
+      updatedAt: '2026-11-01T00:00:00.000Z',
+    }, '2026-12-22T11:00:00.000Z', now)).toBe(true)
+
+    expect(isEnrichmentCacheFresh({
+      state: 'closed',
+      participants: [],
+      fetchedAt: threeDaysAgo,
+      updatedAt: '2026-12-19T00:00:00.000Z',
+    }, '2026-12-19T00:00:00.000Z', now)).toBe(true)
+
+    expect(isEnrichmentCacheFresh({
+      state: 'open',
+      participants: [],
+      fetchedAt: twelveHoursAgo,
+      updatedAt: '2026-12-22T00:00:00.000Z',
+    }, '2026-12-22T00:00:00.000Z', now)).toBe(true)
+
+    // Changed updatedAt immediately invalidates non-merged cache
+    expect(isEnrichmentCacheFresh({
+      state: 'open',
+      participants: [],
+      fetchedAt: now - 1000,
+      updatedAt: '2026-12-22T00:00:00.000Z',
+    }, '2026-12-22T01:00:00.000Z', now)).toBe(false)
+
+    // End-to-end sync check: 0 GraphQL calls for merged (30d old), unchanged closed (3d old), unchanged open (12h old)
+    const mergedPinned = makeItem({
+      id: 'cache-merged',
+      subjectNumber: 601,
+      reason: 'mention',
+      unread: true,
+      updatedAt: '2026-12-22T11:00:00.000Z',
+    })
+    const closedUnreadMention = makeItem({
+      id: 'cache-closed',
+      subjectNumber: 602,
+      subjectKind: 'issue',
+      reason: 'mention',
+      unread: true,
+      updatedAt: '2026-12-19T00:00:00.000Z',
+    })
+    const openMention = makeItem({
+      id: 'cache-open',
+      subjectNumber: 603,
+      reason: 'mention',
+      unread: true,
+      updatedAt: '2026-12-22T00:00:00.000Z',
+    })
+    db.setPinned('cache-merged', true)
+    db.setEnrichments([
+      [
+        getEnrichmentCacheKey(mergedPinned)!,
+        {
+          state: 'merged',
+          participants: [],
+          fetchedAt: thirtyDaysAgo,
+          updatedAt: '2026-11-01T00:00:00.000Z',
+        },
+      ],
+      [
+        getEnrichmentCacheKey(closedUnreadMention)!,
+        {
+          state: 'closed',
+          participants: [],
+          fetchedAt: Date.now() - 1000 * 60 * 60 * 24 * 3,
+          updatedAt: closedUnreadMention.updatedAt,
+        },
+      ],
+      [
+        getEnrichmentCacheKey(openMention)!,
+        {
+          state: 'open',
+          participants: [],
+          fetchedAt: Date.now() - 1000 * 60 * 60 * 12,
+          updatedAt: openMention.updatedAt,
+        },
+      ],
+    ])
+
+    const enrichThreads = vi.fn().mockResolvedValue(new Map())
+    const gateway: GitHubGateway = {
+      getViewer: vi.fn().mockResolvedValue({ login: 'antfu' }),
+      listAllNotifications: vi.fn().mockResolvedValue({
+        items: [mergedPinned, closedUnreadMention, openMention],
+        throttled: false,
+      }),
+      enrichThreads,
+      markRead: vi.fn().mockResolvedValue(undefined),
+      markDone: vi.fn().mockResolvedValue(undefined),
+      unsubscribe: vi.fn().mockResolvedValue(undefined),
+    }
+
+    const service = new SyncService(db, {
+      onNotifications: vi.fn(),
+      onDismissed: vi.fn(),
+      onSyncStatus: vi.fn(),
+      onUnreadCount: vi.fn(),
+    })
+    service.setGateway(gateway)
+
+    await service.sync(true)
+    expect(enrichThreads).not.toHaveBeenCalled()
+
+    // refreshItem also skips already-merged PRs with 0 GraphQL calls
+    await service.refreshItem('cache-merged')
+    expect(enrichThreads).not.toHaveBeenCalled()
+    service.stopPolling()
+  })
+
+  it('persists ETag, runs incremental delta sync with early pagination stop, and preserves deeper cached items', async () => {
+    const db = makeDb()
+    const baseItems = [
+      makeItem({
+        id: 'i1',
+        subjectNumber: 701,
+        reason: 'mention',
+        unread: true,
+        updatedAt: '2026-12-22T12:00:00.000Z',
+      }),
+      makeItem({
+        id: 'i2',
+        subjectNumber: 702,
+        reason: 'mention',
+        unread: true,
+        updatedAt: '2026-12-22T11:50:00.000Z',
+      }),
+      makeItem({
+        id: 'i3',
+        subjectNumber: 703,
+        reason: 'mention',
+        unread: true,
+        updatedAt: '2026-12-22T11:40:00.000Z',
+      }),
+      makeItem({
+        id: 'i4',
+        subjectNumber: 704,
+        reason: 'mention',
+        unread: true,
+        updatedAt: '2026-12-22T11:30:00.000Z',
+      }),
+      makeItem({
+        id: 'deep-1',
+        subjectNumber: 705,
+        reason: 'mention',
+        unread: true,
+        updatedAt: '2026-12-22T10:00:00.000Z',
+      }),
+    ]
+    for (const item of baseItems) {
+      db.setEnrichment(getEnrichmentCacheKey(item)!, {
+        state: 'open',
+        participants: [],
+        fetchedAt: Date.now(),
+        updatedAt: item.updatedAt,
+      })
+    }
+
+    const newItem = makeItem({
+      id: 'new-top',
+      subjectNumber: 706,
+      reason: 'mention',
+      unread: true,
+      updatedAt: '2026-12-22T12:05:00.000Z',
+    })
+
+    const receivedCalls: Array<{ force?: boolean, etag?: string, hasStopCb: boolean }> = []
+    let syncStep = 0
+    const enrichThreads = vi.fn().mockImplementation(async (targets: NotificationItem[]) => {
+      const map = new Map<string, ThreadEnrichment>()
+      for (const t of targets) {
+        map.set(getEnrichmentCacheKey(t)!, {
+          state: 'open',
+          participants: [],
+          fetchedAt: Date.now(),
+          updatedAt: t.updatedAt,
+        })
+      }
+      return map
+    })
+
+    const gateway: GitHubGateway = {
+      getViewer: vi.fn().mockResolvedValue({ login: 'antfu' }),
+      listAllNotifications: vi.fn().mockImplementation(async (options) => {
+        syncStep++
+        receivedCalls.push({
+          force: options?.force,
+          etag: options?.etag,
+          hasStopCb: Boolean(options?.shouldStopAfterPage),
+        })
+
+        if (syncStep === 1) {
+          options?.onPage?.(baseItems, 1)
+          return {
+            items: baseItems,
+            throttled: false,
+            partial: false,
+            etag: '"etag-v1"',
+          }
+        }
+
+        // Incremental poll: i1 was deleted on GitHub (above stop boundary), new-top arrived, i2/i3/i4 unchanged
+        const deltaPage = [
+          newItem,
+          baseItems[1],
+          baseItems[2],
+          baseItems[3],
+        ]
+        options?.onPage?.(deltaPage, 1)
+        const stopped = options?.shouldStopAfterPage?.(deltaPage, 1) ?? false
+        expect(stopped).toBe(true)
+        return {
+          items: deltaPage,
+          throttled: false,
+          partial: true,
+          etag: '"etag-v2"',
+        }
+      }),
+      enrichThreads,
+      markRead: vi.fn().mockResolvedValue(undefined),
+      markDone: vi.fn().mockResolvedValue(undefined),
+      unsubscribe: vi.fn().mockResolvedValue(undefined),
+    }
+
+    const service = new SyncService(db, {
+      onNotifications: vi.fn(),
+      onDismissed: vi.fn(),
+      onSyncStatus: vi.fn(),
+      onUnreadCount: vi.fn(),
+    })
+    service.setGateway(gateway)
+
+    // 1. Initial full sync stores baseline + etag
+    await service.sync(true)
+    expect(db.getKv('notifications_etag')).toBe('"etag-v1"')
+    expect(db.getNotifications().map(i => i.id)).toEqual(['i1', 'i2', 'i3', 'i4', 'deep-1'])
+
+    // 2. Background incremental poll sends persisted etag + early-stop callback
+    await service.sync(false)
+    service.stopPolling()
+
+    expect(receivedCalls[1]).toEqual({
+      force: false,
+      etag: '"etag-v1"',
+      hasStopCb: true,
+    })
+    expect(db.getKv('notifications_etag')).toBe('"etag-v2"')
+    // Only the 1 brand-new notification needed GraphQL enrichment
+    expect(enrichThreads).toHaveBeenCalledTimes(1)
+    expect(enrichThreads.mock.calls[0]?.[0].map((i: NotificationItem) => i.id)).toEqual(['new-top'])
+    // new-top added, i1 pruned (missing above boundary), i2..i4 kept, deep-1 preserved below boundary!
+    expect(db.getNotifications().map(i => i.id)).toEqual(['new-top', 'i2', 'i3', 'i4', 'deep-1'])
+
+    // Direct helper check: does NOT stop when tail has new/changed items
+    const cachedById = new Map(baseItems.map(i => [i.id, i]))
+    expect(shouldStopIncrementalPagination([newItem], cachedById, Date.parse('2026-12-22T12:00:00.000Z'))).toBe(false)
+  })
+
+  it('backs off polling and skips non-essential GraphQL work when rate limit quota is low', async () => {
+    const now = Date.parse('2026-12-22T12:00:00.000Z')
+    expect(computeNextPollDelayMs({ now })).toBe(60_000)
+    expect(computeNextPollDelayMs({
+      now,
+      rateLimits: {
+        core: { limit: 5000, remaining: 100, resetAt: now + 600_000 },
+      },
+    })).toBe(180_000)
+    expect(computeNextPollDelayMs({
+      now,
+      rateLimits: {
+        core: { limit: 5000, remaining: 10, resetAt: now + 600_000 },
+      },
+    })).toBe(601_000)
+    expect(computeNextPollDelayMs({
+      now,
+      rateLimits: { rateLimitedUntil: now + 300_000 },
+    })).toBe(301_000)
+
+    const db = makeDb()
+    const item = makeItem({
+      id: 'rl-1',
+      subjectNumber: 801,
+      reason: 'mention',
+      unread: true,
+    })
+    db.replaceNotifications([item])
+
+    const enrichThreads = vi.fn().mockResolvedValue(new Map())
+    const gateway: GitHubGateway = {
+      getViewer: vi.fn().mockResolvedValue({ login: 'antfu' }),
+      listAllNotifications: vi.fn().mockResolvedValue({
+        items: [item],
+        throttled: false,
+      }),
+      enrichThreads,
+      markRead: vi.fn().mockResolvedValue(undefined),
+      markDone: vi.fn().mockResolvedValue(undefined),
+      unsubscribe: vi.fn().mockResolvedValue(undefined),
+      getRateLimitSnapshot: () => ({
+        graphql: { limit: 5000, remaining: 15, resetAt: Date.now() + 600_000 },
+      }),
+    }
+
+    const service = new SyncService(db, {
+      onNotifications: vi.fn(),
+      onDismissed: vi.fn(),
+      onSyncStatus: vi.fn(),
+      onUnreadCount: vi.fn(),
+    })
+    service.setGateway(gateway)
+
+    await service.sync(true)
+    await service.refreshItem('rl-1')
+    service.stopPolling()
+
+    expect(enrichThreads).not.toHaveBeenCalled()
+  })
+
+  it('skips redundant markRead API calls for already-read notifications and bounds markManyDone concurrency', async () => {
+    const db = makeDb()
+    const readItem = makeItem({ id: 'already-read', subjectNumber: 901, unread: false })
+    const unreadItem = makeItem({ id: 'still-unread', subjectNumber: 902, unread: true })
+    db.replaceNotifications([readItem, unreadItem])
+
+    const markRead = vi.fn().mockResolvedValue(undefined)
+    let inFlight = 0
+    let maxConcurrent = 0
+    const markDone = vi.fn().mockImplementation(async () => {
+      inFlight++
+      maxConcurrent = Math.max(maxConcurrent, inFlight)
+      await new Promise(resolve => setTimeout(resolve, 5))
+      inFlight--
+    })
+
+    const gateway: GitHubGateway = {
+      getViewer: vi.fn().mockResolvedValue({ login: 'antfu' }),
+      listAllNotifications: vi.fn().mockResolvedValue({ items: [], throttled: false }),
+      enrichThreads: vi.fn().mockResolvedValue(new Map()),
+      markRead,
+      markDone,
+      unsubscribe: vi.fn().mockResolvedValue(undefined),
+    }
+
+    const service = new SyncService(db, {
+      onNotifications: vi.fn(),
+      onDismissed: vi.fn(),
+      onSyncStatus: vi.fn(),
+      onUnreadCount: vi.fn(),
+    })
+    service.setGateway(gateway)
+    service.stopPolling()
+
+    // Already-read item skips network request completely
+    await service.markRead('already-read')
+    expect(markRead).not.toHaveBeenCalled()
+
+    // Unread item calls markRead once, and second call is skipped
+    await service.markRead('still-unread')
+    await service.markRead('still-unread')
+    expect(markRead).toHaveBeenCalledTimes(1)
+
+    // Bulk markManyDone bounds concurrency to 5 instead of firing all 12 concurrently
+    const bulkIds = Array.from({ length: 12 }, (_, idx) => `bulk-${idx}`)
+    await service.markManyDone(bulkIds)
+    expect(markDone).toHaveBeenCalledTimes(12)
+    expect(maxConcurrent).toBeLessThanOrEqual(5)
+  })
+
+  it('auto-dismisses cached older releases below the stop boundary during incremental partial sync', async () => {
+    const db = makeDb()
+
+    const unchangedTail = [
+      makeItem({
+        id: 't1',
+        subjectNumber: 951,
+        reason: 'mention',
+        unread: true,
+        updatedAt: '2026-12-22T11:50:00.000Z',
+      }),
+      makeItem({
+        id: 't2',
+        subjectNumber: 952,
+        reason: 'mention',
+        unread: true,
+        updatedAt: '2026-12-22T11:40:00.000Z',
+      }),
+      makeItem({
+        id: 't3',
+        subjectNumber: 953,
+        reason: 'mention',
+        unread: true,
+        updatedAt: '2026-12-22T11:30:00.000Z',
+      }),
+    ]
+    for (const item of unchangedTail) {
+      db.setEnrichment(getEnrichmentCacheKey(item)!, {
+        state: 'open',
+        participants: [],
+        fetchedAt: Date.now(),
+        updatedAt: item.updatedAt,
+      })
+    }
+
+    const oldCachedRelease = makeRelease('rel-old-deep', 'v0.9.0', '2026-12-22T10:00:00.000Z')
+    const newTopRelease = makeRelease('rel-new-top', 'v0.9.2', '2026-12-22T12:00:00.000Z')
+    const initialBaseline = [...unchangedTail, oldCachedRelease]
+
+    const markDone = vi.fn().mockResolvedValue(undefined)
+    let syncStep = 0
+    const gateway: GitHubGateway = {
+      getViewer: vi.fn().mockResolvedValue({ login: 'antfu' }),
+      listAllNotifications: vi.fn().mockImplementation(async (options) => {
+        syncStep++
+        if (syncStep === 1) {
+          options?.onPage?.(initialBaseline, 1)
+          return {
+            items: initialBaseline,
+            throttled: false,
+            partial: false,
+            etag: '"rel-etag-1"',
+          }
+        }
+        // Incremental poll: page 1 has new v0.9.2 + unchanged tail, stops before deeper oldCachedRelease
+        const deltaPage = [newTopRelease, ...unchangedTail]
+        options?.onPage?.(deltaPage, 1)
+        expect(options?.shouldStopAfterPage?.(deltaPage, 1)).toBe(true)
+        return {
+          items: deltaPage,
+          throttled: false,
+          partial: true,
+          etag: '"rel-etag-2"',
+        }
+      }),
+      enrichThreads: vi.fn().mockResolvedValue(new Map()),
+      markRead: vi.fn().mockResolvedValue(undefined),
+      markDone,
+      unsubscribe: vi.fn().mockResolvedValue(undefined),
+    }
+
+    const service = new SyncService(db, {
+      onNotifications: vi.fn(),
+      onDismissed: vi.fn(),
+      onSyncStatus: vi.fn(),
+      onUnreadCount: vi.fn(),
+    })
+    service.setGateway(gateway)
+
+    await service.sync(true)
+    expect(db.getNotifications().map(i => i.id)).toEqual(['t1', 't2', 't3', 'rel-old-deep'])
+
+    // Incremental sync sees new v0.9.2 on page 1 and still supersedes cached v0.9.0 below the stop boundary
+    await service.sync(false)
+    service.stopPolling()
+
+    expect(markDone).toHaveBeenCalledTimes(1)
+    expect(markDone).toHaveBeenCalledWith('rel-old-deep')
+    expect(db.getNotifications().map(i => i.id)).toEqual(['rel-new-top', 't1', 't2', 't3'])
+    expect(db.getDismissedLog()[0]?.ruleId).toBe('preset:older-releases')
   })
 })

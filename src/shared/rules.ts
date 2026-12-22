@@ -5,32 +5,67 @@ import {
   MS_PER_DAY,
   PARTICIPATING_REASONS,
 } from './constants'
+import { getUpdatedAtMs } from './filter'
 
-function matchesGlobOrSubstring(value: string, pattern: string): boolean {
-  const normalizedValue = value.toLowerCase()
-  const normalizedPattern = pattern.trim().toLowerCase()
-  if (!normalizedPattern)
-    return true
+const MAX_REGEX_CACHE_SIZE = 256
+const globRegexCache = new Map<string, RegExp>()
+const titleRegexCache = new Map<string, RegExp | null>()
+const PR_FILES_URL_RE = /\/pull\/\d+\/files\//
 
-  if (!normalizedPattern.includes('*'))
-    return normalizedValue.includes(normalizedPattern)
+function getCachedGlobRegex(normalizedPattern: string): RegExp {
+  const cached = globRegexCache.get(normalizedPattern)
+  if (cached)
+    return cached
+
+  if (globRegexCache.size >= MAX_REGEX_CACHE_SIZE)
+    globRegexCache.clear()
 
   const escaped = normalizedPattern
     .replace(/[.+?^${}()|[\]\\]/g, '\\$&')
     .replace(/\*/g, '.*')
-  return new RegExp(`^${escaped}$`, 'i').test(normalizedValue)
+  const regex = new RegExp(`^${escaped}$`, 'i')
+  globRegexCache.set(normalizedPattern, regex)
+  return regex
+}
+
+function getCachedTitleRegex(trimmed: string): RegExp | null {
+  if (titleRegexCache.has(trimmed))
+    return titleRegexCache.get(trimmed) ?? null
+
+  if (titleRegexCache.size >= MAX_REGEX_CACHE_SIZE)
+    titleRegexCache.clear()
+
+  try {
+    const regex = new RegExp(trimmed, 'i')
+    titleRegexCache.set(trimmed, regex)
+    return regex
+  }
+  catch {
+    titleRegexCache.set(trimmed, null)
+    return null
+  }
+}
+
+function matchesGlobOrSubstring(value: string, pattern: string): boolean {
+  const normalizedPattern = pattern.trim().toLowerCase()
+  if (!normalizedPattern)
+    return true
+
+  const normalizedValue = value.toLowerCase()
+  if (!normalizedPattern.includes('*'))
+    return normalizedValue.includes(normalizedPattern)
+
+  return getCachedGlobRegex(normalizedPattern).test(normalizedValue)
 }
 
 function matchesTitleRegex(title: string, pattern: string): boolean {
   const trimmed = pattern.trim()
   if (!trimmed)
     return true
-  try {
-    return new RegExp(trimmed, 'i').test(title)
-  }
-  catch {
-    return false
-  }
+  const regex = getCachedTitleRegex(trimmed)
+  return regex
+    ? regex.test(title)
+    : false
 }
 
 function matchClosedOrMerged(item: NotificationItem, enabled: boolean): RuleMatch | null {
@@ -72,7 +107,7 @@ function matchDependencyBot(item: NotificationItem, settings: AppSettings): Rule
 function matchPrCommitPushed(item: NotificationItem, enabled: boolean): RuleMatch | null {
   if (!enabled || item.subjectKind !== 'pull_request')
     return null
-  const hasFilesUrl = /\/pull\/\d+\/files\//.test(item.subjectUrl)
+  const hasFilesUrl = PR_FILES_URL_RE.test(item.subjectUrl)
   const isSilentPushAfterRead = item.reason === 'subscribed' && Boolean(item.lastReadAt) && !item.latestCommentUrl
   if (hasFilesUrl || isSilentPushAfterRead) {
     return {
@@ -113,7 +148,7 @@ function matchStaleReviewOrCi(item: NotificationItem, settings: AppSettings, now
   if (item.reason !== 'review_requested' && item.reason !== 'ci_activity')
     return null
 
-  const updatedMs = Date.parse(item.updatedAt)
+  const updatedMs = getUpdatedAtMs(item)
   const thresholdMs = Math.max(1, presets.staleDays) * MS_PER_DAY
   if (Number.isNaN(updatedMs) || now - updatedMs <= thresholdMs)
     return null
@@ -162,7 +197,7 @@ function matchesActorConditions(item: NotificationItem, rule: CustomRule): boole
 function matchesAgeCondition(item: NotificationItem, olderThanDays: number | undefined, now: number): boolean {
   if (olderThanDays === undefined || olderThanDays <= 0)
     return true
-  const updatedMs = Date.parse(item.updatedAt)
+  const updatedMs = getUpdatedAtMs(item)
   return !Number.isNaN(updatedMs) && now - updatedMs > olderThanDays * MS_PER_DAY
 }
 

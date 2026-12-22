@@ -1,5 +1,5 @@
 // @env node
-import type { Cursor, Notification as ForgeNotification, RateLimit } from 'forges'
+import type { Cursor, FetchLike, Notification as ForgeNotification, RateLimit } from 'forges'
 import type { GitHubProvider } from 'forges/github'
 import type {
   ActorInfo,
@@ -10,16 +10,42 @@ import type {
   SubjectKind,
   ThreadEnrichment,
 } from '../shared/types'
+import { AuthenticationRequiredError, RateLimitedError, TokenRevokedError } from 'forges'
 import { github } from 'forges/github'
-import { GRAPHQL_BATCH_SIZE } from '../shared/constants'
+import { GRAPHQL_BATCH_SIZE, RATE_LIMIT_CRITICAL_THRESHOLD } from '../shared/constants'
 import { resolveRepoAvatarUrl } from '../shared/filter'
 import { extractRateLimitResetAt, isRateLimitError } from '../shared/rate-limit'
 import { resolveNotificationWebUrl } from '../shared/url'
+
+const INACCESSIBLE_CACHE_TTL_MS = 1000 * 60 * 15
+const SECONDARY_RATE_LIMIT_RE = /secondary rate limit|abuse detection/i
+const DEFAULT_RATE_LIMIT_BACKOFF_MS = 1000 * 60
+
+interface RateLimitBudget {
+  limit?: number
+  remaining?: number
+  resetAt?: number
+}
+
+export interface RateLimitSnapshot {
+  core?: RateLimitBudget
+  graphql?: RateLimitBudget
+  rateLimitedUntil?: number
+}
+
+export interface ListNotificationsOptions {
+  force?: boolean
+  etag?: string
+  shouldStopAfterPage?: (pageItems: NotificationItem[], page: number) => boolean
+  onPage?: (items: NotificationItem[], page: number) => void
+}
 
 export interface ListNotificationsResult {
   items: NotificationItem[]
   throttled: boolean
   notModified?: boolean
+  partial?: boolean
+  etag?: string
   nextPollAt?: string
 }
 
@@ -30,14 +56,12 @@ export interface ViewerInfo {
 
 export interface GitHubGateway {
   getViewer: () => Promise<ViewerInfo>
-  listAllNotifications: (options?: {
-    force?: boolean
-    onPage?: (items: NotificationItem[], page: number) => void
-  }) => Promise<ListNotificationsResult>
+  listAllNotifications: (options?: ListNotificationsOptions) => Promise<ListNotificationsResult>
   enrichThreads: (items: NotificationItem[]) => Promise<Map<string, ThreadEnrichment>>
   markRead: (id: string) => Promise<void>
   markDone: (id: string) => Promise<void>
   unsubscribe: (id: string) => Promise<void>
+  getRateLimitSnapshot?: () => RateLimitSnapshot
   resolveRateLimitResetAt?: (error: unknown) => Promise<number | undefined>
 }
 
@@ -79,28 +103,46 @@ interface GraphQLReactionGroup {
   reactors: { totalCount: number }
 }
 
-interface GraphQLIssueOrPrNode {
-  __typename?: 'Issue' | 'PullRequest'
+interface GraphQLThreadNode {
   state?: string
   isDraft?: boolean
+  closed?: boolean
   url?: string
   author?: GraphQLActorNode | null
-  comments?: { totalCount: number }
   participants?: { nodes?: Array<GraphQLActorNode | null> }
   reactionGroups?: GraphQLReactionGroup[]
 }
 
-interface GraphQLDiscussionNode {
-  closed?: boolean
-  url?: string
-  author?: GraphQLActorNode | null
-  comments?: { totalCount: number }
-  reactionGroups?: GraphQLReactionGroup[]
+interface GraphQLRateLimitNode {
+  limit?: number
+  remaining?: number
+  resetAt?: string
+  cost?: number
 }
 
-interface GraphQLRepoResult {
-  issueOrPullRequest?: GraphQLIssueOrPrNode | null
-  discussion?: GraphQLDiscussionNode | null
+type GraphQLRepoThreadsResult = Record<string, GraphQLThreadNode | null | undefined>
+
+export interface GraphQLEnrichmentData {
+  rateLimit?: GraphQLRateLimitNode | null
+  [repoAlias: string]: GraphQLRepoThreadsResult | GraphQLRateLimitNode | null | undefined
+}
+
+interface GraphQLErrorEntry {
+  type?: string
+  message?: string
+  path?: Array<string | number>
+}
+
+interface GraphQLRawPayload {
+  data?: GraphQLEnrichmentData | null
+  errors?: GraphQLErrorEntry[]
+}
+
+export interface EnrichmentAliasEntry {
+  repoAlias: string
+  threadAlias: string
+  cacheKey: string
+  item: NotificationItem
 }
 
 interface ExtractedSubjectInfo {
@@ -305,7 +347,7 @@ function toReactionCounts(groups: GraphQLReactionGroup[] | undefined): ReactionC
   return counts
 }
 
-function mapIssueOrPrState(node: GraphQLIssueOrPrNode): EnrichedState {
+function mapIssueOrPrState(node: GraphQLThreadNode): EnrichedState {
   if (node.state === 'MERGED')
     return 'merged'
   if (node.state === 'CLOSED')
@@ -332,138 +374,154 @@ function collectParticipants(author: ActorInfo | undefined, nodes: Array<GraphQL
   return participants
 }
 
-function parseRepoResult(
-  repoResult: GraphQLRepoResult,
+function parseThreadNode(
+  node: GraphQLThreadNode,
+  subjectKind: SubjectKind,
   updatedAt: string,
   now: number,
-): ThreadEnrichment | null {
-  if (repoResult.discussion) {
-    const discussion = repoResult.discussion
-    const author = toActorInfo(discussion.author)
+): ThreadEnrichment {
+  const author = toActorInfo(node.author)
+  if (subjectKind === 'discussion') {
     return {
-      state: discussion.closed ? 'closed' : 'open',
+      state: node.closed ? 'closed' : 'open',
       author,
       participants: author
         ? [author]
         : [],
-      reactions: toReactionCounts(discussion.reactionGroups),
-      commentCount: discussion.comments?.totalCount,
-      canonicalUrl: discussion.url,
+      reactions: toReactionCounts(node.reactionGroups),
+      canonicalUrl: node.url,
       fetchedAt: now,
       updatedAt,
     }
   }
 
-  const node = repoResult.issueOrPullRequest
-  if (!node)
-    return null
-
-  const author = toActorInfo(node.author)
   return {
     state: mapIssueOrPrState(node),
     author,
     participants: collectParticipants(author, node.participants?.nodes),
     reactions: toReactionCounts(node.reactionGroups),
-    commentCount: node.comments?.totalCount,
     canonicalUrl: node.url,
     fetchedAt: now,
     updatedAt,
   }
 }
 
+function buildThreadSelection(threadAlias: string, item: NotificationItem): string {
+  if (item.subjectKind === 'discussion') {
+    return `${threadAlias}: discussion(number: ${item.subjectNumber}) { closed url author { __typename login avatarUrl } reactionGroups { content reactors { totalCount } } }`
+  }
+  if (item.subjectKind === 'pull_request') {
+    return `${threadAlias}: pullRequest(number: ${item.subjectNumber}) { state isDraft url author { __typename login avatarUrl } participants(first: 4) { nodes { login avatarUrl } } reactionGroups { content reactors { totalCount } } }`
+  }
+  return `${threadAlias}: issue(number: ${item.subjectNumber}) { state url author { __typename login avatarUrl } participants(first: 4) { nodes { login avatarUrl } } reactionGroups { content reactors { totalCount } } }`
+}
+
 export function buildEnrichmentGraphQLQuery(items: NotificationItem[]): {
   query: string
-  aliasMap: Map<string, { cacheKey: string, item: NotificationItem }>
+  aliasMap: Map<string, EnrichmentAliasEntry>
 } {
-  const aliasMap = new Map<string, { cacheKey: string, item: NotificationItem }>()
-  const fragments: string[] = []
+  const aliasMap = new Map<string, EnrichmentAliasEntry>()
+  const seenKeys = new Set<string>()
+  const repoGroups = new Map<string, { owner: string, name: string, entries: Array<{ cacheKey: string, item: NotificationItem }> }>()
 
-  items.forEach((item, index) => {
+  for (const item of items) {
     const cacheKey = getEnrichmentCacheKey(item)
-    if (!cacheKey || !item.subjectNumber || !item.repoOwner || !item.repoName)
-      return
+    if (!cacheKey || seenKeys.has(cacheKey) || !item.subjectNumber || !item.repoOwner || !item.repoName)
+      continue
+    seenKeys.add(cacheKey)
 
-    const alias = `n${index}`
-    aliasMap.set(alias, { cacheKey, item })
-    const ownerLit = JSON.stringify(item.repoOwner)
-    const nameLit = JSON.stringify(item.repoName)
+    const repoKey = `${item.repoOwner.toLowerCase()}/${item.repoName.toLowerCase()}`
+    let group = repoGroups.get(repoKey)
+    if (!group) {
+      group = {
+        owner: item.repoOwner,
+        name: item.repoName,
+        entries: [],
+      }
+      repoGroups.set(repoKey, group)
+    }
+    group.entries.push({ cacheKey, item })
+  }
 
-    if (item.subjectKind === 'discussion') {
-      fragments.push(`
-        ${alias}: repository(owner: ${ownerLit}, name: ${nameLit}) {
-          discussion(number: ${item.subjectNumber}) {
-            closed
-            url
-            author { __typename login avatarUrl }
-            comments { totalCount }
-            reactionGroups { content reactors { totalCount } }
-          }
-        }
-      `)
+  const repoFragments: string[] = []
+  let repoIndex = 0
+  let threadIndex = 0
+
+  for (const group of repoGroups.values()) {
+    const repoAlias = `r${repoIndex++}`
+    const ownerLit = JSON.stringify(group.owner)
+    const nameLit = JSON.stringify(group.name)
+    const threadSelections: string[] = []
+
+    for (const { cacheKey, item } of group.entries) {
+      const threadAlias = `t${threadIndex++}`
+      aliasMap.set(`${repoAlias}.${threadAlias}`, {
+        repoAlias,
+        threadAlias,
+        cacheKey,
+        item,
+      })
+      threadSelections.push(`    ${buildThreadSelection(threadAlias, item)}`)
     }
-    else {
-      fragments.push(`
-        ${alias}: repository(owner: ${ownerLit}, name: ${nameLit}) {
-          issueOrPullRequest(number: ${item.subjectNumber}) {
-            __typename
-            ... on Issue {
-              state
-              url
-              author { __typename login avatarUrl }
-              comments { totalCount }
-              participants(first: 6) { nodes { login avatarUrl } }
-              reactionGroups { content reactors { totalCount } }
-            }
-            ... on PullRequest {
-              state
-              isDraft
-              url
-              author { __typename login avatarUrl }
-              comments { totalCount }
-              participants(first: 6) { nodes { login avatarUrl } }
-              reactionGroups { content reactors { totalCount } }
-            }
-          }
-        }
-      `)
-    }
-  })
+
+    repoFragments.push(`  ${repoAlias}: repository(owner: ${ownerLit}, name: ${nameLit}) {\n${threadSelections.join('\n')}\n  }`)
+  }
+
+  const query = repoFragments.length > 0
+    ? `query {\n  rateLimit { limit remaining resetAt cost }\n${repoFragments.join('\n')}\n}`
+    : 'query {}'
 
   return {
-    query: `query {\n${fragments.join('\n')}\n}`,
+    query,
     aliasMap,
   }
 }
 
 export function parseEnrichmentGraphQLResponse(
-  data: Record<string, GraphQLRepoResult | null | undefined>,
-  aliasMap: Map<string, { cacheKey: string, item: NotificationItem }>,
+  data: GraphQLEnrichmentData,
+  aliasMap: Map<string, EnrichmentAliasEntry>,
   now = Date.now(),
 ): Map<string, ThreadEnrichment> {
   const results = new Map<string, ThreadEnrichment>()
 
-  for (const [alias, { cacheKey, item }] of aliasMap.entries()) {
-    const repoResult = data[alias]
-    if (!repoResult)
+  for (const { repoAlias, threadAlias, cacheKey, item } of aliasMap.values()) {
+    const repoNode = data[repoAlias]
+    if (!repoNode || typeof repoNode !== 'object')
       continue
-    const parsed = parseRepoResult(repoResult, item.updatedAt, now)
-    if (parsed)
-      results.set(cacheKey, parsed)
+    const threadNode = (repoNode as GraphQLRepoThreadsResult)[threadAlias]
+    if (!threadNode)
+      continue
+    results.set(cacheKey, parseThreadNode(threadNode, item.subjectKind, item.updatedAt, now))
   }
 
   return results
 }
 
-function collectUniqueNotifications(
+function collectPageNotifications(
   target: Map<string, NotificationItem>,
   pageItems: ForgeNotification[],
   emptyPins: ReadonlySet<string>,
-): void {
+): NotificationItem[] {
+  const mappedPage: NotificationItem[] = []
   for (const item of pageItems) {
     const mapped = mapForgeNotification(item, emptyPins)
+    mappedPage.push(mapped)
     if (!target.has(mapped.id))
       target.set(mapped.id, mapped)
   }
+  return mappedPage
+}
+
+function isRateLimitGraphQLError(errors: GraphQLErrorEntry[] | undefined): boolean {
+  if (!errors || errors.length === 0)
+    return false
+  return errors.some(err => err.type === 'RATE_LIMITED' || SECONDARY_RATE_LIMIT_RE.test(err.message ?? ''))
+}
+
+function isFatalAuthOrRateLimitError(error: unknown): boolean {
+  return error instanceof RateLimitedError
+    || error instanceof AuthenticationRequiredError
+    || error instanceof TokenRevokedError
 }
 
 function isGraphQLRateLimitError(error: unknown): boolean {
@@ -524,14 +582,114 @@ export function extractResetAtFromRateLimitResponse(
 
 export class ForgesGitHubClient implements GitHubGateway {
   private readonly provider: GitHubProvider
+  private readonly rateLimits: RateLimitSnapshot = {}
+  private readonly inaccessibleUntil = new Map<string, number>()
 
-  constructor(token: string) {
+  constructor(token: string, options?: { fetch?: FetchLike }) {
     this.provider = github({
       auth: {
         type: 'token',
         token,
       },
+      fetch: options?.fetch,
+      onRateLimit: ({ rateLimit }) => {
+        this.recordRateLimit(rateLimit)
+      },
     })
+  }
+
+  getRateLimitSnapshot(): RateLimitSnapshot {
+    return {
+      core: this.rateLimits.core
+        ? { ...this.rateLimits.core }
+        : undefined,
+      graphql: this.rateLimits.graphql
+        ? { ...this.rateLimits.graphql }
+        : undefined,
+      rateLimitedUntil: this.rateLimits.rateLimitedUntil,
+    }
+  }
+
+  private recordRateLimit(budget: RateLimit | undefined): void {
+    if (!budget)
+      return
+    const next: RateLimitBudget = {
+      limit: budget.limit,
+      remaining: budget.remaining,
+      resetAt: budget.resetAt?.getTime(),
+    }
+    if (budget.resource === 'graphql')
+      this.rateLimits.graphql = next
+    else if (!budget.resource || budget.resource === 'core')
+      this.rateLimits.core = next
+  }
+
+  private recordGraphQLRateLimit(node: GraphQLRateLimitNode | null | undefined): void {
+    if (!node)
+      return
+    const resetMs = node.resetAt
+      ? Date.parse(node.resetAt)
+      : Number.NaN
+    this.rateLimits.graphql = {
+      limit: node.limit ?? this.rateLimits.graphql?.limit,
+      remaining: node.remaining ?? this.rateLimits.graphql?.remaining,
+      resetAt: Number.isNaN(resetMs)
+        ? this.rateLimits.graphql?.resetAt
+        : resetMs,
+    }
+  }
+
+  private recordRateLimitedError(error: unknown): void {
+    if (error instanceof RateLimitedError) {
+      const resetMs = error.resetAt?.getTime() ?? (Date.now() + DEFAULT_RATE_LIMIT_BACKOFF_MS)
+      this.rateLimits.rateLimitedUntil = Math.max(this.rateLimits.rateLimitedUntil ?? 0, resetMs)
+    }
+  }
+
+  private isGraphQLBudgetExhausted(now = Date.now()): boolean {
+    if (this.rateLimits.rateLimitedUntil && this.rateLimits.rateLimitedUntil > now)
+      return true
+    const gql = this.rateLimits.graphql
+    return Boolean(
+      gql
+      && gql.remaining !== undefined
+      && gql.remaining <= RATE_LIMIT_CRITICAL_THRESHOLD
+      && (!gql.resetAt || gql.resetAt > now),
+    )
+  }
+
+  private markAliasPathInaccessible(
+    path: Array<string | number> | undefined,
+    aliasMap: Map<string, EnrichmentAliasEntry>,
+    expiresAt: number,
+  ): void {
+    const [repoAlias, threadAlias] = path ?? []
+    if (typeof repoAlias !== 'string')
+      return
+    if (typeof threadAlias === 'string') {
+      const entry = aliasMap.get(`${repoAlias}.${threadAlias}`)
+      if (entry)
+        this.inaccessibleUntil.set(entry.cacheKey, expiresAt)
+      return
+    }
+    for (const entry of aliasMap.values()) {
+      if (entry.repoAlias === repoAlias)
+        this.inaccessibleUntil.set(entry.cacheKey, expiresAt)
+    }
+  }
+
+  private recordPartialInaccessibleErrors(
+    errors: GraphQLErrorEntry[] | undefined,
+    aliasMap: Map<string, EnrichmentAliasEntry>,
+    now: number,
+  ): void {
+    if (!errors || errors.length === 0)
+      return
+    const expiresAt = now + INACCESSIBLE_CACHE_TTL_MS
+    for (const err of errors) {
+      if (err.type === 'NOT_FOUND' || err.type === 'FORBIDDEN')
+        this.markAliasPathInaccessible(err.path, aliasMap, expiresAt)
+    }
   }
 
   async getViewer(): Promise<ViewerInfo> {
@@ -542,107 +700,185 @@ export class ForgesGitHubClient implements GitHubGateway {
     }
   }
 
-  async listAllNotifications(options: {
-    force?: boolean
-    onPage?: (items: NotificationItem[], page: number) => void
-  } = {}): Promise<ListNotificationsResult> {
+  private checkFirstPageShortCircuit(
+    page: { etag?: string, nextPollAt?: Date, throttled?: boolean, notModified?: boolean, warnings?: Array<{ code: string }> },
+    fallbackEtag: string | undefined,
+  ): {
+    etag?: string
+    nextPollAt?: string
+    shortCircuit?: ListNotificationsResult
+  } {
+    const etag = page.etag ?? fallbackEtag
+    const nextPollAt = page.nextPollAt?.toISOString()
+    const isThrottled = Boolean(page.throttled || page.warnings?.some(w => w.code === 'feed_throttled'))
+    if (isThrottled || page.notModified) {
+      return {
+        etag,
+        nextPollAt,
+        shortCircuit: {
+          items: [],
+          throttled: isThrottled,
+          notModified: Boolean(page.notModified),
+          etag,
+          nextPollAt,
+        },
+      }
+    }
+    return { etag, nextPollAt }
+  }
+
+  async listAllNotifications(options: ListNotificationsOptions = {}): Promise<ListNotificationsResult> {
     const itemsById = new Map<string, NotificationItem>()
     const emptyPins = new Set<string>()
-    let cursor: Cursor | undefined
+    let cursor: Cursor | undefined = options.etag
+      ? { etag: options.etag }
+      : undefined
     let pageNumber = 0
     let nextPollAt: string | undefined
+    let firstPageEtag: string | undefined = options.etag
 
-    while (true) {
-      const forceFirstPage = pageNumber === 0
-        ? options.force
-        : undefined
-      const page = await this.provider.notifications.list({
-        all: true,
-        perPage: 50,
-        cursor,
-        force: forceFirstPage,
-      }).page()
+    try {
+      while (true) {
+        const page = await this.provider.notifications.list({
+          all: true,
+          perPage: 50,
+          cursor,
+          force: pageNumber === 0
+            ? options.force
+            : undefined,
+        }).page()
 
-      if (pageNumber === 0) {
-        if (page.nextPollAt)
-          nextPollAt = page.nextPollAt.toISOString()
+        if (pageNumber === 0) {
+          const check = this.checkFirstPageShortCircuit(page, firstPageEtag)
+          firstPageEtag = check.etag
+          nextPollAt = check.nextPollAt
+          if (check.shortCircuit)
+            return check.shortCircuit
+        }
 
-        const isThrottled = Boolean(page.throttled || page.warnings?.some(w => w.code === 'feed_throttled'))
-        if (isThrottled || page.notModified) {
+        pageNumber++
+        const pageMapped = collectPageNotifications(itemsById, page.items, emptyPins)
+        options.onPage?.(Array.from(itemsById.values()), pageNumber)
+
+        if (!page.cursor || page.items.length === 0)
+          break
+
+        if (options.shouldStopAfterPage?.(pageMapped, pageNumber)) {
           return {
-            items: [],
-            throttled: isThrottled,
-            notModified: Boolean(page.notModified),
+            items: Array.from(itemsById.values()),
+            throttled: false,
+            partial: true,
+            etag: firstPageEtag,
             nextPollAt,
           }
         }
+
+        cursor = page.cursor
       }
-
-      pageNumber++
-      collectUniqueNotifications(itemsById, page.items, emptyPins)
-
-      options.onPage?.(Array.from(itemsById.values()), pageNumber)
-
-      if (!page.cursor || page.items.length === 0)
-        break
-      cursor = page.cursor
+    }
+    catch (error) {
+      this.recordRateLimitedError(error)
+      throw error
     }
 
     return {
       items: Array.from(itemsById.values()),
       throttled: false,
+      partial: false,
+      etag: firstPageEtag,
       nextPollAt,
     }
   }
 
   private async fetchEnrichmentBatch(chunk: NotificationItem[]): Promise<Map<string, ThreadEnrichment>> {
+    if (chunk.length === 0 || this.isGraphQLBudgetExhausted())
+      return new Map()
+
     const { query, aliasMap } = buildEnrichmentGraphQLQuery(chunk)
     if (aliasMap.size === 0)
       return new Map()
 
     try {
-      const data = await this.provider.graphql<Record<string, GraphQLRepoResult | null>>(query)
-      return parseEnrichmentGraphQLResponse(data, aliasMap)
+      const response = await this.provider.request<GraphQLRawPayload>('POST', '/graphql', {
+        body: { query },
+        mutates: false,
+      })
+      const payload = response.data
+      const now = Date.now()
+      this.recordGraphQLRateLimit(payload?.data?.rateLimit)
+
+      if (isRateLimitGraphQLError(payload?.errors)) {
+        const knownResetMs = this.rateLimits.graphql?.resetAt
+        const backoffResetMs = knownResetMs ?? (now + DEFAULT_RATE_LIMIT_BACKOFF_MS)
+        this.rateLimits.rateLimitedUntil = Math.max(this.rateLimits.rateLimitedUntil ?? 0, backoffResetMs)
+        const errorMessage = payload?.errors?.map(err => err.message).filter(Boolean).join('; ')
+          || 'GraphQL request failed: API rate limit exceeded'
+        throw new RateLimitedError(
+          `GraphQL request failed: ${errorMessage}`,
+          200,
+          JSON.stringify(payload?.errors ?? null).slice(0, 512),
+          {
+            url: 'https://api.github.com/graphql',
+            method: 'POST',
+            resetAt: knownResetMs !== undefined
+              ? new Date(knownResetMs)
+              : undefined,
+          },
+        )
+      }
+
+      if (payload?.data) {
+        this.recordPartialInaccessibleErrors(payload.errors, aliasMap, now)
+        return parseEnrichmentGraphQLResponse(payload.data, aliasMap, now)
+      }
+
+      if (chunk.length > 1)
+        return this.bisectEnrichmentBatch(chunk)
+      return new Map()
     }
     catch (error) {
+      this.recordRateLimitedError(error)
       if (isRateLimitError(error))
         throw error
-      return this.fetchEnrichmentIndividually(chunk)
+      if (isFatalAuthOrRateLimitError(error) || chunk.length <= 1)
+        return new Map()
+      return this.bisectEnrichmentBatch(chunk)
     }
   }
 
-  private async fetchEnrichmentIndividually(chunk: NotificationItem[]): Promise<Map<string, ThreadEnrichment>> {
-    const merged = new Map<string, ThreadEnrichment>()
-    for (const single of chunk) {
-      const { query, aliasMap } = buildEnrichmentGraphQLQuery([single])
-      if (aliasMap.size === 0)
-        continue
-      try {
-        const data = await this.provider.graphql<Record<string, GraphQLRepoResult | null>>(query)
-        for (const [key, value] of parseEnrichmentGraphQLResponse(data, aliasMap).entries())
-          merged.set(key, value)
-      }
-      catch (error) {
-        if (isRateLimitError(error))
-          throw error
-        // Skip inaccessible or deleted threads
-      }
-    }
-    return merged
+  private async bisectEnrichmentBatch(chunk: NotificationItem[]): Promise<Map<string, ThreadEnrichment>> {
+    const mid = Math.floor(chunk.length / 2)
+    const left = await this.fetchEnrichmentBatch(chunk.slice(0, mid))
+    if (this.isGraphQLBudgetExhausted())
+      return left
+    const right = await this.fetchEnrichmentBatch(chunk.slice(mid))
+    for (const [key, value] of right.entries())
+      left.set(key, value)
+    return left
   }
 
   async enrichThreads(items: NotificationItem[]): Promise<Map<string, ThreadEnrichment>> {
+    const now = Date.now()
     const deduped = new Map<string, NotificationItem>()
     for (const item of items) {
       const key = getEnrichmentCacheKey(item)
-      if (key && !deduped.has(key))
-        deduped.set(key, item)
+      if (!key || deduped.has(key))
+        continue
+      const blockedUntil = this.inaccessibleUntil.get(key)
+      if (blockedUntil !== undefined) {
+        if (blockedUntil > now)
+          continue
+        this.inaccessibleUntil.delete(key)
+      }
+      deduped.set(key, item)
     }
 
     const targets = Array.from(deduped.values())
     const merged = new Map<string, ThreadEnrichment>()
 
     for (let i = 0; i < targets.length; i += GRAPHQL_BATCH_SIZE) {
+      if (this.isGraphQLBudgetExhausted())
+        break
       const chunk = targets.slice(i, i + GRAPHQL_BATCH_SIZE)
       const batchResult = await this.fetchEnrichmentBatch(chunk)
       for (const [key, value] of batchResult.entries())
@@ -653,27 +889,45 @@ export class ForgesGitHubClient implements GitHubGateway {
   }
 
   async markRead(id: string): Promise<void> {
-    await this.provider.notifications.markRead({
-      forge: 'github',
-      instance: 'github.com',
-      id,
-    })
+    try {
+      await this.provider.notifications.markRead({
+        forge: 'github',
+        instance: 'github.com',
+        id,
+      })
+    }
+    catch (error) {
+      this.recordRateLimitedError(error)
+      throw error
+    }
   }
 
   async markDone(id: string): Promise<void> {
-    await this.provider.notifications.markDone({
-      forge: 'github',
-      instance: 'github.com',
-      id,
-    })
+    try {
+      await this.provider.notifications.markDone({
+        forge: 'github',
+        instance: 'github.com',
+        id,
+      })
+    }
+    catch (error) {
+      this.recordRateLimitedError(error)
+      throw error
+    }
   }
 
   async unsubscribe(id: string): Promise<void> {
-    await this.provider.notifications.unsubscribe({
-      forge: 'github',
-      instance: 'github.com',
-      id,
-    })
+    try {
+      await this.provider.notifications.unsubscribe({
+        forge: 'github',
+        instance: 'github.com',
+        id,
+      })
+    }
+    catch (error) {
+      this.recordRateLimitedError(error)
+      throw error
+    }
   }
 
   async resolveRateLimitResetAt(error: unknown): Promise<number | undefined> {

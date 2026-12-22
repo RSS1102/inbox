@@ -1,4 +1,5 @@
 // @env node
+import type { StatementSync } from 'node:sqlite'
 import type {
   AppSettings,
   CustomRule,
@@ -19,14 +20,72 @@ const DEFAULT_LAYOUT: WindowLayoutState = {
   browserCollapsed: false,
 }
 
+function cloneSettings(settings: AppSettings): AppSettings {
+  return {
+    ...settings,
+    presets: {
+      ...settings.presets,
+      dependencyBotLogins: [...settings.presets.dependencyBotLogins],
+    },
+  }
+}
+
 export class AppDatabase {
   private readonly db: DatabaseSync
+  private readonly stmtGetKv: StatementSync
+  private readonly stmtSetKv: StatementSync
+  private readonly stmtDeleteKv: StatementSync
+  private readonly stmtGetPins: StatementSync
+  private readonly stmtInsertPin: StatementSync
+  private readonly stmtDeletePin: StatementSync
+  private readonly stmtGetNotifications: StatementSync
+  private readonly stmtGetNotificationById: StatementSync
+  private readonly stmtHasNotification: StatementSync
+  private readonly stmtUpsertNotification: StatementSync
+  private readonly stmtDeleteNotification: StatementSync
+  private readonly stmtGetEnrichment: StatementSync
+  private readonly stmtSetEnrichment: StatementSync
+  private readonly stmtGetDismissedLog: StatementSync
+  private readonly stmtInsertDismissed: StatementSync
+  private readonly stmtPruneDismissed: StatementSync
+
+  private cachedSettings: AppSettings | null = null
+  private cachedCustomRules: CustomRule[] | null = null
+  private cachedPinnedIds: Set<string> | null = null
 
   constructor(filename: string) {
     this.db = new DatabaseSync(filename)
-    if (filename !== ':memory:')
-      this.db.exec('PRAGMA journal_mode = WAL;')
+    if (filename !== ':memory:') {
+      this.db.exec(`
+        PRAGMA journal_mode = WAL;
+        PRAGMA synchronous = NORMAL;
+        PRAGMA temp_store = MEMORY;
+        PRAGMA cache_size = -8000;
+      `)
+    }
     this.initSchema()
+
+    this.stmtGetKv = this.db.prepare('SELECT value FROM kv WHERE key = ?')
+    this.stmtSetKv = this.db.prepare('INSERT INTO kv (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value')
+    this.stmtDeleteKv = this.db.prepare('DELETE FROM kv WHERE key = ?')
+    this.stmtGetPins = this.db.prepare('SELECT notification_id FROM pins')
+    this.stmtInsertPin = this.db.prepare('INSERT INTO pins (notification_id, pinned_at) VALUES (?, ?) ON CONFLICT(notification_id) DO NOTHING')
+    this.stmtDeletePin = this.db.prepare('DELETE FROM pins WHERE notification_id = ?')
+    this.stmtGetNotifications = this.db.prepare('SELECT payload FROM notifications ORDER BY updated_at DESC')
+    this.stmtGetNotificationById = this.db.prepare('SELECT payload FROM notifications WHERE id = ?')
+    this.stmtHasNotification = this.db.prepare('SELECT 1 AS found FROM notifications WHERE id = ?')
+    this.stmtUpsertNotification = this.db.prepare('INSERT INTO notifications (id, payload, updated_at) VALUES (?, ?, ?) ON CONFLICT(id) DO UPDATE SET payload = excluded.payload, updated_at = excluded.updated_at')
+    this.stmtDeleteNotification = this.db.prepare('DELETE FROM notifications WHERE id = ?')
+    this.stmtGetEnrichment = this.db.prepare('SELECT payload FROM thread_enrichment WHERE cache_key = ?')
+    this.stmtSetEnrichment = this.db.prepare('INSERT INTO thread_enrichment (cache_key, payload, fetched_at) VALUES (?, ?, ?) ON CONFLICT(cache_key) DO UPDATE SET payload = excluded.payload, fetched_at = excluded.fetched_at')
+    this.stmtGetDismissedLog = this.db.prepare('SELECT payload FROM dismissed_log ORDER BY dismissed_at DESC LIMIT ?')
+    this.stmtInsertDismissed = this.db.prepare('INSERT INTO dismissed_log (id, notification_id, payload, dismissed_at) VALUES (?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET payload = excluded.payload, dismissed_at = excluded.dismissed_at')
+    this.stmtPruneDismissed = this.db.prepare(`
+      DELETE FROM dismissed_log
+      WHERE id NOT IN (
+        SELECT id FROM dismissed_log ORDER BY dismissed_at DESC LIMIT ?
+      )
+    `)
   }
 
   private initSchema(): void {
@@ -41,6 +100,8 @@ export class AppDatabase {
         payload TEXT NOT NULL,
         updated_at TEXT NOT NULL
       );
+
+      CREATE INDEX IF NOT EXISTS idx_notifications_updated_at ON notifications (updated_at DESC);
 
       CREATE TABLE IF NOT EXISTS thread_enrichment (
         cache_key TEXT PRIMARY KEY,
@@ -64,73 +125,104 @@ export class AppDatabase {
     `)
   }
 
+  private runInTransaction(work: () => void): void {
+    this.db.exec('BEGIN')
+    try {
+      work()
+      this.db.exec('COMMIT')
+    }
+    catch (error) {
+      this.db.exec('ROLLBACK')
+      throw error
+    }
+  }
+
   close(): void {
     this.db.close()
   }
 
   getKv(key: string): string | null {
-    const row = this.db.prepare('SELECT value FROM kv WHERE key = ?').get(key) as { value: string } | undefined
+    const row = this.stmtGetKv.get(key) as { value: string } | undefined
     return row ? row.value : null
   }
 
   setKv(key: string, value: string): void {
-    this.db.prepare('INSERT INTO kv (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value')
-      .run(key, value)
+    this.stmtSetKv.run(key, value)
+    if (key === 'settings')
+      this.cachedSettings = null
+    else if (key === 'custom_rules')
+      this.cachedCustomRules = null
   }
 
   deleteKv(key: string): void {
-    this.db.prepare('DELETE FROM kv WHERE key = ?').run(key)
+    this.stmtDeleteKv.run(key)
+    if (key === 'settings')
+      this.cachedSettings = null
+    else if (key === 'custom_rules')
+      this.cachedCustomRules = null
   }
 
   getSettings(): AppSettings {
+    if (this.cachedSettings)
+      return cloneSettings(this.cachedSettings)
+
     const raw = this.getKv('settings')
+    let resolved: AppSettings
     if (!raw) {
-      return {
-        ...DEFAULT_SETTINGS,
-        presets: { ...DEFAULT_SETTINGS.presets },
+      resolved = cloneSettings(DEFAULT_SETTINGS)
+    }
+    else {
+      try {
+        const parsed = JSON.parse(raw) as Partial<AppSettings>
+        resolved = {
+          ...DEFAULT_SETTINGS,
+          ...parsed,
+          presets: {
+            ...DEFAULT_SETTINGS.presets,
+            ...parsed.presets,
+            dependencyBotLogins: parsed.presets?.dependencyBotLogins
+              ? [...parsed.presets.dependencyBotLogins]
+              : [...DEFAULT_SETTINGS.presets.dependencyBotLogins],
+          },
+        }
+      }
+      catch {
+        resolved = cloneSettings(DEFAULT_SETTINGS)
       }
     }
 
-    try {
-      const parsed = JSON.parse(raw) as Partial<AppSettings>
-      return {
-        ...DEFAULT_SETTINGS,
-        ...parsed,
-        presets: {
-          ...DEFAULT_SETTINGS.presets,
-          ...parsed.presets,
-          dependencyBotLogins: parsed.presets?.dependencyBotLogins
-            ? [...parsed.presets.dependencyBotLogins]
-            : [...DEFAULT_SETTINGS.presets.dependencyBotLogins],
-        },
-      }
-    }
-    catch {
-      return {
-        ...DEFAULT_SETTINGS,
-        presets: { ...DEFAULT_SETTINGS.presets },
-      }
-    }
+    this.cachedSettings = resolved
+    return cloneSettings(resolved)
   }
 
   saveSettings(settings: AppSettings): void {
-    this.setKv('settings', JSON.stringify(settings))
+    this.stmtSetKv.run('settings', JSON.stringify(settings))
+    this.cachedSettings = cloneSettings(settings)
   }
 
   getCustomRules(): CustomRule[] {
+    if (this.cachedCustomRules)
+      return this.cachedCustomRules.map(rule => ({ ...rule }))
+
     const raw = this.getKv('custom_rules')
-    if (!raw)
+    if (!raw) {
+      this.cachedCustomRules = []
       return []
+    }
     try {
-      return JSON.parse(raw) as CustomRule[]
+      const parsed = JSON.parse(raw) as CustomRule[]
+      this.cachedCustomRules = parsed
+      return parsed.map(rule => ({ ...rule }))
     }
     catch {
+      this.cachedCustomRules = []
       return []
     }
   }
 
   saveCustomRules(rules: CustomRule[]): void {
-    this.setKv('custom_rules', JSON.stringify(rules))
+    this.stmtSetKv.run('custom_rules', JSON.stringify(rules))
+    this.cachedCustomRules = rules.map(rule => ({ ...rule }))
   }
 
   getWindowLayout(): WindowLayoutState {
@@ -153,23 +245,45 @@ export class AppDatabase {
   }
 
   getPinnedIds(): Set<string> {
-    const rows = this.db.prepare('SELECT notification_id FROM pins').all() as Array<{ notification_id: string }>
-    return new Set(rows.map(r => r.notification_id))
+    if (!this.cachedPinnedIds) {
+      const rows = this.stmtGetPins.all() as Array<{ notification_id: string }>
+      this.cachedPinnedIds = new Set(rows.map(r => r.notification_id))
+    }
+    return new Set(this.cachedPinnedIds)
   }
 
   setPinned(notificationId: string, pinned: boolean): void {
     if (pinned) {
-      this.db.prepare('INSERT INTO pins (notification_id, pinned_at) VALUES (?, ?) ON CONFLICT(notification_id) DO NOTHING')
-        .run(notificationId, new Date().toISOString())
+      this.stmtInsertPin.run(notificationId, new Date().toISOString())
+      this.cachedPinnedIds?.add(notificationId)
     }
     else {
-      this.db.prepare('DELETE FROM pins WHERE notification_id = ?').run(notificationId)
+      this.stmtDeletePin.run(notificationId)
+      this.cachedPinnedIds?.delete(notificationId)
     }
+  }
+
+  getNotification(id: string): NotificationItem | null {
+    const row = this.stmtGetNotificationById.get(id) as { payload: string } | undefined
+    if (!row)
+      return null
+    try {
+      const parsed = JSON.parse(row.payload) as NotificationItem
+      parsed.pinned = this.getPinnedIds().has(parsed.id)
+      return parsed
+    }
+    catch {
+      return null
+    }
+  }
+
+  hasNotification(id: string): boolean {
+    return this.stmtHasNotification.get(id) !== undefined
   }
 
   getNotifications(): NotificationItem[] {
     const pinnedIds = this.getPinnedIds()
-    const rows = this.db.prepare('SELECT payload FROM notifications ORDER BY updated_at DESC').all() as Array<{ payload: string }>
+    const rows = this.stmtGetNotifications.all() as Array<{ payload: string }>
     const items: NotificationItem[] = []
     for (const row of rows) {
       try {
@@ -185,43 +299,37 @@ export class AppDatabase {
   }
 
   replaceNotifications(items: NotificationItem[]): void {
-    this.db.exec('BEGIN')
-    try {
+    this.runInTransaction(() => {
       this.db.exec('DELETE FROM notifications')
-      const stmt = this.db.prepare('INSERT OR REPLACE INTO notifications (id, payload, updated_at) VALUES (?, ?, ?)')
       for (const item of items)
-        stmt.run(item.id, JSON.stringify(item), item.updatedAt)
-      this.db.exec('COMMIT')
-    }
-    catch (error) {
-      this.db.exec('ROLLBACK')
-      throw error
-    }
+        this.stmtUpsertNotification.run(item.id, JSON.stringify(item), item.updatedAt)
+    })
   }
 
   upsertNotification(item: NotificationItem): void {
-    this.db.prepare('INSERT INTO notifications (id, payload, updated_at) VALUES (?, ?, ?) ON CONFLICT(id) DO UPDATE SET payload = excluded.payload, updated_at = excluded.updated_at')
-      .run(item.id, JSON.stringify(item), item.updatedAt)
+    this.stmtUpsertNotification.run(item.id, JSON.stringify(item), item.updatedAt)
+  }
+
+  upsertNotifications(items: NotificationItem[]): void {
+    if (items.length === 0)
+      return
+    this.runInTransaction(() => {
+      for (const item of items)
+        this.stmtUpsertNotification.run(item.id, JSON.stringify(item), item.updatedAt)
+    })
   }
 
   removeNotifications(ids: string[]): void {
     if (ids.length === 0)
       return
-    this.db.exec('BEGIN')
-    try {
-      const stmt = this.db.prepare('DELETE FROM notifications WHERE id = ?')
+    this.runInTransaction(() => {
       for (const id of ids)
-        stmt.run(id)
-      this.db.exec('COMMIT')
-    }
-    catch (error) {
-      this.db.exec('ROLLBACK')
-      throw error
-    }
+        this.stmtDeleteNotification.run(id)
+    })
   }
 
   getEnrichment(cacheKey: string): ThreadEnrichment | null {
-    const row = this.db.prepare('SELECT payload FROM thread_enrichment WHERE cache_key = ?').get(cacheKey) as { payload: string } | undefined
+    const row = this.stmtGetEnrichment.get(cacheKey) as { payload: string } | undefined
     if (!row)
       return null
     try {
@@ -232,13 +340,36 @@ export class AppDatabase {
     }
   }
 
+  getEnrichments(cacheKeys: Iterable<string>): Map<string, ThreadEnrichment> {
+    const results = new Map<string, ThreadEnrichment>()
+    for (const key of cacheKeys) {
+      if (results.has(key))
+        continue
+      const cached = this.getEnrichment(key)
+      if (cached)
+        results.set(key, cached)
+    }
+    return results
+  }
+
   setEnrichment(cacheKey: string, enrichment: ThreadEnrichment): void {
-    this.db.prepare('INSERT INTO thread_enrichment (cache_key, payload, fetched_at) VALUES (?, ?, ?) ON CONFLICT(cache_key) DO UPDATE SET payload = excluded.payload, fetched_at = excluded.fetched_at')
-      .run(cacheKey, JSON.stringify(enrichment), enrichment.fetchedAt)
+    this.stmtSetEnrichment.run(cacheKey, JSON.stringify(enrichment), enrichment.fetchedAt)
+  }
+
+  setEnrichments(entries: Iterable<[string, ThreadEnrichment]>): void {
+    const list = Array.isArray(entries)
+      ? entries
+      : Array.from(entries)
+    if (list.length === 0)
+      return
+    this.runInTransaction(() => {
+      for (const [cacheKey, enrichment] of list)
+        this.stmtSetEnrichment.run(cacheKey, JSON.stringify(enrichment), enrichment.fetchedAt)
+    })
   }
 
   getDismissedLog(): DismissedEntry[] {
-    const rows = this.db.prepare('SELECT payload FROM dismissed_log ORDER BY dismissed_at DESC LIMIT ?').all(MAX_DISMISSED_LOG) as Array<{ payload: string }>
+    const rows = this.stmtGetDismissedLog.all(MAX_DISMISSED_LOG) as Array<{ payload: string }>
     const entries: DismissedEntry[] = []
     for (const row of rows) {
       try {
@@ -254,23 +385,11 @@ export class AppDatabase {
   addDismissedEntries(entries: DismissedEntry[]): void {
     if (entries.length === 0)
       return
-    this.db.exec('BEGIN')
-    try {
-      const stmt = this.db.prepare('INSERT INTO dismissed_log (id, notification_id, payload, dismissed_at) VALUES (?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET payload = excluded.payload, dismissed_at = excluded.dismissed_at')
+    this.runInTransaction(() => {
       for (const entry of entries)
-        stmt.run(entry.id, entry.notificationId, JSON.stringify(entry), entry.dismissedAt)
-      this.db.prepare(`
-        DELETE FROM dismissed_log
-        WHERE id NOT IN (
-          SELECT id FROM dismissed_log ORDER BY dismissed_at DESC LIMIT ?
-        )
-      `).run(MAX_DISMISSED_LOG)
-      this.db.exec('COMMIT')
-    }
-    catch (error) {
-      this.db.exec('ROLLBACK')
-      throw error
-    }
+        this.stmtInsertDismissed.run(entry.id, entry.notificationId, JSON.stringify(entry), entry.dismissedAt)
+      this.stmtPruneDismissed.run(MAX_DISMISSED_LOG)
+    })
   }
 
   clearDismissedLog(): void {

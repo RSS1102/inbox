@@ -1,42 +1,122 @@
 import type { FilterTab, NotificationItem, RepoGroup } from './types'
 import { MENTION_REVIEW_REASONS, PARTICIPATING_REASONS } from './constants'
 
+const updatedAtMsCache = new WeakMap<NotificationItem, number>()
+const searchHaystackCache = new WeakMap<NotificationItem, string>()
+
+export interface NotificationTabCounts {
+  inbox: number
+  unread: number
+  participating: number
+  mentions: number
+  pinned: number
+}
+
+export function getUpdatedAtMs(item: NotificationItem): number {
+  const cached = updatedAtMsCache.get(item)
+  if (cached !== undefined)
+    return cached
+  const parsed = Date.parse(item.updatedAt)
+  updatedAtMsCache.set(item, parsed)
+  return parsed
+}
+
+function getSearchHaystack(item: NotificationItem): string {
+  const cached = searchHaystackCache.get(item)
+  if (cached !== undefined)
+    return cached
+  const numberPart = item.subjectNumber
+    ? ` #${item.subjectNumber}`
+    : ''
+  const authorPart = item.enrichment?.author?.login
+    ? ` ${item.enrichment.author.login}`
+    : ''
+  const haystack = `${item.title} ${item.repoFullName} ${item.reason}${numberPart}${authorPart}`.toLowerCase()
+  searchHaystackCache.set(item, haystack)
+  return haystack
+}
+
+function matchesTab(item: NotificationItem, tab: Exclude<FilterTab, 'dismissed'>): boolean {
+  if (tab === 'inbox')
+    return true
+  if (tab === 'unread')
+    return item.unread
+  if (tab === 'participating')
+    return PARTICIPATING_REASONS.has(item.reason)
+  if (tab === 'mentions')
+    return MENTION_REVIEW_REASONS.has(item.reason)
+  return item.pinned
+}
+
+function matchesAllTokens(haystack: string, tokens: string[]): boolean {
+  for (let i = 0; i < tokens.length; i++) {
+    if (!haystack.includes(tokens[i]))
+      return false
+  }
+  return true
+}
+
 export function filterNotifications(
   items: NotificationItem[],
   tab: Exclude<FilterTab, 'dismissed'>,
   query: string,
 ): NotificationItem[] {
   const normalizedQuery = query.trim().toLowerCase()
+  if (tab === 'inbox' && !normalizedQuery)
+    return items.slice()
 
-  return items.filter((item) => {
-    if (tab === 'unread' && !item.unread)
-      return false
-    if (tab === 'participating' && !PARTICIPATING_REASONS.has(item.reason))
-      return false
-    if (tab === 'mentions' && !MENTION_REVIEW_REASONS.has(item.reason))
-      return false
-    if (tab === 'pinned' && !item.pinned)
-      return false
+  const tokens = normalizedQuery
+    ? normalizedQuery.split(/\s+/)
+    : null
+  const result: NotificationItem[] = []
 
-    if (!normalizedQuery)
-      return true
+  for (let i = 0; i < items.length; i++) {
+    const item = items[i]
+    if (!matchesTab(item, tab))
+      continue
+    if (tokens && !matchesAllTokens(getSearchHaystack(item), tokens))
+      continue
+    result.push(item)
+  }
 
-    const haystack = [
-      item.title,
-      item.repoFullName,
-      item.reason,
-      item.subjectNumber
-        ? `#${item.subjectNumber}`
-        : '',
-      item.enrichment?.author?.login ?? '',
-    ].join(' ').toLowerCase()
+  return result
+}
 
-    return normalizedQuery.split(/\s+/).every(token => haystack.includes(token))
-  })
+export function countNotificationTabs(items: NotificationItem[]): NotificationTabCounts {
+  let unread = 0
+  let participating = 0
+  let mentions = 0
+  let pinned = 0
+
+  for (let i = 0; i < items.length; i++) {
+    const item = items[i]
+    if (item.unread)
+      unread++
+    if (PARTICIPATING_REASONS.has(item.reason))
+      participating++
+    if (MENTION_REVIEW_REASONS.has(item.reason))
+      mentions++
+    if (item.pinned)
+      pinned++
+  }
+
+  return {
+    inbox: items.length,
+    unread,
+    participating,
+    mentions,
+    pinned,
+  }
 }
 
 export function sortNotificationsByDate(items: NotificationItem[]): NotificationItem[] {
-  return [...items].sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt))
+  if (items.length <= 1)
+    return items.slice()
+
+  for (let i = 0; i < items.length; i++)
+    getUpdatedAtMs(items[i])
+
+  return items.slice().sort((a, b) => getUpdatedAtMs(b) - getUpdatedAtMs(a))
 }
 
 export function resolveRepoAvatarUrl(repoOwner: string, avatarUrl?: string): string | undefined {
@@ -51,7 +131,8 @@ export function resolveRepoAvatarUrl(repoOwner: string, avatarUrl?: string): str
 export function groupNotificationsByRepo(items: NotificationItem[]): RepoGroup[] {
   const groups = new Map<string, { group: RepoGroup, latestUpdatedAt: number }>()
 
-  for (const item of items) {
+  for (let i = 0; i < items.length; i++) {
+    const item = items[i]
     let entry = groups.get(item.repoFullName)
     if (!entry) {
       entry = {
@@ -72,23 +153,26 @@ export function groupNotificationsByRepo(items: NotificationItem[]): RepoGroup[]
     entry.group.items.push(item)
     if (item.unread)
       entry.group.unreadCount++
-    const ts = Date.parse(item.updatedAt)
+    const ts = getUpdatedAtMs(item)
     if (!Number.isNaN(ts) && ts > entry.latestUpdatedAt)
       entry.latestUpdatedAt = ts
   }
 
-  return Array.from(groups.values())
-    .sort((a, b) => {
-      if (b.group.items.length !== a.group.items.length)
-        return b.group.items.length - a.group.items.length
-      if (b.latestUpdatedAt !== a.latestUpdatedAt)
-        return b.latestUpdatedAt - a.latestUpdatedAt
-      return a.group.repoFullName.localeCompare(b.group.repoFullName)
-    })
-    .map(({ group }) => ({
-      ...group,
-      repoOwnerAvatarUrl: resolveRepoAvatarUrl(group.repoOwner, group.repoOwnerAvatarUrl),
-    }))
+  const sorted = Array.from(groups.values()).sort((a, b) => {
+    if (b.group.items.length !== a.group.items.length)
+      return b.group.items.length - a.group.items.length
+    if (b.latestUpdatedAt !== a.latestUpdatedAt)
+      return b.latestUpdatedAt - a.latestUpdatedAt
+    return a.group.repoFullName.localeCompare(b.group.repoFullName)
+  })
+
+  const result: RepoGroup[] = []
+  for (let i = 0; i < sorted.length; i++) {
+    const { group } = sorted[i]
+    group.repoOwnerAvatarUrl = resolveRepoAvatarUrl(group.repoOwner, group.repoOwnerAvatarUrl)
+    result.push(group)
+  }
+  return result
 }
 
 export function formatRelativeTime(isoDate: string, now = Date.now()): string {

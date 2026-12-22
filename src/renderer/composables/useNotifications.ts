@@ -11,8 +11,13 @@ import type {
   SyncStatus,
 } from '../../shared/types'
 import { computed, onBeforeUnmount, onMounted, shallowRef, watch } from 'vue'
-import { DEFAULT_SETTINGS, MENTION_REVIEW_REASONS, PARTICIPATING_REASONS } from '../../shared/constants'
-import { filterNotifications, groupNotificationsByRepo, resolveRepoAvatarUrl } from '../../shared/filter'
+import { DEFAULT_SETTINGS } from '../../shared/constants'
+import {
+  countNotificationTabs,
+  filterNotifications,
+  groupNotificationsByRepo,
+  resolveRepoAvatarUrl,
+} from '../../shared/filter'
 import { LeaveRefetchTracker } from '../../shared/leave-refetch'
 
 function detectMacPlatform(): boolean {
@@ -67,6 +72,13 @@ export function useNotifications() {
       void window.api.refreshItem(id).catch(() => {})
   }
 
+  const notificationsById = computed<Map<string, NotificationItem>>(() => {
+    const map = new Map<string, NotificationItem>()
+    for (const item of notifications.value)
+      map.set(item.id, item)
+    return map
+  })
+
   const tabItems = computed<NotificationItem[]>(() => {
     if (activeTab.value === 'dismissed')
       return []
@@ -78,10 +90,12 @@ export function useNotifications() {
       return []
     if (!searchQuery.value.trim())
       return tabItems.value
-    return filterNotifications(tabItems.value, activeTab.value, searchQuery.value)
+    return filterNotifications(tabItems.value, 'inbox', searchQuery.value)
   })
 
   const repoGroups = computed<RepoGroup[]>(() => {
+    if (settings.value.grouping !== 'repo' || activeTab.value === 'dismissed')
+      return []
     return groupNotificationsByRepo(filteredItems.value)
   })
 
@@ -123,7 +137,7 @@ export function useNotifications() {
   const selectedNotification = computed<NotificationItem | null>(() => {
     if (!selectedId.value)
       return null
-    return notifications.value.find(item => item.id === selectedId.value) ?? null
+    return notificationsById.value.get(selectedId.value) ?? null
   })
 
   const activeBrowserTarget = computed(() => {
@@ -188,13 +202,9 @@ export function useNotifications() {
   })
 
   const counts = computed(() => {
-    const all = notifications.value
+    const tabCounts = countNotificationTabs(notifications.value)
     return {
-      inbox: all.length,
-      unread: all.filter(i => i.unread).length,
-      participating: all.filter(i => PARTICIPATING_REASONS.has(i.reason)).length,
-      mentions: all.filter(i => MENTION_REVIEW_REASONS.has(i.reason)).length,
-      pinned: all.filter(i => i.pinned).length,
+      ...tabCounts,
       dismissed: dismissed.value.length,
     }
   })

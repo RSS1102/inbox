@@ -120,4 +120,87 @@ describe('appDatabase', () => {
     expect(loaded.presets.cancelledCi).toBe(false)
     expect(loaded.presets.staleDays).toBe(5)
   })
+
+  it('supports single-row lookups, batch enrichment/notification transactions, and cache invalidation', () => {
+    const db = createDb()
+    const itemA: NotificationItem = {
+      id: 'a',
+      repoOwner: 'antfu',
+      repoName: 'unocss',
+      repoFullName: 'antfu/unocss',
+      title: 'Item A',
+      reason: 'mention',
+      unread: true,
+      subjectKind: 'pull_request',
+      subjectNumber: 1,
+      subjectUrl: 'https://github.com/antfu/unocss/pull/1',
+      updatedAt: '2026-12-22T10:00:00.000Z',
+      pinned: false,
+    }
+    const itemB: NotificationItem = {
+      ...itemA,
+      id: 'b',
+      title: 'Item B',
+      subjectNumber: 2,
+      subjectUrl: 'https://github.com/antfu/unocss/pull/2',
+    }
+
+    db.upsertNotifications([itemA, itemB])
+    expect(db.hasNotification('a')).toBe(true)
+    expect(db.hasNotification('missing')).toBe(false)
+    expect(db.getNotification('b')?.title).toBe('Item B')
+    expect(db.getNotification('missing')).toBeNull()
+
+    db.setPinned('a', true)
+    expect(db.getNotification('a')?.pinned).toBe(true)
+    db.setPinned('a', false)
+    expect(db.getNotification('a')?.pinned).toBe(false)
+
+    db.setEnrichments([
+      [
+        'antfu/unocss#pull_request#1',
+        {
+          state: 'merged',
+          participants: [],
+          fetchedAt: 10,
+          updatedAt: itemA.updatedAt,
+        },
+      ],
+      [
+        'antfu/unocss#pull_request#2',
+        {
+          state: 'open',
+          participants: [],
+          fetchedAt: 20,
+          updatedAt: itemB.updatedAt,
+        },
+      ],
+    ])
+    const batch = db.getEnrichments([
+      'antfu/unocss#pull_request#1',
+      'antfu/unocss#pull_request#2',
+      'antfu/unocss#pull_request#999',
+    ])
+    expect(batch.size).toBe(2)
+    expect(batch.get('antfu/unocss#pull_request#1')?.state).toBe('merged')
+    expect(batch.get('antfu/unocss#pull_request#2')?.state).toBe('open')
+
+    // Mutating returned settings/rules must not corrupt the internal cache
+    const settings = db.getSettings()
+    settings.dryRun = true
+    expect(db.getSettings().dryRun).toBe(false)
+
+    db.saveCustomRules([
+      {
+        id: 'r1',
+        name: 'Rule 1',
+        enabled: true,
+        action: 'markDone',
+        repoPattern: 'antfu/*',
+      },
+    ])
+    expect(db.getCustomRules()).toHaveLength(1)
+    db.deleteKv('custom_rules')
+    expect(db.getCustomRules()).toHaveLength(0)
+  })
 })

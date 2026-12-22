@@ -1,58 +1,132 @@
+import type { FetchLike } from 'forges'
 import type { NotificationItem } from '../shared/types'
-import { describe, expect, it } from 'vitest'
+import { RateLimitedError } from 'forges'
+import { describe, expect, it, vi } from 'vitest'
 import {
   buildEnrichmentGraphQLQuery,
   extractResetAtFromRateLimitResponse,
+  ForgesGitHubClient,
   getEnrichmentCacheKey,
   parseEnrichmentGraphQLResponse,
 } from './github-client'
 
+function makeNotification(overrides: Partial<NotificationItem> & { id: string }): NotificationItem {
+  const { id, ...rest } = overrides
+  return {
+    id,
+    repoOwner: 'antfu',
+    repoName: 'unocss',
+    repoFullName: 'antfu/unocss',
+    title: `Notification ${id}`,
+    reason: 'subscribed',
+    unread: true,
+    subjectKind: 'pull_request',
+    subjectNumber: 101,
+    subjectUrl: 'https://github.com/antfu/unocss/pull/101',
+    updatedAt: '2026-12-22T09:00:00.000Z',
+    pinned: false,
+    ...rest,
+  }
+}
+
+function makeRawRestNotification(id: string, updatedAt: string, number: number) {
+  return {
+    id,
+    unread: true,
+    reason: 'mention',
+    updated_at: updatedAt,
+    last_read_at: null,
+    url: `https://api.github.com/notifications/threads/${id}`,
+    subject: {
+      title: `Thread ${id}`,
+      url: `https://api.github.com/repos/antfu/unocss/pulls/${number}`,
+      latest_comment_url: null,
+      type: 'PullRequest',
+    },
+    repository: {
+      id: 1,
+      name: 'unocss',
+      full_name: 'antfu/unocss',
+      owner: {
+        login: 'antfu',
+        avatar_url: 'https://avatars.githubusercontent.com/u/11247099',
+      },
+      html_url: 'https://github.com/antfu/unocss',
+    },
+  }
+}
+
 describe('github-client GraphQL enrichment', () => {
-  it('builds batched GraphQL query and parses PR, Issue, and Discussion responses', () => {
+  it('groups threads by repository, deduplicates keys, skips non-enrichable kinds, and parses responses', () => {
     const items: NotificationItem[] = [
-      {
+      makeNotification({
         id: '1',
-        repoOwner: 'antfu',
-        repoName: 'unocss',
-        repoFullName: 'antfu/unocss',
         title: 'chore(deps): update vite',
-        reason: 'subscribed',
-        unread: true,
         subjectKind: 'pull_request',
         subjectNumber: 101,
         subjectUrl: 'https://github.com/antfu/unocss/pull/101',
-        updatedAt: '2026-12-22T09:00:00.000Z',
-        pinned: false,
-      },
-      {
+      }),
+      // Duplicate thread key for PR #101 should be deduplicated
+      makeNotification({
+        id: '1-dup',
+        title: 'Duplicate PR notification',
+        subjectKind: 'pull_request',
+        subjectNumber: 101,
+        subjectUrl: 'https://github.com/antfu/unocss/pull/101',
+      }),
+      makeNotification({
         id: '2',
-        repoOwner: 'antfu',
-        repoName: 'unocss',
-        repoFullName: 'antfu/unocss',
         title: 'Question about presetWind4',
         reason: 'comment',
-        unread: true,
         subjectKind: 'discussion',
         subjectNumber: 55,
         subjectUrl: 'https://github.com/antfu/unocss/discussions/55',
         updatedAt: '2026-12-22T08:00:00.000Z',
-        pinned: false,
-      },
+      }),
+      makeNotification({
+        id: '3',
+        repoOwner: 'vitejs',
+        repoName: 'vite',
+        repoFullName: 'vitejs/vite',
+        title: 'HMR issue',
+        subjectKind: 'issue',
+        subjectNumber: 88,
+        subjectUrl: 'https://github.com/vitejs/vite/issues/88',
+        updatedAt: '2026-12-22T07:00:00.000Z',
+      }),
+      // Non-enrichable release notification must be excluded
+      makeNotification({
+        id: '4',
+        subjectKind: 'release',
+        subjectNumber: undefined,
+        subjectUrl: 'https://github.com/antfu/unocss/releases/tag/v1.0.0',
+      }),
     ]
 
     const { query, aliasMap } = buildEnrichmentGraphQLQuery(items)
-    expect(query).toContain('issueOrPullRequest(number: 101)')
+
+    // Only 2 repository lookups for 3 unique threads across 2 repos (not 3 or 4)
+    expect(query.match(/repository\(/g)).toHaveLength(2)
+    expect(query).toContain('rateLimit { limit remaining resetAt cost }')
+    expect(query).toContain('pullRequest(number: 101)')
     expect(query).toContain('discussion(number: 55)')
+    expect(query).toContain('issue(number: 88)')
+    expect(query).not.toContain('comments { totalCount }')
+    expect(aliasMap.size).toBe(3)
 
     const parsed = parseEnrichmentGraphQLResponse({
-      n0: {
-        issueOrPullRequest: {
-          __typename: 'PullRequest',
+      rateLimit: {
+        limit: 5000,
+        remaining: 4990,
+        resetAt: '2026-12-22T10:00:00Z',
+        cost: 2,
+      },
+      r0: {
+        t0: {
           state: 'MERGED',
           isDraft: false,
           url: 'https://github.com/antfu/unocss/pull/101',
           author: { __typename: 'Bot', login: 'renovate[bot]', avatarUrl: 'https://avatars.githubusercontent.com/in/2740' },
-          comments: { totalCount: 2 },
           participants: {
             nodes: [
               { login: 'antfu', avatarUrl: 'https://avatars.githubusercontent.com/u/11247099' },
@@ -69,30 +143,216 @@ describe('github-client GraphQL enrichment', () => {
             },
           ],
         },
-      },
-      n1: {
-        discussion: {
+        t1: {
           closed: false,
           url: 'https://github.com/antfu/unocss/discussions/55',
           author: { __typename: 'User', login: 'octocat' },
-          comments: { totalCount: 4 },
+          reactionGroups: [],
+        },
+      },
+      r1: {
+        t2: {
+          state: 'CLOSED',
+          url: 'https://github.com/vitejs/vite/issues/88',
+          author: { __typename: 'User', login: 'patak-dev' },
+          participants: { nodes: [] },
           reactionGroups: [],
         },
       },
     }, aliasMap, 999)
 
-    const prKey = getEnrichmentCacheKey(items[0])!
-    const pr = parsed.get(prKey)!
+    const pr = parsed.get(getEnrichmentCacheKey(items[0])!)!
     expect(pr.state).toBe('merged')
     expect(pr.author?.isBot).toBe(true)
     expect(pr.participants.map(p => p.login)).toEqual(['renovate[bot]', 'antfu'])
     expect(pr.reactions?.thumbsUp).toBe(5)
     expect(pr.reactions?.heart).toBe(3)
 
-    const discKey = getEnrichmentCacheKey(items[1])!
-    const disc = parsed.get(discKey)!
+    const disc = parsed.get(getEnrichmentCacheKey(items[2])!)!
     expect(disc.state).toBe('open')
     expect(disc.author?.login).toBe('octocat')
+
+    const issue = parsed.get(getEnrichmentCacheKey(items[3])!)!
+    expect(issue.state).toBe('closed')
+    expect(issue.author?.login).toBe('patak-dev')
+  })
+
+  it('sends ETag via If-None-Match, handles 304 Not Modified, and supports early pagination stop', async () => {
+    const requests: Array<{ url: string, ifNoneMatch: string | null }> = []
+    let mode: 'full' | 'notModified' | 'incremental' = 'full'
+
+    const mockFetch: FetchLike = vi.fn(async (input, init) => {
+      const url = typeof input === 'string'
+        ? input
+        : input.toString()
+      const headers = new Headers(init?.headers)
+      requests.push({
+        url,
+        ifNoneMatch: headers.get('if-none-match'),
+      })
+
+      if (mode === 'notModified') {
+        return new Response(null, {
+          status: 304,
+          headers: {
+            'etag': '"etag-page-1"',
+            'x-poll-interval': '60',
+            'x-ratelimit-limit': '5000',
+            'x-ratelimit-remaining': '4999',
+            'x-ratelimit-resource': 'core',
+          },
+        })
+      }
+
+      if (url.includes('page=2')) {
+        return new Response(JSON.stringify([
+          makeRawRestNotification('p2-1', '2026-12-22T08:00:00.000Z', 2),
+        ]), {
+          status: 200,
+          headers: {
+            'content-type': 'application/json',
+            'x-ratelimit-limit': '5000',
+            'x-ratelimit-remaining': '4998',
+            'x-ratelimit-resource': 'core',
+          },
+        })
+      }
+
+      return new Response(JSON.stringify([
+        makeRawRestNotification('p1-1', '2026-12-22T09:00:00.000Z', 1),
+      ]), {
+        status: 200,
+        headers: {
+          'content-type': 'application/json',
+          'etag': '"etag-page-1"',
+          'link': '<https://api.github.com/notifications?all=true&per_page=50&page=2>; rel="next"',
+          'x-poll-interval': '60',
+          'x-ratelimit-limit': '5000',
+          'x-ratelimit-remaining': '4999',
+          'x-ratelimit-resource': 'core',
+        },
+      })
+    })
+
+    const client = new ForgesGitHubClient('ghp_test_token', { fetch: mockFetch })
+
+    // Full sync reads both pages and returns page-1 ETag
+    const full = await client.listAllNotifications({ force: true })
+    expect(full.items.map(i => i.id)).toEqual(['p1-1', 'p2-1'])
+    expect(full.etag).toBe('"etag-page-1"')
+    expect(full.partial).toBe(false)
+    expect(requests).toHaveLength(2)
+
+    // Conditional poll sends If-None-Match and stops with 304 (1 request, 0 extra pages)
+    mode = 'notModified'
+    requests.length = 0
+    const notMod = await client.listAllNotifications({ force: true, etag: full.etag })
+    expect(notMod.notModified).toBe(true)
+    expect(notMod.etag).toBe('"etag-page-1"')
+    expect(requests).toHaveLength(1)
+    expect(requests[0]?.ifNoneMatch).toBe('"etag-page-1"')
+
+    // Incremental stop avoids fetching page 2 when shouldStopAfterPage returns true
+    mode = 'incremental'
+    requests.length = 0
+    const partial = await client.listAllNotifications({
+      force: true,
+      etag: full.etag,
+      shouldStopAfterPage: () => true,
+    })
+    expect(partial.partial).toBe(true)
+    expect(partial.items.map(i => i.id)).toEqual(['p1-1'])
+    expect(requests).toHaveLength(1)
+    expect(client.getRateLimitSnapshot().core?.remaining).toBe(4999)
+  })
+
+  it('uses partial GraphQL data without N-request fallback and negatively caches inaccessible threads', async () => {
+    const graphqlCalls: string[] = []
+    const mockFetch: FetchLike = vi.fn(async (_input, init) => {
+      const body = JSON.parse(String(init?.body ?? '{}')) as { query: string }
+      graphqlCalls.push(body.query)
+      return new Response(JSON.stringify({
+        data: {
+          rateLimit: {
+            limit: 5000,
+            remaining: 4980,
+            resetAt: '2026-12-22T12:00:00Z',
+            cost: 1,
+          },
+          r0: {
+            t0: {
+              state: 'MERGED',
+              isDraft: false,
+              url: 'https://github.com/antfu/unocss/pull/10',
+              author: { __typename: 'User', login: 'antfu' },
+              participants: { nodes: [] },
+              reactionGroups: [],
+            },
+            t1: null,
+          },
+        },
+        errors: [
+          {
+            type: 'NOT_FOUND',
+            path: ['r0', 't1'],
+            message: 'Could not resolve to a PullRequest with the number of 999.',
+          },
+        ],
+      }), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      })
+    })
+
+    const client = new ForgesGitHubClient('ghp_test_token', { fetch: mockFetch })
+    const okItem = makeNotification({ id: 'ok', subjectNumber: 10, subjectUrl: 'https://github.com/antfu/unocss/pull/10' })
+    const missingItem = makeNotification({ id: 'missing', subjectNumber: 999, subjectUrl: 'https://github.com/antfu/unocss/pull/999' })
+
+    const firstResult = await client.enrichThreads([okItem, missingItem])
+    expect(graphqlCalls).toHaveLength(1)
+    expect(firstResult.get(getEnrichmentCacheKey(okItem)!)?.state).toBe('merged')
+    expect(firstResult.has(getEnrichmentCacheKey(missingItem)!)).toBe(false)
+    expect(client.getRateLimitSnapshot().graphql?.remaining).toBe(4980)
+
+    // Subsequent call for the known NOT_FOUND thread is skipped via negative cache (0 GraphQL calls)
+    const secondResult = await client.enrichThreads([missingItem])
+    expect(graphqlCalls).toHaveLength(1)
+    expect(secondResult.size).toBe(0)
+  })
+
+  it('aborts GraphQL enrichment immediately on RATE_LIMITED without individual fallback requests', async () => {
+    const mockFetch: FetchLike = vi.fn(async () => {
+      return new Response(JSON.stringify({
+        data: {
+          rateLimit: {
+            limit: 5000,
+            remaining: 0,
+            resetAt: '2099-01-01T00:00:00Z',
+            cost: 0,
+          },
+        },
+        errors: [
+          { type: 'RATE_LIMITED', message: 'API rate limit already exceeded' },
+        ],
+      }), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      })
+    })
+
+    const client = new ForgesGitHubClient('ghp_test_token', { fetch: mockFetch })
+    const items = Array.from({ length: 10 }, (_, idx) =>
+      makeNotification({ id: `r-${idx}`, subjectNumber: idx + 1 }))
+
+    await expect(client.enrichThreads(items)).rejects.toThrow(RateLimitedError)
+    // Strictly 1 request, NOT 1 + 10 individual fallback requests
+    expect(mockFetch).toHaveBeenCalledTimes(1)
+    expect(client.getRateLimitSnapshot().rateLimitedUntil).toBeGreaterThan(Date.now())
+
+    // Subsequent call while rateLimitedUntil is active sends 0 requests
+    const skipped = await client.enrichThreads(items)
+    expect(skipped.size).toBe(0)
+    expect(mockFetch).toHaveBeenCalledTimes(1)
   })
 
   it('extracts reset timestamp from GitHub /rate_limit response for REST and GraphQL', () => {

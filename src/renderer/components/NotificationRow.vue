@@ -61,23 +61,34 @@ const stateIcon = computed(() => {
 
 const reasonMeta = computed(() => REASON_META[props.item.reason] ?? REASON_META.unknown)
 
+const REACTION_KEYS = Object.keys(REACTION_EMOJI) as Array<keyof ReactionCounts>
+
 const visibleParticipants = computed<ActorInfo[]>(() => {
-  const list = props.item.enrichment?.participants ?? []
-  const filtered = props.settings.hideBotAvatars
-    ? list.filter(actor => !actor.isBot)
-    : list
-  return filtered.slice(0, 3)
+  const list = props.item.enrichment?.participants
+  if (!list || list.length === 0)
+    return []
+  const hideBots = props.settings.hideBotAvatars
+  const visible: ActorInfo[] = []
+  for (let i = 0; i < list.length && visible.length < 3; i++) {
+    const actor = list[i]
+    if (!hideBots || !actor.isBot)
+      visible.push(actor)
+  }
+  return visible
 })
 
 const notableReactions = computed(() => {
   if (!props.settings.showReactions || !props.item.enrichment?.reactions)
     return []
   const reactions = props.item.enrichment.reactions
-  const keys = Object.keys(REACTION_EMOJI) as Array<keyof ReactionCounts>
-  return keys
-    .filter(k => reactions[k] >= 3)
-    .map(k => ({ emoji: REACTION_EMOJI[k], count: reactions[k] }))
-    .slice(0, 3)
+  const result: Array<{ emoji: string, count: number }> = []
+  for (let i = 0; i < REACTION_KEYS.length && result.length < 3; i++) {
+    const key = REACTION_KEYS[i]
+    const count = reactions[key]
+    if (count >= 3)
+      result.push({ emoji: REACTION_EMOJI[key], count })
+  }
+  return result
 })
 
 const subjectNumber = computed(() => resolveSubjectNumber(props.item))
@@ -96,6 +107,7 @@ const hasMetadataRow = computed(() => {
 
 <template>
   <div
+    :data-notification-id="item.id"
     class="group px-4 py-2 border-b border-neutral-200/70 bg-[var(--row-bg)] flex gap-2.5 cursor-pointer transition-colors items-start relative dark:border-neutral-800/70"
     :class="selected
       ? '[--row-bg:#e0f4fe] dark:[--row-bg:#0b2738]'
@@ -214,6 +226,8 @@ const hasMetadataRow = computed(() => {
             :src="actor.avatarUrl"
             :alt="actor.login"
             :title="actor.login"
+            loading="lazy"
+            decoding="async"
             class="rounded-full h-4 w-4 ring-1 ring-white dark:ring-[#0d1117]"
           >
         </div>

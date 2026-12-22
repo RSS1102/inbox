@@ -1,6 +1,8 @@
 <script setup lang="ts">
+import type { ComponentPublicInstance } from 'vue'
 import type { AppSettings, NotificationItem, RepoGroup } from '../../shared/types'
-import { shallowRef, useTemplateRef, watch } from 'vue'
+import { computed, shallowRef, useTemplateRef, watch } from 'vue'
+import { useVirtualList } from '../composables/useVirtualList'
 import NotificationRow from './NotificationRow.vue'
 import RepoList from './RepoList.vue'
 
@@ -31,7 +33,39 @@ const props = defineProps<Props>()
 const emit = defineEmits<Emits>()
 
 const scrollRef = useTemplateRef<HTMLDivElement>('scrollRef')
+const repoHeaderRef = useTemplateRef<HTMLDivElement>('repoHeaderRef')
 const headerAvatarFailed = shallowRef(false)
+
+const activeListItems = computed<NotificationItem[]>(() => {
+  if (props.settings.grouping === 'repo' && props.activeRepoGroup)
+    return props.activeRepoGroup.items
+  if (props.settings.grouping === 'flat')
+    return props.items
+  return []
+})
+
+const {
+  isVirtualized,
+  virtualWindow,
+  visibleSlice,
+  onScroll,
+  measureItem,
+  scrollToId,
+} = useVirtualList({
+  items: activeListItems,
+  scrollElement: scrollRef,
+  headerOffset: () => repoHeaderRef.value?.offsetHeight ?? 0,
+})
+
+function bindRowRef(id: string, instance: Element | ComponentPublicInstance | null): void {
+  if (!isVirtualized.value || !instance)
+    return
+  const el = instance instanceof HTMLElement
+    ? instance
+    : (instance as ComponentPublicInstance).$el
+  if (el instanceof HTMLElement)
+    measureItem(id, el)
+}
 
 watch(() => props.activeRepoGroup?.repoOwnerAvatarUrl, () => {
   headerAvatarFailed.value = false
@@ -41,10 +75,15 @@ watch(() => props.activeRepoGroup?.repoFullName, (next, prev) => {
   if (next && next !== prev && scrollRef.value)
     scrollRef.value.scrollTop = 0
 })
+
+watch(() => props.selectedId, (nextId) => {
+  if (nextId && activeListItems.value.length > 0)
+    void scrollToId(nextId)
+})
 </script>
 
 <template>
-  <div ref="scrollRef" class="flex-1 overflow-y-auto">
+  <div ref="scrollRef" class="flex-1 overflow-y-auto" @scroll.passive="onScroll">
     <div
       v-if="syncing"
       class="text-[11px] text-sky-700 px-4 py-1.5 border-b border-neutral-200/70 bg-sky-500/8 flex gap-2 items-center dark:text-sky-300 dark:border-neutral-800/70"
@@ -58,7 +97,7 @@ watch(() => props.activeRepoGroup?.repoFullName, (next, prev) => {
     </div>
 
     <template v-if="settings.grouping === 'repo' && activeRepoGroup">
-      <div class="px-4 py-2 border-b panel-border bg-neutral-50/95 top-0 sticky z-10 backdrop-blur dark:bg-neutral-900/95">
+      <div ref="repoHeaderRef" class="px-4 py-2 border-b panel-border bg-neutral-50/95 top-0 sticky z-10 backdrop-blur dark:bg-neutral-900/95">
         <div class="flex gap-2 items-center justify-between">
           <button
             type="button"
@@ -122,9 +161,11 @@ watch(() => props.activeRepoGroup?.repoFullName, (next, prev) => {
       </div>
 
       <template v-else>
+        <div v-if="virtualWindow.topPadding > 0" aria-hidden="true" :style="{ height: `${virtualWindow.topPadding}px` }" />
         <NotificationRow
-          v-for="item in activeRepoGroup.items"
+          v-for="item in visibleSlice"
           :key="item.id"
+          :ref="(el) => bindRowRef(item.id, el)"
           :item="item"
           :selected="selectedId === item.id"
           :settings="settings"
@@ -134,6 +175,7 @@ watch(() => props.activeRepoGroup?.repoFullName, (next, prev) => {
           @unsubscribe="emit('unsubscribe', $event)"
           @toggle-pin="emit('togglePin', $event)"
         />
+        <div v-if="virtualWindow.bottomPadding > 0" aria-hidden="true" :style="{ height: `${virtualWindow.bottomPadding}px` }" />
       </template>
     </template>
 
@@ -161,9 +203,11 @@ watch(() => props.activeRepoGroup?.repoFullName, (next, prev) => {
     </div>
 
     <template v-else-if="settings.grouping === 'flat'">
+      <div v-if="virtualWindow.topPadding > 0" aria-hidden="true" :style="{ height: `${virtualWindow.topPadding}px` }" />
       <NotificationRow
-        v-for="item in items"
+        v-for="item in visibleSlice"
         :key="item.id"
+        :ref="(el) => bindRowRef(item.id, el)"
         :item="item"
         :selected="selectedId === item.id"
         :settings="settings"
@@ -172,6 +216,7 @@ watch(() => props.activeRepoGroup?.repoFullName, (next, prev) => {
         @unsubscribe="emit('unsubscribe', $event)"
         @toggle-pin="emit('togglePin', $event)"
       />
+      <div v-if="virtualWindow.bottomPadding > 0" aria-hidden="true" :style="{ height: `${virtualWindow.bottomPadding}px` }" />
     </template>
 
     <RepoList
