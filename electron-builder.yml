@@ -1,11 +1,18 @@
 appId: me.antfu.inbox
 productName: Inbox
+electronLanguages:
+  - en
 directories:
   buildResources: build
   output: release
 files:
   - out/**/*
   - package.json
+  - '!node_modules/forges{,/**/*}'
+  - '!**/*.map'
+  - '!**/*.d.{ts,mts,cts}'
+  - '!**/README*'
+  - '!**/CHANGELOG*'
 extraResources:
   - from: build/icon.png
     to: icon.png
@@ -30,6 +37,7 @@ linux:
   executableName: antfu-inbox
 dmg:
   title: Inbox
+  format: UDBZ
 publish:
   provider: github
   owner: antfu
