@@ -11,6 +11,7 @@ import {
   matchesSubjectType,
   resolveRepoAvatarUrl,
   sortNotificationsByDate,
+  splitRepoFullName,
 } from './filter'
 
 const sampleItems: NotificationItem[] = [
@@ -82,24 +83,18 @@ describe('filter & grouping helpers', () => {
     expect(groups[0]?.categoryCounts).toEqual({
       prs: 2,
       issues: 0,
-      discussions: 0,
-      releases: 0,
       security: 0,
-      ci: 0,
       others: 0,
     })
     expect(groups[1]?.categoryCounts).toEqual({
       prs: 0,
       issues: 1,
-      discussions: 0,
-      releases: 0,
       security: 0,
-      ci: 0,
       others: 0,
     })
   })
 
-  it('tracks expanded categoryCounts per repository group', () => {
+  it('tracks 4-bucket categoryCounts per repository group', () => {
     const items: NotificationItem[] = [
       { ...sampleItems[0], id: 'p1', subjectKind: 'pull_request' },
       { ...sampleItems[0], id: 'p2', subjectKind: 'pull_request' },
@@ -117,7 +112,7 @@ describe('filter & grouping helpers', () => {
         ...sampleItems[0],
         id: 'cs2',
         subjectKind: 'other',
-        reason: 'ci_activity',
+        reason: 'approval_requested',
       },
       {
         ...sampleItems[0],
@@ -147,11 +142,8 @@ describe('filter & grouping helpers', () => {
       categoryCounts: {
         prs: 2,
         issues: 1,
-        discussions: 1,
-        releases: 1,
         security: 2,
-        ci: 2,
-        others: 2,
+        others: 6,
       },
     })
     expect(groups[0]?.items).toHaveLength(11)
@@ -160,11 +152,8 @@ describe('filter & grouping helpers', () => {
       categoryCounts: {
         prs: 0,
         issues: 0,
-        discussions: 1,
-        releases: 0,
         security: 0,
-        ci: 0,
-        others: 0,
+        others: 1,
       },
     })
     expect(groups[1]?.items).toHaveLength(1)
@@ -255,17 +244,20 @@ describe('filter & grouping helpers', () => {
     expect(matched.map(i => i.id)).toEqual(['bulk-100'])
   })
 
-  it('classifies every SubjectKind and security/ci reasons into canonical categories', () => {
+  it('classifies every SubjectKind and security reason into the 4 canonical categories', () => {
     expect(classifyNotificationCategory({ subjectKind: 'pull_request' })).toBe('prs')
     expect(classifyNotificationCategory({ subjectKind: 'issue' })).toBe('issues')
-    expect(classifyNotificationCategory({ subjectKind: 'discussion' })).toBe('discussions')
-    expect(classifyNotificationCategory({ subjectKind: 'release' })).toBe('releases')
     expect(classifyNotificationCategory({ subjectKind: 'security_alert' })).toBe('security')
     expect(classifyNotificationCategory({ subjectKind: 'other', reason: 'security_alert' })).toBe('security')
-    expect(classifyNotificationCategory({ subjectKind: 'check_suite' })).toBe('ci')
-    expect(classifyNotificationCategory({ subjectKind: 'other', reason: 'ci_activity' })).toBe('ci')
 
-    const otherKinds: SubjectKind[] = ['commit', 'repo', 'other']
+    const otherKinds: SubjectKind[] = [
+      'discussion',
+      'release',
+      'check_suite',
+      'commit',
+      'repo',
+      'other',
+    ]
     for (const kind of otherKinds) {
       expect(classifyNotificationCategory({ subjectKind: kind, reason: 'subscribed' })).toBe('others')
       expect(matchesSubjectType({ subjectKind: kind, reason: 'subscribed' }, 'all')).toBe(true)
@@ -273,13 +265,15 @@ describe('filter & grouping helpers', () => {
       expect(matchesSubjectType({ subjectKind: kind, reason: 'subscribed' }, 'prs')).toBe(false)
     }
 
+    expect(classifyNotificationCategory({ subjectKind: 'other', reason: 'ci_activity' })).toBe('others')
+    expect(classifyNotificationCategory({ subjectKind: 'other', reason: 'approval_requested' })).toBe('others')
     expect(matchesSubjectType({ subjectKind: 'security_alert', reason: 'security_alert' }, 'security')).toBe(true)
-    expect(matchesSubjectType({ subjectKind: 'check_suite', reason: 'ci_activity' }, 'ci')).toBe(true)
-    expect(matchesSubjectType({ subjectKind: 'discussion' }, 'discussions')).toBe(true)
-    expect(matchesSubjectType({ subjectKind: 'release' }, 'releases')).toBe(true)
+    expect(matchesSubjectType({ subjectKind: 'check_suite', reason: 'ci_activity' }, 'others')).toBe(true)
+    expect(matchesSubjectType({ subjectKind: 'discussion' }, 'others')).toBe(true)
+    expect(matchesSubjectType({ subjectKind: 'release' }, 'others')).toBe(true)
   })
 
-  it('filters by expanded categories alongside status tabs, search queries, and repo grouping', () => {
+  it('filters by 4 categories alongside status tabs, search queries, and repo grouping', () => {
     const mixedItems: NotificationItem[] = [
       ...sampleItems,
       {
@@ -353,18 +347,15 @@ describe('filter & grouping helpers', () => {
     expect(filterNotifications(mixedItems, 'repos', '', 'all').map(i => i.id)).toEqual(['1', '2', '3', '4', '5', '6', '7', '8'])
     expect(filterNotifications(mixedItems, 'inbox', '', 'issues').map(i => i.id)).toEqual(['2'])
     expect(filterNotifications(mixedItems, 'inbox', '', 'prs').map(i => i.id)).toEqual(['1', '3'])
-    expect(filterNotifications(mixedItems, 'inbox', '', 'discussions').map(i => i.id)).toEqual(['5'])
-    expect(filterNotifications(mixedItems, 'inbox', '', 'releases').map(i => i.id)).toEqual(['4'])
     expect(filterNotifications(mixedItems, 'inbox', '', 'security').map(i => i.id)).toEqual(['6'])
-    expect(filterNotifications(mixedItems, 'inbox', '', 'ci').map(i => i.id)).toEqual(['7'])
-    expect(filterNotifications(mixedItems, 'inbox', '', 'others').map(i => i.id)).toEqual(['8'])
+    expect(filterNotifications(mixedItems, 'inbox', '', 'others').map(i => i.id)).toEqual(['4', '5', '7', '8'])
 
     // Combine category with status tabs and search queries
-    expect(filterNotifications(mixedItems, 'unread', '', 'releases').map(i => i.id)).toEqual(['4'])
-    expect(filterNotifications(mixedItems, 'pinned', '', 'discussions').map(i => i.id)).toEqual(['5'])
+    expect(filterNotifications(mixedItems, 'unread', '', 'others').map(i => i.id)).toEqual(['4', '5', '7'])
+    expect(filterNotifications(mixedItems, 'pinned', '', 'others').map(i => i.id)).toEqual(['5'])
     expect(filterNotifications(mixedItems, 'mentions', '', 'prs').map(i => i.id)).toEqual(['1', '3'])
     expect(filterNotifications(mixedItems, 'mentions', '', 'issues')).toEqual([])
-    expect(filterNotifications(mixedItems, 'inbox', 'nuxt rfc', 'discussions').map(i => i.id)).toEqual(['5'])
+    expect(filterNotifications(mixedItems, 'inbox', 'nuxt rfc', 'others').map(i => i.id)).toEqual(['5'])
     expect(filterNotifications(mixedItems, 'inbox', 'nuxt rfc', 'issues')).toEqual([])
 
     // Repo grouping hides repos with 0 matching items and updates repo counts
@@ -383,20 +374,14 @@ describe('filter & grouping helpers', () => {
       all: 8,
       prs: 2,
       issues: 1,
-      discussions: 1,
-      releases: 1,
       security: 1,
-      ci: 1,
-      others: 1,
+      others: 4,
     })
     expect(countSubjectTypes([])).toEqual({
       all: 0,
       prs: 0,
       issues: 0,
-      discussions: 0,
-      releases: 0,
       security: 0,
-      ci: 0,
       others: 0,
     })
     expect(countNotificationTabs(mixedItems, 'issues')).toEqual({
@@ -415,13 +400,13 @@ describe('filter & grouping helpers', () => {
       mentions: 2,
       pinned: 1,
     })
-    expect(countNotificationTabs(mixedItems, 'ci')).toEqual({
-      repos: 1,
-      inbox: 1,
-      unread: 1,
-      participating: 0,
+    expect(countNotificationTabs(mixedItems, 'others')).toEqual({
+      repos: 3,
+      inbox: 4,
+      unread: 3,
+      participating: 2,
       mentions: 0,
-      pinned: 0,
+      pinned: 1,
     })
 
     // Repo-scoped category counts and filtering when drilled into a specific repository
@@ -431,14 +416,21 @@ describe('filter & grouping helpers', () => {
       all: 3,
       prs: 0,
       issues: 0,
-      discussions: 1,
-      releases: 0,
       security: 1,
-      ci: 1,
-      others: 0,
+      others: 2,
     })
     expect(filterNotifications(nuxtItems, 'repos', '', 'security').map(i => i.id)).toEqual(['6'])
-    expect(filterNotifications(nuxtItems, 'repos', '', 'ci').map(i => i.id)).toEqual(['7'])
+    expect(filterNotifications(nuxtItems, 'repos', '', 'others').map(i => i.id)).toEqual(['5', '7'])
     expect(filterNotifications(nuxtItems, 'repos', '', 'prs')).toEqual([])
+  })
+
+  it('splits owner/repo full names safely with fallback for strings without a valid slash', () => {
+    expect(splitRepoFullName('antfu/unocss')).toEqual({ owner: 'antfu', name: 'unocss' })
+    expect(splitRepoFullName('made-in-common/taze')).toEqual({ owner: 'made-in-common', name: 'taze' })
+    expect(splitRepoFullName('antfu/nested/name')).toEqual({ owner: 'antfu', name: 'nested/name' })
+    expect(splitRepoFullName('unocss')).toBeNull()
+    expect(splitRepoFullName('/unocss')).toBeNull()
+    expect(splitRepoFullName('antfu/')).toBeNull()
+    expect(splitRepoFullName('')).toBeNull()
   })
 })

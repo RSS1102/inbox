@@ -15,6 +15,7 @@ interface BadgeSlot {
   count: number
   icon: string
   iconClass: string
+  groupHoverIconClass: string
   widthClass?: string
 }
 
@@ -53,6 +54,7 @@ const slots = computed<BadgeSlot[]>(() => {
         count: counts[category.id],
         icon: category.icon,
         iconClass: category.iconClass,
+        groupHoverIconClass: category.groupHoverIconClass,
         widthClass: getSlotWidthClass(column.maxCount),
       })
     }
@@ -68,6 +70,7 @@ const slots = computed<BadgeSlot[]>(() => {
         count,
         icon: category.icon,
         iconClass: category.iconClass,
+        groupHoverIconClass: category.groupHoverIconClass,
       })
     }
   }
@@ -93,10 +96,10 @@ const tooltip = computed(() => {
 
 <template>
   <span
-    class="text-[11px] leading-none font-medium inline-flex shrink-0 items-center tabular-nums"
+    class="text-[11px] leading-none font-medium inline-flex shrink-0 transition-colors items-center tabular-nums"
     :class="highlighted
       ? 'text-neutral-900 dark:text-neutral-100'
-      : 'text-neutral-600 dark:text-neutral-400'"
+      : 'text-neutral-400 group-hover:text-neutral-700 dark:text-neutral-500 dark:group-hover:text-neutral-200'"
     :title="tooltip"
     :aria-label="tooltip"
   >
@@ -114,8 +117,8 @@ const tooltip = computed(() => {
         >
           <template v-if="slot.count > 0">
             <span
-              class="text-[11.5px] shrink-0"
-              :class="[slot.icon, slot.iconClass]"
+              class="text-[11.5px] shrink-0 transition-colors"
+              :class="[slot.icon, highlighted ? slot.iconClass : slot.groupHoverIconClass]"
               aria-hidden="true"
             />
             <span>{{ slot.count }}</span>

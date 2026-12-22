@@ -25,6 +25,21 @@ export interface SubjectTypeCounts extends CategoryCounts {
   all: number
 }
 
+export interface RepoNameParts {
+  owner: string
+  name: string
+}
+
+export function splitRepoFullName(repoFullName: string): RepoNameParts | null {
+  const slashIndex = repoFullName.indexOf('/')
+  if (slashIndex <= 0 || slashIndex === repoFullName.length - 1)
+    return null
+  return {
+    owner: repoFullName.slice(0, slashIndex),
+    name: repoFullName.slice(slashIndex + 1),
+  }
+}
+
 type CategoryClassifiable = Pick<NotificationItem, 'subjectKind'> & {
   reason?: NotificationReason
 }
@@ -33,10 +48,7 @@ export function createEmptyCategoryCounts(): CategoryCounts {
   return {
     prs: 0,
     issues: 0,
-    discussions: 0,
-    releases: 0,
     security: 0,
-    ci: 0,
     others: 0,
   }
 }
@@ -68,16 +80,10 @@ function getSearchHaystack(item: NotificationItem): string {
 export function classifyNotificationCategory(item: CategoryClassifiable): NotificationCategory {
   if (item.subjectKind === 'security_alert' || item.reason === 'security_alert')
     return 'security'
-  if (item.subjectKind === 'check_suite' || item.reason === 'ci_activity')
-    return 'ci'
   if (item.subjectKind === 'pull_request')
     return 'prs'
   if (item.subjectKind === 'issue')
     return 'issues'
-  if (item.subjectKind === 'discussion')
-    return 'discussions'
-  if (item.subjectKind === 'release')
-    return 'releases'
   return 'others'
 }
 

@@ -2,6 +2,7 @@
 import type { RepoGroup } from '../../shared/types'
 import type { RepoBadgeColumn } from '../utils/categories'
 import { computed, nextTick, onMounted, shallowRef, useTemplateRef, watch } from 'vue'
+import { splitRepoFullName } from '../../shared/filter'
 import { BADGE_CATEGORIES } from '../utils/categories'
 import RepoCountBadge from './RepoCountBadge.vue'
 
@@ -19,6 +20,13 @@ const emit = defineEmits<Emits>()
 
 const listRef = useTemplateRef<HTMLDivElement>('listRef')
 const failedAvatars = shallowRef<Set<string>>(new Set())
+
+const rows = computed(() =>
+  props.groups.map(group => ({
+    group,
+    nameParts: splitRepoFullName(group.repoFullName),
+  })),
+)
 
 const activeColumns = computed<RepoBadgeColumn[]>(() => {
   const result: RepoBadgeColumn[] = []
@@ -68,11 +76,11 @@ onMounted(() => {
 
       <div class="space-y-0.5">
         <button
-          v-for="group in groups"
+          v-for="{ group, nameParts } in rows"
           :key="group.repoFullName"
           :data-repo="group.repoFullName"
           type="button"
-          class="px-2 py-1.75 text-left border-0 rounded-md flex gap-2 w-full cursor-pointer transition-colors items-center justify-between relative"
+          class="group px-2 py-1.75 text-left border-0 rounded-md flex gap-2 w-full cursor-pointer transition-colors items-center justify-between relative"
           :class="highlightedRepo === group.repoFullName
             ? 'bg-neutral-200/70 text-neutral-900 font-semibold dark:bg-neutral-800/85 dark:text-neutral-50'
             : 'bg-transparent text-neutral-800 font-normal hover:bg-neutral-100/90 dark:text-neutral-200 dark:hover:bg-neutral-800/50'"
@@ -100,7 +108,12 @@ onMounted(() => {
             </span>
 
             <span class="text-[13px] leading-snug truncate">
-              {{ group.repoFullName }}
+              <template v-if="nameParts">
+                <span class="text-neutral-400 font-normal dark:text-neutral-500">{{ nameParts.owner }}/</span>{{ nameParts.name }}
+              </template>
+              <template v-else>
+                {{ group.repoFullName }}
+              </template>
             </span>
           </div>
 

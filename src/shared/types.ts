@@ -45,10 +45,7 @@ export type FilterTab = 'repos' | 'inbox' | 'unread' | 'participating' | 'mentio
 export type NotificationCategory
   = | 'prs'
     | 'issues'
-    | 'discussions'
-    | 'releases'
     | 'security'
-    | 'ci'
     | 'others'
 
 export type SubjectTypeFilter = 'all' | NotificationCategory

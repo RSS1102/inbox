@@ -3,6 +3,7 @@ import type { ComponentPublicInstance } from 'vue'
 import type { AppSettings, NotificationItem, RepoGroup } from '../../shared/types'
 import { computed, onBeforeUnmount, shallowRef, useTemplateRef, watch } from 'vue'
 import { GRAPHQL_BATCH_SIZE } from '../../shared/constants'
+import { splitRepoFullName } from '../../shared/filter'
 import { isEnrichableSubject } from '../../shared/leave-refetch'
 import { useVirtualList } from '../composables/useVirtualList'
 import NotificationRow from './NotificationRow.vue'
@@ -42,6 +43,12 @@ const emit = defineEmits<Emits>()
 const scrollRef = useTemplateRef<HTMLDivElement>('scrollRef')
 const repoHeaderRef = useTemplateRef<HTMLDivElement>('repoHeaderRef')
 const headerAvatarFailed = shallowRef(false)
+
+const activeRepoNameParts = computed(() =>
+  props.activeRepoGroup
+    ? splitRepoFullName(props.activeRepoGroup.repoFullName)
+    : null,
+)
 
 const activeListItems = computed<NotificationItem[]>(() => {
   if (props.grouped && props.activeRepoGroup)
@@ -213,11 +220,16 @@ onBeforeUnmount(() => {
               </span>
 
               <span class="text-[12.5px] text-neutral-900 font-semibold truncate dark:text-neutral-100 group-focus-visible:underline group-hover:underline">
-                {{ activeRepoGroup.repoFullName }}
+                <template v-if="activeRepoNameParts">
+                  <span class="text-neutral-400 font-normal dark:text-neutral-500">{{ activeRepoNameParts.owner }}/</span>{{ activeRepoNameParts.name }}
+                </template>
+                <template v-else>
+                  {{ activeRepoGroup.repoFullName }}
+                </template>
               </span>
             </button>
 
-            <RepoCountBadge :group="activeRepoGroup" />
+            <RepoCountBadge :group="activeRepoGroup" highlighted />
           </div>
         </div>
 
