@@ -86,7 +86,7 @@ const FILTER_TABS: readonly FilterTabOption[] = [
     label: 'Repos',
     title: 'Repositories',
     icon: 'i-lucide-folder-tree',
-    activeIconClass: 'text-emerald-400 dark:text-emerald-600',
+    activeIconClass: 'text-emerald-600 dark:text-emerald-400',
   },
   {
     id: 'inbox',
@@ -100,28 +100,28 @@ const FILTER_TABS: readonly FilterTabOption[] = [
     label: 'Unread',
     title: 'Unread',
     icon: 'i-lucide-bell-dot',
-    activeIconClass: 'text-sky-400 dark:text-sky-600',
+    activeIconClass: 'text-sky-600 dark:text-sky-400',
   },
   {
     id: 'mentions',
     label: 'Mentions',
     title: 'Mentions & review requests',
     icon: 'i-lucide-at-sign',
-    activeIconClass: 'text-purple-400 dark:text-purple-600',
+    activeIconClass: 'text-violet-600 dark:text-violet-400',
   },
   {
     id: 'participating',
     label: 'Active',
     title: 'Participating & active threads',
     icon: 'i-lucide-flame',
-    activeIconClass: 'text-orange-400 dark:text-orange-600',
+    activeIconClass: 'text-orange-600 dark:text-orange-400',
   },
   {
     id: 'pinned',
     label: 'Pinned',
     title: 'Pinned',
     icon: 'i-lucide-pin',
-    activeIconClass: 'text-amber-400 dark:text-amber-700',
+    activeIconClass: 'text-amber-600 dark:text-amber-400',
   },
   {
     id: 'dismissed',
@@ -408,23 +408,23 @@ defineExpose({ focusSearch })
       <div
         role="group"
         aria-label="Filter by mode"
-        class="mt-2 flex flex-wrap gap-1 items-center"
+        class="mt-2 p-0.5 border border-neutral-200/80 rounded-lg bg-neutral-200/50 flex flex-wrap gap-0.5 items-center dark:border-neutral-800 dark:bg-neutral-900/90"
       >
         <button
           v-for="tab in FILTER_TABS"
           :key="tab.id"
           type="button"
-          class="text-[11px] font-medium px-1 py-1 border rounded-md flex flex-auto gap-0.5 min-w-0 cursor-pointer transition-colors items-center justify-center @[480px]:px-1.75 @[480px]:gap-1"
+          class="text-[11px] font-medium px-0.75 py-1 border-0 rounded-md flex flex-auto gap-0.5 min-w-0 cursor-pointer transition-colors items-center justify-center @[480px]:px-1.5 @[480px]:gap-1"
           :class="activeTab === tab.id
-            ? 'border-neutral-900 bg-neutral-900 text-white dark:border-neutral-100 dark:bg-neutral-100 dark:text-neutral-900'
-            : 'border-transparent bg-neutral-200/55 text-neutral-500 hover:bg-neutral-200/90 hover:text-neutral-800 dark:bg-neutral-800/65 dark:text-neutral-400 dark:hover:bg-neutral-800 dark:hover:text-neutral-200'"
+            ? 'bg-white text-neutral-900 shadow-xs dark:bg-neutral-800 dark:text-neutral-50'
+            : 'bg-transparent text-neutral-500 hover:text-neutral-800 dark:text-neutral-400 dark:hover:text-neutral-200'"
           :title="getTabTooltip(tab)"
           :aria-label="getTabTooltip(tab)"
           :aria-pressed="activeTab === tab.id"
           @click="emit('update:activeTab', tab.id)"
         >
           <span
-            class="text-[11.5px] shrink-0"
+            class="text-[11px] shrink-0"
             :class="[tab.icon, activeTab === tab.id ? tab.activeIconClass : '']"
             aria-hidden="true"
           />
@@ -434,7 +434,7 @@ defineExpose({ focusSearch })
           <span
             v-if="counts[tab.id] > 0"
             class="text-[10px] shrink-0 tabular-nums"
-            :class="activeTab === tab.id ? 'opacity-80' : 'opacity-70'"
+            :class="activeTab === tab.id ? 'text-neutral-500 dark:text-neutral-400' : 'opacity-70'"
           >
             {{ counts[tab.id] }}
           </span>
