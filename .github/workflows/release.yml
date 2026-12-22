@@ -20,6 +20,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
 
       - name: Setup pnpm
         uses: pnpm/action-setup@v6
@@ -36,15 +38,27 @@ jobs:
       - name: Verify and build
         run: pnpm run lint && pnpm run typecheck && pnpm run knip && pnpm run test --run && pnpm run build
 
+      - name: Generate release notes
+        if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+        shell: bash
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG_NAME: ${{ github.ref_name }}
+          NOTES_FILE: ${{ runner.temp }}/release-notes.md
+        run: pnpm dlx changelogithub --to "$TAG_NAME" --github "$GITHUB_REPOSITORY" --output "$NOTES_FILE"
+
       - name: Prepare draft GitHub Release
         if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
         shell: bash
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAG_NAME: ${{ github.ref_name }}
+          NOTES_FILE: ${{ runner.temp }}/release-notes.md
         run: |
-          if ! gh release view "$TAG_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            args=(--draft --title "$TAG_NAME" --generate-notes)
+          if gh release view "$TAG_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release edit "$TAG_NAME" --repo "$GITHUB_REPOSITORY" --notes-file "$NOTES_FILE"
+          else
+            args=(--draft --title "$TAG_NAME" --notes-file "$NOTES_FILE")
             if [[ "$TAG_NAME" == *-* ]]; then
               args+=(--prerelease)
             fi
