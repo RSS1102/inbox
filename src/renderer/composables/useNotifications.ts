@@ -8,14 +8,17 @@ import type {
   FilterTab,
   NotificationItem,
   RepoGroup,
+  SubjectTypeFilter,
   SyncStatus,
 } from '../../shared/types'
 import { computed, onBeforeUnmount, onMounted, shallowRef, watch } from 'vue'
 import { DEFAULT_SETTINGS } from '../../shared/constants'
 import {
   countNotificationTabs,
+  countSubjectTypes,
   filterNotifications,
   groupNotificationsByRepo,
+  matchesSubjectType,
   resolveRepoAvatarUrl,
 } from '../../shared/filter'
 import { LeaveRefetchTracker } from '../../shared/leave-refetch'
@@ -57,6 +60,7 @@ export function useNotifications() {
   const hasTrafficLights = shallowRef(defaultHasTrafficLights)
 
   const activeTab = shallowRef<FilterTab>('inbox')
+  const subjectType = shallowRef<SubjectTypeFilter>('all')
   const searchQuery = shallowRef('')
   const selectedId = shallowRef<string | null>(null)
   const selectedDismissedEntry = shallowRef<DismissedEntry | null>(null)
@@ -80,18 +84,32 @@ export function useNotifications() {
     return map
   })
 
-  const tabItems = computed<NotificationItem[]>(() => {
+  const tabOnlyItems = computed<NotificationItem[]>(() => {
     if (activeTab.value === 'dismissed')
       return []
     return filterNotifications(notifications.value, activeTab.value, '')
+  })
+
+  const scopedItems = computed<NotificationItem[]>(() => {
+    if (activeTab.value === 'dismissed')
+      return []
+    if (subjectType.value === 'all')
+      return tabOnlyItems.value
+    return filterNotifications(tabOnlyItems.value, 'inbox', '', subjectType.value)
   })
 
   const filteredItems = computed<NotificationItem[]>(() => {
     if (activeTab.value === 'dismissed')
       return []
     if (!searchQuery.value.trim())
-      return tabItems.value
-    return filterNotifications(tabItems.value, 'inbox', searchQuery.value)
+      return scopedItems.value
+    return filterNotifications(scopedItems.value, 'inbox', searchQuery.value)
+  })
+
+  const filteredDismissed = computed<DismissedEntry[]>(() => {
+    if (subjectType.value === 'all')
+      return dismissed.value
+    return dismissed.value.filter(entry => matchesSubjectType(entry, subjectType.value))
   })
 
   const repoGroups = computed<RepoGroup[]>(() => {
@@ -108,7 +126,7 @@ export function useNotifications() {
       return existing
     if (!searchQuery.value.trim())
       return null
-    const fallbackItem = tabItems.value.find(item => item.repoFullName === selectedRepo.value)
+    const fallbackItem = scopedItems.value.find(item => item.repoFullName === selectedRepo.value)
     if (!fallbackItem)
       return null
     return {
@@ -192,7 +210,7 @@ export function useNotifications() {
       selectedRepo.value = null
   })
 
-  watch(activeTab, () => {
+  watch([activeTab, subjectType], () => {
     triggerRefreshItem(leaveTracker.leaveCurrent())
   })
 
@@ -202,21 +220,27 @@ export function useNotifications() {
   })
 
   watch([
-    tabItems,
+    scopedItems,
     () => syncStatus.value.syncing,
   ], () => {
     if (!selectedRepo.value || activeTab.value === 'dismissed' || syncStatus.value.syncing)
       return
-    if (!tabItems.value.some(item => item.repoFullName === selectedRepo.value))
+    if (!scopedItems.value.some(item => item.repoFullName === selectedRepo.value))
       selectedRepo.value = null
   })
 
   const counts = computed(() => {
-    const tabCounts = countNotificationTabs(notifications.value)
+    const tabCounts = countNotificationTabs(notifications.value, subjectType.value)
     return {
       ...tabCounts,
-      dismissed: dismissed.value.length,
+      dismissed: filteredDismissed.value.length,
     }
+  })
+
+  const subjectTypeCounts = computed(() => {
+    return activeTab.value === 'dismissed'
+      ? countSubjectTypes(dismissed.value)
+      : countSubjectTypes(tabOnlyItems.value)
   })
 
   function applyDocumentTheme(theme: 'light' | 'dark'): void {
@@ -307,7 +331,7 @@ export function useNotifications() {
   function clearSelectedRepoIfEmpty(repoFullName: string | undefined): void {
     if (!repoFullName || selectedRepo.value !== repoFullName)
       return
-    if (!tabItems.value.some(item => item.repoFullName === repoFullName))
+    if (!scopedItems.value.some(item => item.repoFullName === repoFullName))
       selectedRepo.value = null
   }
 
@@ -499,6 +523,7 @@ export function useNotifications() {
     resolvedTheme,
     hasTrafficLights,
     activeTab,
+    subjectType,
     searchQuery,
     selectedId,
     selectedNotification,
@@ -506,12 +531,14 @@ export function useNotifications() {
     sidebarWidth,
     browserCollapsed,
     filteredItems,
+    filteredDismissed,
     visibleItems,
     repoGroups,
     activeRepoGroup,
     isRepoListView,
     highlightedRepo,
     counts,
+    subjectTypeCounts,
     focusRepo,
     openRepo,
     openRepoHomepage,

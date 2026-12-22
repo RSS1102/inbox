@@ -1,10 +1,12 @@
-import type { NotificationItem } from './types'
+import type { NotificationItem, SubjectKind } from './types'
 import { describe, expect, it } from 'vitest'
 import {
   countNotificationTabs,
+  countSubjectTypes,
   filterNotifications,
   formatRelativeTime,
   groupNotificationsByRepo,
+  matchesSubjectType,
   resolveRepoAvatarUrl,
   sortNotificationsByDate,
 } from './filter'
@@ -156,5 +158,145 @@ describe('filter & grouping helpers', () => {
 
     const matched = filterNotifications(sorted, 'mentions', 'repo-0 #101')
     expect(matched.map(i => i.id)).toEqual(['bulk-100'])
+  })
+
+  it('classifies every SubjectKind into issues, prs, or others', () => {
+    const otherKinds: SubjectKind[] = [
+      'discussion',
+      'commit',
+      'release',
+      'security_alert',
+      'check_suite',
+      'repo',
+      'other',
+    ]
+
+    expect(matchesSubjectType({ subjectKind: 'issue' }, 'all')).toBe(true)
+    expect(matchesSubjectType({ subjectKind: 'issue' }, 'issues')).toBe(true)
+    expect(matchesSubjectType({ subjectKind: 'issue' }, 'prs')).toBe(false)
+    expect(matchesSubjectType({ subjectKind: 'issue' }, 'others')).toBe(false)
+
+    expect(matchesSubjectType({ subjectKind: 'pull_request' }, 'all')).toBe(true)
+    expect(matchesSubjectType({ subjectKind: 'pull_request' }, 'issues')).toBe(false)
+    expect(matchesSubjectType({ subjectKind: 'pull_request' }, 'prs')).toBe(true)
+    expect(matchesSubjectType({ subjectKind: 'pull_request' }, 'others')).toBe(false)
+
+    for (const kind of otherKinds) {
+      expect(matchesSubjectType({ subjectKind: kind }, 'all')).toBe(true)
+      expect(matchesSubjectType({ subjectKind: kind }, 'issues')).toBe(false)
+      expect(matchesSubjectType({ subjectKind: kind }, 'prs')).toBe(false)
+      expect(matchesSubjectType({ subjectKind: kind }, 'others')).toBe(true)
+    }
+  })
+
+  it('filters by subjectType alongside status tabs, search queries, and repo grouping', () => {
+    const mixedItems: NotificationItem[] = [
+      ...sampleItems,
+      {
+        id: '4',
+        repoOwner: 'vitejs',
+        repoName: 'vite',
+        repoFullName: 'vitejs/vite',
+        title: 'v8.0.0 release notes',
+        reason: 'subscribed',
+        unread: true,
+        subjectKind: 'release',
+        subjectUrl: 'https://github.com/vitejs/vite/releases/tag/v8.0.0',
+        updatedAt: '2026-12-22T11:30:00.000Z',
+        pinned: false,
+      },
+      {
+        id: '5',
+        repoOwner: 'nuxt',
+        repoName: 'nuxt',
+        repoFullName: 'nuxt/nuxt',
+        title: 'RFC: Server islands discussion',
+        reason: 'comment',
+        unread: true,
+        subjectKind: 'discussion',
+        subjectNumber: 42,
+        subjectUrl: 'https://github.com/nuxt/nuxt/discussions/42',
+        updatedAt: '2026-12-22T11:45:00.000Z',
+        pinned: true,
+      },
+      {
+        id: '6',
+        repoOwner: 'nuxt',
+        repoName: 'nuxt',
+        repoFullName: 'nuxt/nuxt',
+        title: 'Security alert in dependency',
+        reason: 'security_alert',
+        unread: false,
+        subjectKind: 'security_alert',
+        subjectUrl: 'https://github.com/nuxt/nuxt/security/dependabot/1',
+        updatedAt: '2026-12-22T08:00:00.000Z',
+        pinned: false,
+      },
+    ]
+
+    expect(filterNotifications(mixedItems, 'inbox', '', 'all').map(i => i.id)).toEqual(['1', '2', '3', '4', '5', '6'])
+    expect(filterNotifications(mixedItems, 'inbox', '', 'issues').map(i => i.id)).toEqual(['2'])
+    expect(filterNotifications(mixedItems, 'inbox', '', 'prs').map(i => i.id)).toEqual(['1', '3'])
+    expect(filterNotifications(mixedItems, 'inbox', '', 'others').map(i => i.id)).toEqual(['4', '5', '6'])
+
+    // Combine subjectType with status tabs and search queries
+    expect(filterNotifications(mixedItems, 'unread', '', 'others').map(i => i.id)).toEqual(['4', '5'])
+    expect(filterNotifications(mixedItems, 'pinned', '', 'others').map(i => i.id)).toEqual(['5'])
+    expect(filterNotifications(mixedItems, 'mentions', '', 'prs').map(i => i.id)).toEqual(['1', '3'])
+    expect(filterNotifications(mixedItems, 'mentions', '', 'issues')).toEqual([])
+    expect(filterNotifications(mixedItems, 'inbox', 'nuxt rfc', 'others').map(i => i.id)).toEqual(['5'])
+    expect(filterNotifications(mixedItems, 'inbox', 'nuxt rfc', 'issues')).toEqual([])
+
+    // Repo grouping hides repos with 0 matching items and updates repo counts
+    const issueGroups = groupNotificationsByRepo(filterNotifications(mixedItems, 'inbox', '', 'issues'))
+    expect(issueGroups.map(g => `${g.repoFullName}:${g.unreadCount}/${g.items.length}`)).toEqual([
+      'vitejs/vite:0/1',
+    ])
+
+    const prGroups = groupNotificationsByRepo(filterNotifications(mixedItems, 'inbox', '', 'prs'))
+    expect(prGroups.map(g => `${g.repoFullName}:${g.unreadCount}/${g.items.length}`)).toEqual([
+      'antfu/unocss:2/2',
+    ])
+
+    const otherGroups = groupNotificationsByRepo(filterNotifications(mixedItems, 'inbox', '', 'others'))
+    expect(otherGroups.map(g => `${g.repoFullName}:${g.unreadCount}/${g.items.length}`)).toEqual([
+      'nuxt/nuxt:1/2',
+      'vitejs/vite:1/1',
+    ])
+
+    // Subject type counts and subject-scoped tab counts
+    expect(countSubjectTypes(mixedItems)).toEqual({
+      all: 6,
+      issues: 1,
+      prs: 2,
+      others: 3,
+    })
+    expect(countSubjectTypes([])).toEqual({
+      all: 0,
+      issues: 0,
+      prs: 0,
+      others: 0,
+    })
+    expect(countNotificationTabs(mixedItems, 'issues')).toEqual({
+      inbox: 1,
+      unread: 0,
+      participating: 0,
+      mentions: 0,
+      pinned: 0,
+    })
+    expect(countNotificationTabs(mixedItems, 'prs')).toEqual({
+      inbox: 2,
+      unread: 2,
+      participating: 2,
+      mentions: 2,
+      pinned: 1,
+    })
+    expect(countNotificationTabs(mixedItems, 'others')).toEqual({
+      inbox: 3,
+      unread: 2,
+      participating: 1,
+      mentions: 0,
+      pinned: 1,
+    })
   })
 })

@@ -40,6 +40,8 @@ type GroupingMode = 'flat' | 'repo'
 
 export type FilterTab = 'inbox' | 'unread' | 'participating' | 'mentions' | 'pinned' | 'dismissed'
 
+export type SubjectTypeFilter = 'all' | 'issues' | 'prs' | 'others'
+
 export interface ReactionCounts {
   thumbsUp: number
   thumbsDown: number

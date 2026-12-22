@@ -18,7 +18,6 @@ const MAX_SIDEBAR_RATIO = 0.62
 const {
   ready,
   notifications,
-  dismissed,
   settings,
   customRules,
   authStatus,
@@ -26,6 +25,7 @@ const {
   browserState,
   hasTrafficLights,
   activeTab,
+  subjectType,
   searchQuery,
   selectedId,
   selectedNotification,
@@ -33,12 +33,14 @@ const {
   sidebarWidth,
   browserCollapsed,
   filteredItems,
+  filteredDismissed,
   visibleItems,
   repoGroups,
   activeRepoGroup,
   isRepoListView,
   highlightedRepo,
   counts,
+  subjectTypeCounts,
   focusRepo,
   openRepo,
   openRepoHomepage,
@@ -217,11 +219,13 @@ onBeforeUnmount(() => {
       <SidebarHeader
         ref="headerRef"
         v-model:active-tab="activeTab"
+        v-model:subject-type="subjectType"
         v-model:search-query="searchQuery"
         :settings="settings"
         :auth-status="authStatus"
         :sync-status="syncStatus"
         :counts="counts"
+        :subject-type-counts="subjectTypeCounts"
         :browser-collapsed="browserCollapsed"
         :has-traffic-lights="hasTrafficLights"
         @sync="syncNow(true)"
@@ -239,7 +243,7 @@ onBeforeUnmount(() => {
 
       <DismissedList
         v-if="activeTab === 'dismissed'"
-        :entries="dismissed"
+        :entries="filteredDismissed"
         @open="openDismissedEntry"
         @clear="clearDismissedLog"
       />

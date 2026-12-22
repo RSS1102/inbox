@@ -1,4 +1,4 @@
-import type { FilterTab, NotificationItem, RepoGroup } from './types'
+import type { FilterTab, NotificationItem, RepoGroup, SubjectKind, SubjectTypeFilter } from './types'
 import { MENTION_REVIEW_REASONS, PARTICIPATING_REASONS } from './constants'
 
 const updatedAtMsCache = new WeakMap<NotificationItem, number>()
@@ -10,6 +10,13 @@ export interface NotificationTabCounts {
   participating: number
   mentions: number
   pinned: number
+}
+
+export interface SubjectTypeCounts {
+  all: number
+  issues: number
+  prs: number
+  others: number
 }
 
 export function getUpdatedAtMs(item: NotificationItem): number {
@@ -36,6 +43,23 @@ function getSearchHaystack(item: NotificationItem): string {
   return haystack
 }
 
+function resolveSubjectType(kind: SubjectKind): Exclude<SubjectTypeFilter, 'all'> {
+  if (kind === 'issue')
+    return 'issues'
+  if (kind === 'pull_request')
+    return 'prs'
+  return 'others'
+}
+
+export function matchesSubjectType(
+  item: Pick<NotificationItem, 'subjectKind'>,
+  subjectType: SubjectTypeFilter,
+): boolean {
+  if (subjectType === 'all')
+    return true
+  return resolveSubjectType(item.subjectKind) === subjectType
+}
+
 function matchesTab(item: NotificationItem, tab: Exclude<FilterTab, 'dismissed'>): boolean {
   if (tab === 'inbox')
     return true
@@ -60,9 +84,10 @@ export function filterNotifications(
   items: NotificationItem[],
   tab: Exclude<FilterTab, 'dismissed'>,
   query: string,
+  subjectType: SubjectTypeFilter = 'all',
 ): NotificationItem[] {
   const normalizedQuery = query.trim().toLowerCase()
-  if (tab === 'inbox' && !normalizedQuery)
+  if (tab === 'inbox' && subjectType === 'all' && !normalizedQuery)
     return items.slice()
 
   const tokens = normalizedQuery
@@ -74,6 +99,8 @@ export function filterNotifications(
     const item = items[i]
     if (!matchesTab(item, tab))
       continue
+    if (!matchesSubjectType(item, subjectType))
+      continue
     if (tokens && !matchesAllTokens(getSearchHaystack(item), tokens))
       continue
     result.push(item)
@@ -82,7 +109,11 @@ export function filterNotifications(
   return result
 }
 
-export function countNotificationTabs(items: NotificationItem[]): NotificationTabCounts {
+export function countNotificationTabs(
+  items: NotificationItem[],
+  subjectType: SubjectTypeFilter = 'all',
+): NotificationTabCounts {
+  let inbox = 0
   let unread = 0
   let participating = 0
   let mentions = 0
@@ -90,6 +121,9 @@ export function countNotificationTabs(items: NotificationItem[]): NotificationTa
 
   for (let i = 0; i < items.length; i++) {
     const item = items[i]
+    if (!matchesSubjectType(item, subjectType))
+      continue
+    inbox++
     if (item.unread)
       unread++
     if (PARTICIPATING_REASONS.has(item.reason))
@@ -101,11 +135,36 @@ export function countNotificationTabs(items: NotificationItem[]): NotificationTa
   }
 
   return {
-    inbox: items.length,
+    inbox,
     unread,
     participating,
     mentions,
     pinned,
+  }
+}
+
+export function countSubjectTypes(
+  items: ReadonlyArray<Pick<NotificationItem, 'subjectKind'>>,
+): SubjectTypeCounts {
+  let issues = 0
+  let prs = 0
+  let others = 0
+
+  for (let i = 0; i < items.length; i++) {
+    const bucket = resolveSubjectType(items[i].subjectKind)
+    if (bucket === 'issues')
+      issues++
+    else if (bucket === 'prs')
+      prs++
+    else
+      others++
+  }
+
+  return {
+    all: items.length,
+    issues,
+    prs,
+    others,
   }
 }
 

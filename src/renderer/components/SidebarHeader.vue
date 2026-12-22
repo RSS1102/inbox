@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import type { AppSettings, AuthStatus, FilterTab, SyncStatus } from '../../shared/types'
+import type { SubjectTypeCounts } from '../../shared/filter'
+import type { AppSettings, AuthStatus, FilterTab, SubjectTypeFilter, SyncStatus } from '../../shared/types'
 import { computed, onBeforeUnmount, shallowRef, useTemplateRef, watch } from 'vue'
 import { formatRateLimitResetLabel, isRateLimitError } from '../../shared/rate-limit'
 
@@ -12,19 +13,38 @@ interface TabCounts {
   dismissed: number
 }
 
+interface SubjectTypeOption {
+  id: SubjectTypeFilter
+  label: string
+  title: string
+  icon: string
+  activeIconClass: string
+}
+
+interface FilterTabOption {
+  id: FilterTab
+  label: string
+  title: string
+  icon: string
+  iconClass: string
+}
+
 interface Props {
   activeTab: FilterTab
+  subjectType: SubjectTypeFilter
   searchQuery: string
   settings: AppSettings
   authStatus: AuthStatus
   syncStatus: SyncStatus
   counts: TabCounts
+  subjectTypeCounts: SubjectTypeCounts
   browserCollapsed: boolean
   hasTrafficLights: boolean
 }
 
 interface Emits {
   (e: 'update:activeTab', tab: FilterTab): void
+  (e: 'update:subjectType', type: SubjectTypeFilter): void
   (e: 'update:searchQuery', query: string): void
   (e: 'sync'): void
   (e: 'toggleGrouping'): void
@@ -36,16 +56,83 @@ interface Emits {
 const props = defineProps<Props>()
 const emit = defineEmits<Emits>()
 
-const searchInput = useTemplateRef<HTMLInputElement>('searchInput')
+const SUBJECT_TYPE_OPTIONS: readonly SubjectTypeOption[] = [
+  {
+    id: 'all',
+    label: 'All',
+    title: 'All notification types',
+    icon: 'i-lucide-layers',
+    activeIconClass: 'text-neutral-700 dark:text-neutral-200',
+  },
+  {
+    id: 'issues',
+    label: 'Issues',
+    title: 'Issues',
+    icon: 'i-octicon-issue-opened-16',
+    activeIconClass: 'text-emerald-600 dark:text-emerald-400',
+  },
+  {
+    id: 'prs',
+    label: 'PRs',
+    title: 'Pull requests',
+    icon: 'i-octicon-git-pull-request-16',
+    activeIconClass: 'text-purple-600 dark:text-purple-400',
+  },
+  {
+    id: 'others',
+    label: 'Others',
+    title: 'Discussions, releases, commits & other',
+    icon: 'i-lucide-sparkles',
+    activeIconClass: 'text-sky-600 dark:text-sky-400',
+  },
+]
 
-const tabs = computed<Array<{ id: FilterTab, label: string, count: number }>>(() => [
-  { id: 'inbox', label: 'Inbox', count: props.counts.inbox },
-  { id: 'unread', label: 'Unread', count: props.counts.unread },
-  { id: 'mentions', label: 'Mentions', count: props.counts.mentions },
-  { id: 'participating', label: 'Active', count: props.counts.participating },
-  { id: 'pinned', label: 'Pinned', count: props.counts.pinned },
-  { id: 'dismissed', label: 'Dismissed', count: props.counts.dismissed },
-])
+const FILTER_TABS: readonly FilterTabOption[] = [
+  {
+    id: 'inbox',
+    label: 'Inbox',
+    title: 'Inbox',
+    icon: 'i-lucide-inbox',
+    iconClass: 'text-neutral-500 dark:text-neutral-400',
+  },
+  {
+    id: 'unread',
+    label: 'Unread',
+    title: 'Unread',
+    icon: 'i-lucide-bell-dot',
+    iconClass: 'text-sky-500 dark:text-sky-400',
+  },
+  {
+    id: 'mentions',
+    label: 'Mentions',
+    title: 'Mentions & review requests',
+    icon: 'i-lucide-at-sign',
+    iconClass: 'text-purple-500 dark:text-purple-400',
+  },
+  {
+    id: 'participating',
+    label: 'Active',
+    title: 'Participating & active threads',
+    icon: 'i-lucide-flame',
+    iconClass: 'text-orange-500 dark:text-orange-400',
+  },
+  {
+    id: 'pinned',
+    label: 'Pinned',
+    title: 'Pinned',
+    icon: 'i-lucide-pin',
+    iconClass: 'text-amber-500 dark:text-amber-400',
+  },
+  {
+    id: 'dismissed',
+    label: 'Dismissed',
+    title: 'Auto-dismissed log',
+    icon: 'i-lucide-archive',
+    iconClass: 'text-neutral-500 dark:text-neutral-400',
+  },
+]
+
+const searchInput = useTemplateRef<HTMLInputElement>('searchInput')
 
 const themeIcon = computed(() => {
   if (props.settings.theme === 'dark')
@@ -111,6 +198,14 @@ const errorTooltip = computed(() => {
     return `${error} (Resets at ${new Date(activeResetAt.value).toLocaleTimeString()})`
   return error
 })
+
+function onSearchEscape(): void {
+  if (props.searchQuery) {
+    emit('update:searchQuery', '')
+    return
+  }
+  searchInput.value?.blur()
+}
 
 function focusSearch(): void {
   searchInput.value?.focus()
@@ -208,43 +303,90 @@ defineExpose({ focusSearch })
 
     <div class="px-4 pb-2">
       <div class="flex items-center relative">
-        <span class="i-lucide-search text-xs text-neutral-400 pointer-events-none left-2 absolute" />
+        <span class="i-lucide-search text-xs text-neutral-400 pointer-events-none left-2.5 absolute" />
         <input
           ref="searchInput"
           :value="searchQuery"
           type="text"
           placeholder="Filter by repo, title, #number… (/)"
-          class="text-xs text-neutral-800 py-1 pl-7 pr-6 outline-none border panel-border rounded-md bg-white w-full dark:text-neutral-100 placeholder:text-neutral-400 focus:border-sky-500 dark:bg-neutral-900"
+          class="text-xs text-neutral-800 py-1 pl-7.5 pr-6 outline-none border panel-border rounded-md bg-white w-full dark:text-neutral-100 placeholder:text-neutral-400 focus:border-sky-500 dark:bg-neutral-900"
           @input="emit('update:searchQuery', ($event.target as HTMLInputElement).value)"
+          @keydown.escape="onSearchEscape"
         >
         <button
           v-if="searchQuery"
           type="button"
           class="icon-btn right-1 absolute p-0.5!"
-          title="Clear filter"
+          aria-label="Clear search"
+          title="Clear search (Esc)"
           @click="emit('update:searchQuery', '')"
         >
           <span class="i-lucide-x text-xs" />
         </button>
       </div>
 
-      <div class="mt-2 flex flex-wrap gap-1">
+      <div
+        role="group"
+        aria-label="Filter by notification type"
+        class="mt-2 p-0.5 border border-neutral-200/80 rounded-lg bg-neutral-200/50 flex gap-0.5 items-center dark:border-neutral-800 dark:bg-neutral-900/90"
+      >
         <button
-          v-for="tab in tabs"
+          v-for="option in SUBJECT_TYPE_OPTIONS"
+          :key="option.id"
+          type="button"
+          class="text-[11px] font-medium px-1.5 py-1 border-0 rounded-md flex flex-auto gap-1 min-w-0 cursor-pointer transition-all items-center justify-center"
+          :class="subjectType === option.id
+            ? 'bg-white text-neutral-900 shadow-xs dark:bg-neutral-800 dark:text-neutral-50'
+            : 'bg-transparent text-neutral-600 hover:text-neutral-900 dark:text-neutral-400 dark:hover:text-neutral-200'"
+          :title="`${option.title} (${subjectTypeCounts[option.id]})`"
+          :aria-pressed="subjectType === option.id"
+          @click="emit('update:subjectType', option.id)"
+        >
+          <span
+            class="text-[11.5px] shrink-0"
+            :class="[option.icon, subjectType === option.id ? option.activeIconClass : 'opacity-70']"
+          />
+          <span class="truncate">{{ option.label }}</span>
+          <span
+            v-if="subjectTypeCounts[option.id] > 0"
+            class="text-[10px] shrink-0 tabular-nums"
+            :class="subjectType === option.id ? 'text-neutral-500 dark:text-neutral-400' : 'opacity-65'"
+          >
+            {{ subjectTypeCounts[option.id] }}
+          </span>
+        </button>
+      </div>
+
+      <div
+        role="group"
+        aria-label="Filter by status"
+        class="mt-1.5 gap-1 grid grid-cols-3"
+      >
+        <button
+          v-for="tab in FILTER_TABS"
           :key="tab.id"
           type="button"
-          class="text-[11px] font-medium px-2 py-0.75 border rounded-md inline-flex gap-1 cursor-pointer transition-colors items-center"
+          class="text-[11px] font-medium px-2 py-1 border rounded-md flex gap-1 min-w-0 cursor-pointer transition-colors items-center justify-between"
           :class="activeTab === tab.id
             ? 'border-neutral-900 bg-neutral-900 text-white dark:border-neutral-100 dark:bg-neutral-100 dark:text-neutral-900'
-            : 'border-transparent bg-neutral-200/60 text-neutral-600 hover:bg-neutral-200 dark:bg-neutral-800/70 dark:text-neutral-300 dark:hover:bg-neutral-800'"
+            : 'border-transparent bg-neutral-200/55 text-neutral-600 hover:bg-neutral-200/90 hover:text-neutral-900 dark:bg-neutral-800/65 dark:text-neutral-300 dark:hover:bg-neutral-800 dark:hover:text-neutral-100'"
+          :title="`${tab.title} (${counts[tab.id]})`"
+          :aria-pressed="activeTab === tab.id"
           @click="emit('update:activeTab', tab.id)"
         >
-          <span>{{ tab.label }}</span>
+          <span class="flex gap-1.25 min-w-0 items-center">
+            <span
+              class="text-[11.5px] shrink-0"
+              :class="[tab.icon, activeTab === tab.id ? '' : tab.iconClass]"
+            />
+            <span class="truncate">{{ tab.label }}</span>
+          </span>
           <span
-            v-if="tab.count > 0"
-            class="text-[10px] opacity-75 tabular-nums"
+            v-if="counts[tab.id] > 0"
+            class="text-[10px] shrink-0 tabular-nums"
+            :class="activeTab === tab.id ? 'opacity-80' : 'opacity-65'"
           >
-            {{ tab.count }}
+            {{ counts[tab.id] }}
           </span>
         </button>
       </div>
