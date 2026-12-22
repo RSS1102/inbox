@@ -28,7 +28,7 @@ export const DEFAULT_REFINED_GITHUB_USERSCRIPT_SETTINGS: RefinedGitHubUserscript
   imageLightbox: true,
   lastRead: true,
   lastReadAutoScroll: true,
-  notifications: true,
+  notifications: false,
   notificationsAutoMarkDone: true,
   notificationsHideCheckbox: true,
   notificationsHideIssueNumber: true,

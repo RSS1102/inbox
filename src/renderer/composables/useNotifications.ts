@@ -7,6 +7,7 @@ import type {
   DismissedEntry,
   FilterTab,
   NotificationItem,
+  RefinedGitHubExtensionState,
   RepoGroup,
   SubjectTypeFilter,
   SyncStatus,
@@ -51,6 +52,10 @@ export function useNotifications() {
     dismissedLastSync: 0,
   })
   const updateState = shallowRef<UpdateState>(createInitialUpdateState(''))
+  const refinedGitHubExtensionState = shallowRef<RefinedGitHubExtensionState>({
+    status: 'disabled',
+    enabled: DEFAULT_SETTINGS.refinedGitHubExtension,
+  })
   const browserState = shallowRef<BrowserPaneState>({
     url: '',
     title: '',
@@ -491,6 +496,10 @@ export function useNotifications() {
     await window.api.installUpdate()
   }
 
+  async function reinstallRefinedGitHubExtension(): Promise<void> {
+    refinedGitHubExtensionState.value = await window.api.reinstallRefinedGitHubExtension()
+  }
+
   const unsubscribers: Array<() => void> = []
   let disposed = false
 
@@ -513,6 +522,10 @@ export function useNotifications() {
       window.api.onUpdateStateChanged((state) => {
         live.add('updateState')
         updateState.value = state
+      }),
+      window.api.onRefinedGitHubExtensionState((state) => {
+        live.add('refinedGitHubExtensionState')
+        refinedGitHubExtensionState.value = state
       }),
       window.api.onBrowserState((state) => {
         live.add('browserState')
@@ -553,6 +566,8 @@ export function useNotifications() {
       syncStatus.value = initial.syncStatus
     if (!live.has('updateState'))
       updateState.value = initial.updateState ?? await window.api.getUpdateState()
+    if (!live.has('refinedGitHubExtensionState') && initial.refinedGitHubExtensionState)
+      refinedGitHubExtensionState.value = initial.refinedGitHubExtensionState
     if (!live.has('browserState'))
       browserState.value = initial.browserState
     sidebarWidth.value = initial.layout.sidebarWidth
@@ -581,6 +596,7 @@ export function useNotifications() {
     authStatus,
     syncStatus,
     updateState,
+    refinedGitHubExtensionState,
     browserState,
     resolvedTheme,
     hasTrafficLights,
@@ -622,5 +638,6 @@ export function useNotifications() {
     checkForUpdates,
     downloadUpdate,
     installUpdate,
+    reinstallRefinedGitHubExtension,
   }
 }

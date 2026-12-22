@@ -5,12 +5,14 @@ import type {
   CustomRule,
   EnrichedState,
   NotificationReason,
+  RefinedGitHubExtensionState,
   RefinedGitHubUserscriptSettings,
   RuleAction,
   ThemeMode,
   UpdateState,
 } from '../../shared/types'
 import { computed, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
+import { REFINED_GITHUB_EXTENSION_REPO_URL } from '../../shared/constants'
 import {
   areAllUserscriptFeaturesEnabled,
   isAnyUserscriptFeatureEnabled,
@@ -25,6 +27,7 @@ interface Props {
   customRules: CustomRule[]
   authStatus: AuthStatus
   updateState: UpdateState
+  refinedGithubExtensionState: RefinedGitHubExtensionState
 }
 
 interface Emits {
@@ -37,6 +40,7 @@ interface Emits {
   (e: 'checkForUpdates'): void
   (e: 'downloadUpdate'): void
   (e: 'installUpdate'): void
+  (e: 'reinstallRefinedGithubExtension'): void
 }
 
 const props = defineProps<Props>()
@@ -79,6 +83,34 @@ const allUserscriptFeaturesEnabled = computed(() => {
 
 const anyUserscriptFeatureEnabled = computed(() => {
   return isAnyUserscriptFeatureEnabled(props.settings.refinedGitHubUserscript)
+})
+
+const extensionBadge = computed<{ label: string, className: string }>(() => {
+  const state = props.refinedGithubExtensionState
+  switch (state.status) {
+    case 'installed':
+      return {
+        label: state.version
+          ? `Installed v${state.version}`
+          : 'Installed',
+        className: 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300',
+      }
+    case 'installing':
+      return {
+        label: 'Installing…',
+        className: 'bg-sky-500/15 text-sky-700 dark:text-sky-300',
+      }
+    case 'error':
+      return {
+        label: 'Install failed',
+        className: 'bg-red-500/15 text-red-700 dark:text-red-300',
+      }
+    default:
+      return {
+        label: 'Disabled',
+        className: 'bg-neutral-500/12 text-neutral-600 dark:text-neutral-300',
+      }
+  }
 })
 
 const updateBadge = computed<{ label: string, className: string } | null>(() => {
@@ -331,7 +363,7 @@ function formatRuleSummary(rule: CustomRule): string {
         <button
           v-for="tab in [
             { id: 'general', label: 'General & Auth' },
-            { id: 'userscript', label: 'Userscript' },
+            { id: 'userscript', label: 'Extensions & Userscript' },
             { id: 'presets', label: 'Default Rules' },
             { id: 'custom', label: `Custom Rules (${customRules.length})` },
           ] as const"
@@ -639,7 +671,68 @@ function formatRuleSummary(rule: CustomRule): string {
         </div>
 
         <div v-else-if="activeSection === 'userscript'" class="space-y-3">
-          <div class="flex gap-3 items-start justify-between">
+          <section class="p-4 border panel-border rounded-lg space-y-3">
+            <div class="flex gap-3 items-start justify-between">
+              <div class="min-w-0">
+                <div class="flex flex-wrap gap-2 items-center">
+                  <h3 class="text-xs font-semibold m-0">
+                    Refined GitHub Extension
+                  </h3>
+                  <span
+                    class="text-[11px] font-medium px-2 py-0.5 rounded-full"
+                    :class="extensionBadge.className"
+                  >
+                    {{ extensionBadge.label }}
+                  </span>
+                </div>
+                <p class="text-[11px] text-neutral-600 mb-0 mt-1 dark:text-neutral-400">
+                  Installs the official
+                  <button
+                    type="button"
+                    class="text-[11px] text-sky-700 font-medium p-0 border-0 rounded bg-transparent inline-flex gap-0.5 cursor-pointer items-center dark:text-sky-400 focus-visible:outline-none hover:underline focus-visible:ring-2 focus-visible:ring-sky-500/70"
+                    @click="emit('openExternal', REFINED_GITHUB_EXTENSION_REPO_URL)"
+                  >
+                    <span>refined-github/refined-github</span>
+                    <span class="i-lucide-external-link text-[10px]" aria-hidden="true" />
+                  </button>
+                  Chrome extension into the embedded GitHub pane. Reload the pane after toggling to apply changes to the current page.
+                </p>
+              </div>
+              <input
+                type="checkbox"
+                aria-label="Enable Refined GitHub extension"
+                class="mt-0.5 shrink-0"
+                :checked="settings.refinedGitHubExtension"
+                @change="emit('updateSettings', { refinedGitHubExtension: ($event.target as HTMLInputElement).checked })"
+              >
+            </div>
+
+            <p
+              v-if="refinedGithubExtensionState.status === 'error' && refinedGithubExtensionState.error"
+              role="alert"
+              class="text-[11px] text-red-600 m-0 dark:text-red-400"
+            >
+              {{ refinedGithubExtensionState.error }}
+            </p>
+
+            <div v-if="settings.refinedGitHubExtension" class="flex flex-wrap gap-2 items-center">
+              <button
+                type="button"
+                class="text-xs text-neutral-700 font-medium px-2.5 py-1.25 border panel-border rounded-md bg-white inline-flex gap-1.5 cursor-pointer items-center dark:text-neutral-200 focus-visible:outline-none dark:bg-neutral-800 hover:bg-neutral-100 disabled:opacity-45 disabled:cursor-default focus-visible:ring-2 focus-visible:ring-sky-500/70 dark:hover:bg-neutral-700"
+                :disabled="refinedGithubExtensionState.status === 'installing'"
+                @click="emit('reinstallRefinedGithubExtension')"
+              >
+                <span
+                  class="i-lucide-refresh-cw text-xs"
+                  :class="refinedGithubExtensionState.status === 'installing' ? 'animate-spin' : ''"
+                  aria-hidden="true"
+                />
+                <span>{{ refinedGithubExtensionState.status === 'error' ? 'Retry install' : 'Reinstall / Update' }}</span>
+              </button>
+            </div>
+          </section>
+
+          <div class="pt-1 flex gap-3 items-start justify-between">
             <p class="text-xs text-neutral-600 m-0 dark:text-neutral-400">
               Built-in webview enhancements ported from
               <button

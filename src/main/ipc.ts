@@ -11,6 +11,7 @@ import type {
 } from '../shared/types'
 import type { AuthManager } from './auth'
 import type { AppDatabase } from './database'
+import type { RefinedGitHubExtensionService } from './refined-github-extension'
 import type { SummaryService } from './summary-service'
 import type { SyncService } from './sync-service'
 import type { UpdateService } from './updater'
@@ -26,13 +27,22 @@ export interface IpcDependencies {
   syncService: SyncService
   summaryService: SummaryService
   updateService: UpdateService
+  refinedGitHubExtensionService: RefinedGitHubExtensionService
   getWindowManager: () => WindowManager
   refreshAuthAndGateway: () => Promise<AuthStatus>
   getAuthStatus: () => AuthStatus
 }
 
 export function registerIpcHandlers(deps: IpcDependencies): void {
-  const { db, auth, syncService, summaryService, updateService, getWindowManager } = deps
+  const {
+    db,
+    auth,
+    syncService,
+    summaryService,
+    updateService,
+    refinedGitHubExtensionService,
+    getWindowManager,
+  } = deps
 
   ipcMain.handle(IPC_CHANNELS.getInitialState, (): InitialStatePayload => {
     const windowManager = getWindowManager()
@@ -44,6 +54,7 @@ export function registerIpcHandlers(deps: IpcDependencies): void {
       authStatus: deps.getAuthStatus(),
       syncStatus: syncService.getStatus(),
       updateState: updateService.getState(),
+      refinedGitHubExtensionState: refinedGitHubExtensionService.getState(),
       layout: db.getWindowLayout(),
       browserState: windowManager.getBrowserState(),
       resolvedTheme: windowManager.getResolvedTheme(),
@@ -149,6 +160,8 @@ export function registerIpcHandlers(deps: IpcDependencies): void {
       windowManager.setThemeMode(next.theme)
     if (partial.injectMinimalCss !== undefined)
       windowManager.setInjectMinimalCss(next.injectMinimalCss)
+    if (partial.refinedGitHubExtension !== undefined)
+      void refinedGitHubExtensionService.syncEnabled(next.refinedGitHubExtension)
     if (partial.refinedGitHubUserscript !== undefined)
       windowManager.setRefinedGitHubUserscript(next.refinedGitHubUserscript)
 
@@ -227,5 +240,11 @@ export function registerIpcHandlers(deps: IpcDependencies): void {
 
   ipcMain.handle(IPC_CHANNELS.installUpdate, () => {
     updateService.installUpdate()
+  })
+
+  ipcMain.handle(IPC_CHANNELS.reinstallRefinedGitHubExtension, async () => {
+    if (!db.getSettings().refinedGitHubExtension)
+      return refinedGitHubExtensionService.getState()
+    return refinedGitHubExtensionService.reinstall()
   })
 }

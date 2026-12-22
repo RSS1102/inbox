@@ -6,6 +6,7 @@ export const APP_IDENTIFIER = 'antfu-inbox'
 export const APP_DATA_DIR_NAME = '.antfu-inbox'
 export const APP_REPO_OWNER = 'antfu'
 export const APP_REPO_NAME = 'inbox'
+export const REFINED_GITHUB_EXTENSION_REPO_URL = 'https://github.com/refined-github/refined-github'
 
 const DEFAULT_DEPENDENCY_BOT_LOGINS: string[] = [
   'renovate',
@@ -36,6 +37,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
     olderReleases: true,
     staleOrResolvedApprovals: true,
   },
+  refinedGitHubExtension: true,
   refinedGitHubUserscript: {
     ...DEFAULT_REFINED_GITHUB_USERSCRIPT_SETTINGS,
   },
@@ -141,10 +143,12 @@ export const IPC_CHANNELS = {
   checkForUpdates: 'updater:check',
   downloadUpdate: 'updater:download',
   installUpdate: 'updater:install',
+  reinstallRefinedGitHubExtension: 'extension:refined-github:reinstall',
   eventNotificationsUpdated: 'event:notifications-updated',
   eventDismissedUpdated: 'event:dismissed-updated',
   eventSyncStatus: 'event:sync-status',
   eventUpdateStateChanged: 'event:update-state-changed',
+  eventRefinedGitHubExtensionState: 'event:refined-github-extension-state',
   eventBrowserState: 'event:browser-state',
   eventThemeResolved: 'event:theme-resolved',
   eventTrafficLightsChanged: 'event:traffic-lights-changed',

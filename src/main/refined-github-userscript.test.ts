@@ -424,18 +424,23 @@ function createDomSandbox(initialUrl: string) {
 }
 
 describe('refined GitHub userscript shared registry & defaults', () => {
-  it('enables every feature by default and merges partial overrides safely', () => {
+  it('enables lightbox and last-read by default, disables notifications by default, and merges partial overrides safely', () => {
     expect(REFINED_GITHUB_USERSCRIPT_FEATURES.map(f => f.id)).toEqual([
       'image-lightbox',
       'last-read',
       'notifications',
     ])
 
-    for (const feature of REFINED_GITHUB_USERSCRIPT_FEATURES)
-      expect(DEFAULT_REFINED_GITHUB_USERSCRIPT_SETTINGS[feature.key]).toBe(true)
+    expect(DEFAULT_REFINED_GITHUB_USERSCRIPT_SETTINGS.imageLightbox).toBe(true)
+    expect(DEFAULT_REFINED_GITHUB_USERSCRIPT_SETTINGS.lastRead).toBe(true)
+    expect(DEFAULT_REFINED_GITHUB_USERSCRIPT_SETTINGS.notifications).toBe(false)
 
     expect(isAnyUserscriptFeatureEnabled(DEFAULT_REFINED_GITHUB_USERSCRIPT_SETTINGS)).toBe(true)
-    expect(areAllUserscriptFeaturesEnabled(DEFAULT_REFINED_GITHUB_USERSCRIPT_SETTINGS)).toBe(true)
+    expect(areAllUserscriptFeaturesEnabled(DEFAULT_REFINED_GITHUB_USERSCRIPT_SETTINGS)).toBe(false)
+
+    const allOn = setAllUserscriptFeatures(DEFAULT_REFINED_GITHUB_USERSCRIPT_SETTINGS, true)
+    expect(isAnyUserscriptFeatureEnabled(allOn)).toBe(true)
+    expect(areAllUserscriptFeaturesEnabled(allOn)).toBe(true)
 
     const allOff = setAllUserscriptFeatures(DEFAULT_REFINED_GITHUB_USERSCRIPT_SETTINGS, false)
     expect(isAnyUserscriptFeatureEnabled(allOff)).toBe(false)
@@ -444,7 +449,7 @@ describe('refined GitHub userscript shared registry & defaults', () => {
     const merged = mergeRefinedGitHubUserscriptSettings({ lastRead: false })
     expect(merged.imageLightbox).toBe(true)
     expect(merged.lastRead).toBe(false)
-    expect(merged.notifications).toBe(true)
+    expect(merged.notifications).toBe(false)
   })
 })
 
@@ -467,22 +472,20 @@ describe('shouldInjectRefinedGitHubUserscript', () => {
 
 describe('buildUserscriptCss', () => {
   it('includes enabled feature stylesheets and omits disabled ones', () => {
-    const allCss = buildUserscriptCss(DEFAULT_REFINED_GITHUB_USERSCRIPT_SETTINGS)
+    const defaultCss = buildUserscriptCss(DEFAULT_REFINED_GITHUB_USERSCRIPT_SETTINGS)
+    expect(defaultCss).toContain('.rgu-image-lightbox')
+    expect(defaultCss).not.toContain('.notifications-v2')
+
+    const allCss = buildUserscriptCss(setAllUserscriptFeatures(DEFAULT_REFINED_GITHUB_USERSCRIPT_SETTINGS, true))
     expect(allCss).toContain('.rgu-image-lightbox')
     expect(allCss).toContain('.notifications-v2 .js-check-all-container')
     expect(allCss).toContain('.js-notification-shelf')
     expect(allCss).toContain('.js-notifications-blankslate picture')
 
-    const lightboxOnly = buildUserscriptCss({
-      ...DEFAULT_REFINED_GITHUB_USERSCRIPT_SETTINGS,
-      notifications: false,
-    })
-    expect(lightboxOnly).toContain('.rgu-image-lightbox')
-    expect(lightboxOnly).not.toContain('.notifications-v2')
-
     const notifWithoutSubOptions = buildUserscriptCss({
       ...DEFAULT_REFINED_GITHUB_USERSCRIPT_SETTINGS,
       imageLightbox: false,
+      notifications: true,
       notificationsHideCheckbox: false,
       notificationsEnhanceShelf: false,
       notificationsHideEmptyInboxImage: false,
@@ -591,7 +594,10 @@ describe('userscript runtime execution', () => {
     shelf.append(doneBtn)
     dom.body.append(shelf)
 
-    dom.evalScript(buildUserscriptBootstrapScript(DEFAULT_REFINED_GITHUB_USERSCRIPT_SETTINGS))
+    dom.evalScript(buildUserscriptBootstrapScript({
+      ...DEFAULT_REFINED_GITHUB_USERSCRIPT_SETTINGS,
+      notifications: true,
+    }))
     const fab = dom.body.querySelector('[data-rgu-done-fab="true"]')
     expect(fab).not.toBeNull()
 
@@ -602,6 +608,7 @@ describe('userscript runtime execution', () => {
     // Toggling notificationsEnhanceShelf off removes the FAB cleanly
     dom.evalScript(buildUserscriptUpdateScript({
       ...DEFAULT_REFINED_GITHUB_USERSCRIPT_SETTINGS,
+      notifications: true,
       notificationsEnhanceShelf: false,
     }))
     expect(dom.body.querySelector('[data-rgu-done-fab="true"]')).toBeNull()
@@ -631,13 +638,17 @@ describe('userscript runtime execution', () => {
     row.append(link, avatarStack, reasonEl, submitBtn)
     dom.body.append(row)
 
-    dom.evalScript(buildUserscriptBootstrapScript(DEFAULT_REFINED_GITHUB_USERSCRIPT_SETTINGS))
+    dom.evalScript(buildUserscriptBootstrapScript({
+      ...DEFAULT_REFINED_GITHUB_USERSCRIPT_SETTINGS,
+      notifications: true,
+    }))
     expect(issueNo.getAttribute('data-rgu-hidden')).toBe('true')
     expect(submitBtn.clicked).toBe(1)
 
     // Toggling notificationsHideIssueNumber off restores #77 live
     dom.evalScript(buildUserscriptUpdateScript({
       ...DEFAULT_REFINED_GITHUB_USERSCRIPT_SETTINGS,
+      notifications: true,
       notificationsAutoMarkDone: false,
       notificationsHideIssueNumber: false,
     }))

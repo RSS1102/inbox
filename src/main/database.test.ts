@@ -142,10 +142,11 @@ describe('appDatabase', () => {
     expect(loaded.presets.staleOrResolvedApprovals).toBe(true)
     expect(loaded.presets.cancelledCi).toBe(false)
     expect(loaded.presets.staleDays).toBe(5)
+    expect(loaded.refinedGitHubExtension).toBe(true)
     expect(loaded.refinedGitHubUserscript.imageLightbox).toBe(true)
     expect(loaded.refinedGitHubUserscript.lastRead).toBe(true)
     expect(loaded.refinedGitHubUserscript.lastReadAutoScroll).toBe(true)
-    expect(loaded.refinedGitHubUserscript.notifications).toBe(true)
+    expect(loaded.refinedGitHubUserscript.notifications).toBe(false)
     expect(loaded.refinedGitHubUserscript.notificationsAutoMarkDone).toBe(true)
     expect(loaded.refinedGitHubUserscript.notificationsHideCheckbox).toBe(true)
     expect(loaded.refinedGitHubUserscript.notificationsHideIssueNumber).toBe(true)
@@ -166,14 +167,18 @@ describe('appDatabase', () => {
     }))
 
     const loaded = db.getSettings()
+    expect(loaded.refinedGitHubExtension).toBe(true)
     expect(loaded.refinedGitHubUserscript.imageLightbox).toBe(false)
     expect(loaded.refinedGitHubUserscript.lastRead).toBe(true)
-    expect(loaded.refinedGitHubUserscript.notifications).toBe(true)
+    expect(loaded.refinedGitHubUserscript.notifications).toBe(false)
     expect(loaded.refinedGitHubUserscript.notificationsShowDetails).toBe(true)
     expect(loaded.refinedGitHubUserscript.notificationsShowReactions).toBe(false)
 
     loaded.refinedGitHubUserscript.lastRead = false
     expect(db.getSettings().refinedGitHubUserscript.lastRead).toBe(true)
+
+    db.saveSettings({ ...loaded, refinedGitHubExtension: false })
+    expect(db.getSettings().refinedGitHubExtension).toBe(false)
   })
 
   it('persists and batches branch head cache entries', () => {

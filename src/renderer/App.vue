@@ -24,6 +24,7 @@ const {
   authStatus,
   syncStatus,
   updateState,
+  refinedGitHubExtensionState,
   browserState,
   hasTrafficLights,
   activeTab,
@@ -64,6 +65,7 @@ const {
   checkForUpdates,
   downloadUpdate,
   installUpdate,
+  reinstallRefinedGitHubExtension,
 } = useNotifications()
 
 const settingsOpen = shallowRef(false)
@@ -387,6 +389,7 @@ onBeforeUnmount(() => {
       :custom-rules="customRules"
       :auth-status="authStatus"
       :update-state="updateState"
+      :refined-github-extension-state="refinedGitHubExtensionState"
       @close="settingsOpen = false"
       @update-settings="updateSettings"
       @save-custom-rules="saveCustomRules"
@@ -396,6 +399,7 @@ onBeforeUnmount(() => {
       @check-for-updates="checkForUpdates"
       @download-update="downloadUpdate"
       @install-update="installUpdate"
+      @reinstall-refined-github-extension="reinstallRefinedGitHubExtension"
     />
 
     <UnsubscribeConfirmModal

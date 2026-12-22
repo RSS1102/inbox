@@ -1,15 +1,17 @@
 // @env node
 import type { AuthStatus } from '../shared/types'
 import process from 'node:process'
-import { app, BrowserWindow, Menu } from 'electron'
+import { app, BrowserWindow, Menu, session } from 'electron'
 import { APP_TITLE, IPC_CHANNELS } from '../shared/constants'
 import { loadAppIcon } from './app-icon'
 import { configureAppDataDir, migrateLegacyDatabaseIfNeeded } from './app-paths'
 import { AuthManager, maskToken } from './auth'
+import { GITHUB_PARTITION } from './browser-navigation'
 import { AppDatabase } from './database'
 import { createApplicationMenuTemplate } from './devtools'
 import { ForgesGitHubClient } from './github-client'
 import { registerIpcHandlers } from './ipc'
+import { RefinedGitHubExtensionService } from './refined-github-extension'
 import { SummaryService } from './summary-service'
 import { SyncService } from './sync-service'
 import { UpdateService } from './updater'
@@ -23,6 +25,7 @@ let windowManager: WindowManager | null = null
 let syncService: SyncService | null = null
 let summaryService: SummaryService | null = null
 let updateService: UpdateService | null = null
+let refinedGitHubExtensionService: RefinedGitHubExtensionService | null = null
 let currentClient: ForgesGitHubClient | null = null
 let ipcRegistered = false
 let currentAuthStatus: AuthStatus = {
@@ -106,10 +109,22 @@ async function bootstrap(): Promise<void> {
     })
   }
 
+  if (!refinedGitHubExtensionService) {
+    refinedGitHubExtensionService = new RefinedGitHubExtensionService({
+      userDataDir: app.getPath('userData'),
+      getSession: () => session.fromPartition(GITHUB_PARTITION),
+      onStateChange: state => sendToRenderer(IPC_CHANNELS.eventRefinedGitHubExtensionState, state),
+    })
+  }
+
   const service = syncService
   const summaries = summaryService
   const updater = updateService
+  const extensionService = refinedGitHubExtensionService
   windowManager = createWindow(database, service)
+
+  // Non-blocking startup install/load of Refined GitHub into persist:github
+  void extensionService.syncEnabled(database.getSettings().refinedGitHubExtension)
 
   const refreshAuthAndGateway = async (): Promise<AuthStatus> => {
     const resolved = await auth.resolveToken()
@@ -170,6 +185,7 @@ async function bootstrap(): Promise<void> {
       syncService: service,
       summaryService: summaries,
       updateService: updater,
+      refinedGitHubExtensionService: extensionService,
       getWindowManager: () => windowManager!,
       refreshAuthAndGateway,
       getAuthStatus: () => ({ ...currentAuthStatus }),

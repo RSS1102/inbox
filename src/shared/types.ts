@@ -183,7 +183,23 @@ export interface AppSettings {
   injectMinimalCss: boolean
   showReactions: boolean
   presets: PresetRulesConfig
+  refinedGitHubExtension: boolean
   refinedGitHubUserscript: RefinedGitHubUserscriptSettings
+}
+
+type RefinedGitHubExtensionStatus
+  = | 'disabled'
+    | 'installing'
+    | 'installed'
+    | 'error'
+
+export interface RefinedGitHubExtensionState {
+  status: RefinedGitHubExtensionStatus
+  enabled: boolean
+  version?: string
+  extensionId?: string
+  error?: string
+  updatedAt?: string
 }
 
 export interface AuthStatus {
@@ -276,6 +292,7 @@ export interface InitialStatePayload {
   authStatus: AuthStatus
   syncStatus: SyncStatus
   updateState: UpdateState
+  refinedGitHubExtensionState: RefinedGitHubExtensionState
   layout: WindowLayoutState
   browserState: BrowserPaneState
   resolvedTheme: 'light' | 'dark'
@@ -364,10 +381,12 @@ export interface IpcApi {
   checkForUpdates: () => Promise<UpdateState>
   downloadUpdate: () => Promise<UpdateState>
   installUpdate: () => Promise<void>
+  reinstallRefinedGitHubExtension: () => Promise<RefinedGitHubExtensionState>
   onNotificationsUpdated: (cb: (items: NotificationItem[]) => void) => () => void
   onDismissedUpdated: (cb: (entries: DismissedEntry[]) => void) => () => void
   onSyncStatus: (cb: (status: SyncStatus) => void) => () => void
   onUpdateStateChanged: (cb: (state: UpdateState) => void) => () => void
+  onRefinedGitHubExtensionState: (cb: (state: RefinedGitHubExtensionState) => void) => () => void
   onBrowserState: (cb: (state: BrowserPaneState) => void) => () => void
   onThemeResolved: (cb: (theme: 'light' | 'dark') => void) => () => void
   onTrafficLightsChanged: (cb: (visible: boolean) => void) => () => void
