@@ -103,18 +103,25 @@ onBeforeUnmount(() => {
 
     <button
       type="button"
-      class="group app-no-drag text-[11.5px] px-2.5 py-1 text-left border rounded-md flex flex-1 gap-1.5 min-w-0 cursor-pointer transition-colors duration-150 items-center relative overflow-hidden focus-visible:outline-none disabled:cursor-default focus-visible:ring-1 focus-visible:ring-sky-500/60"
+      class="group app-no-drag text-[11.5px] px-2.5 py-1 text-left border rounded-md flex flex-1 gap-1.5 min-w-0 cursor-pointer transition-colors duration-150 items-center focus-visible:outline-none disabled:cursor-default focus-visible:ring-1 focus-visible:ring-sky-500/60"
       :class="copied
-        ? 'border-emerald-500/45 bg-emerald-50 text-neutral-700 dark:border-emerald-500/40 dark:bg-[#13241e] dark:text-neutral-200'
+        ? 'border-emerald-500/45 bg-emerald-50 text-emerald-700 dark:border-emerald-500/40 dark:bg-[#13241e] dark:text-emerald-300'
         : 'panel-border bg-white text-neutral-500 dark:bg-neutral-900 dark:text-neutral-400 enabled:hover:border-neutral-300 enabled:hover:bg-neutral-100/70 enabled:hover:text-neutral-700 enabled:active:bg-neutral-200/60 dark:enabled:hover:border-neutral-700 dark:enabled:hover:bg-neutral-800/80 dark:enabled:hover:text-neutral-200 dark:enabled:active:bg-neutral-800'"
       :disabled="!browserState.url"
       :title="browserState.url ? (copied ? 'Copied URL to clipboard' : 'Click to copy URL') : undefined"
       :aria-label="browserState.url ? (copied ? 'Copied URL to clipboard' : `Copy URL: ${browserState.url}`) : 'No URL loaded'"
       @click="copyUrl"
     >
-      <span class="i-octicon-mark-github-16 text-xs opacity-60 shrink-0" aria-hidden="true" />
-      <span class="flex-1 truncate">
-        {{ browserState.url || 'Select a notification to open on GitHub' }}
+      <span
+        class="text-xs shrink-0"
+        :class="copied ? 'i-lucide-check text-emerald-600 dark:text-emerald-400' : 'i-octicon-mark-github-16 opacity-60'"
+        aria-hidden="true"
+      />
+      <span
+        class="flex-1 truncate"
+        :class="copied ? 'font-medium' : ''"
+      >
+        {{ copied ? 'Copied' : (browserState.url || 'Select a notification to open on GitHub') }}
       </span>
       <span
         v-if="browserState.url"
@@ -122,15 +129,6 @@ onBeforeUnmount(() => {
         :class="copied ? '' : 'group-hover:opacity-65 group-focus-visible:opacity-65'"
         aria-hidden="true"
       />
-      <span
-        v-if="browserState.url"
-        class="text-[11px] text-emerald-700 font-medium pl-6 pr-2.5 inline-flex gap-1 pointer-events-none transition-opacity duration-150 items-center inset-y-0 right-0 absolute from-emerald-50 to-transparent via-emerald-50 via-75% bg-gradient-to-l dark:text-emerald-300 dark:from-[#13241e] dark:via-[#13241e]"
-        :class="copied ? 'opacity-100' : 'opacity-0'"
-        aria-hidden="true"
-      >
-        <span class="i-lucide-check text-xs" />
-        <span>Copied</span>
-      </span>
     </button>
 
     <div class="app-no-drag flex gap-1 items-center">
