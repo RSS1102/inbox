@@ -4,6 +4,7 @@ import { computed } from 'vue'
 import { REACTION_EMOJI, REASON_META } from '../../shared/constants'
 import { formatRelativeTime } from '../../shared/filter'
 import { resolveSubjectNumber } from '../../shared/url'
+import RepoAvatar from './RepoAvatar.vue'
 
 interface Props {
   item: NotificationItem
@@ -205,7 +206,17 @@ function onMouseEnter(event: MouseEvent): void {
           v-if="hasLeftMetadata"
           class="flex flex-1 gap-1.5 min-w-0 items-center"
         >
-          <span v-if="!hideRepo" class="truncate">{{ item.repoFullName }}</span>
+          <span
+            v-if="!hideRepo"
+            class="flex gap-1.5 min-w-0 items-center"
+          >
+            <RepoAvatar
+              :repo-full-name="item.repoFullName"
+              :repo-owner="item.repoOwner"
+              :avatar-url="item.repoOwnerAvatarUrl"
+            />
+            <span class="truncate">{{ item.repoFullName }}</span>
+          </span>
           <span
             v-for="reaction in notableReactions"
             :key="reaction.emoji"

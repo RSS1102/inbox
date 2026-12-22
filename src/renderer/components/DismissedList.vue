@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import type { DismissedEntry } from '../../shared/types'
 import { formatRelativeTime } from '../../shared/filter'
+import RepoAvatar from './RepoAvatar.vue'
 
 interface Props {
   entries: DismissedEntry[]
@@ -61,8 +62,9 @@ const emit = defineEmits<Emits>()
         </div>
 
         <div class="text-[10.5px] mt-1 flex flex-wrap gap-1.5 items-center">
-          <span class="text-neutral-500 max-w-36 truncate dark:text-neutral-400">
-            {{ entry.repoFullName }}
+          <span class="text-neutral-500 flex gap-1.5 max-w-40 min-w-0 items-center dark:text-neutral-400">
+            <RepoAvatar :repo-full-name="entry.repoFullName" />
+            <span class="truncate">{{ entry.repoFullName }}</span>
           </span>
           <span class="text-[10px] text-neutral-600 px-1.5 py-0.25 rounded bg-neutral-200/70 dark:text-neutral-300 dark:bg-neutral-800">
             {{ entry.ruleName }}
