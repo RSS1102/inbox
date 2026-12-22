@@ -1,5 +1,6 @@
 import type { AppSettings, NotificationReason, ReactionCounts } from './types'
 import { DEFAULT_REFINED_GITHUB_USERSCRIPT_SETTINGS } from './refined-github-userscript'
+import { DEFAULT_ROW_DISPLAY_SETTINGS } from './row-display'
 
 export const APP_TITLE = 'Inbox'
 export const APP_IDENTIFIER = 'antfu-inbox'
@@ -23,7 +24,10 @@ export const DEFAULT_SETTINGS: AppSettings = {
   grouping: 'repo',
   hideIssueNumber: true,
   injectMinimalCss: true,
-  showReactions: true,
+  showReactions: false,
+  rowDisplay: {
+    ...DEFAULT_ROW_DISPLAY_SETTINGS,
+  },
   presets: {
     closedOrMerged: true,
     dependencyBots: true,

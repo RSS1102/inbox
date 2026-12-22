@@ -4,13 +4,18 @@ import type { GitHubProvider } from 'forges/github'
 import type {
   ActorInfo,
   ApprovalStatus,
+  AuthorAssociation,
   BranchHeadInfo,
+  CiRollupState,
   EnrichedState,
+  EnrichThreadsOptions,
   NotificationItem,
   NotificationReason,
   ReactionCounts,
+  ReviewDecision,
   SubjectKind,
   ThreadEnrichment,
+  ThreadLabel,
 } from '../shared/types'
 import {
   AuthenticationRequiredError,
@@ -25,6 +30,7 @@ import { getBranchHeadCacheKey } from '../shared/ci-runs'
 import { APP_IDENTIFIER, GRAPHQL_BATCH_SIZE, RATE_LIMIT_CRITICAL_THRESHOLD } from '../shared/constants'
 import { resolveRepoAvatarUrl, splitRepoFullName } from '../shared/filter'
 import { extractRateLimitResetAt, isRateLimitError } from '../shared/rate-limit'
+import { getRequiredEnrichmentFields } from '../shared/row-display'
 import { extractWorkflowRunRef, resolveNotificationWebUrl } from '../shared/url'
 
 const INACCESSIBLE_CACHE_TTL_MS = 1000 * 60 * 15
@@ -77,10 +83,6 @@ export interface BranchHeadTarget {
   repoName: string
   repoFullName: string
   branch: string
-}
-
-export interface EnrichThreadsOptions {
-  includeReactions?: boolean
 }
 
 export interface GitHubGateway {
@@ -139,6 +141,7 @@ interface RawGitHubNotification {
 interface GraphQLActorNode {
   __typename?: string
   login?: string
+  avatarUrl?: string | null
 }
 
 interface GraphQLReactionGroup {
@@ -146,12 +149,32 @@ interface GraphQLReactionGroup {
   reactors: { totalCount: number }
 }
 
+interface GraphQLLabelNode {
+  name?: string | null
+  color?: string | null
+}
+
+interface GraphQLCommitNode {
+  commit?: {
+    statusCheckRollup?: {
+      state?: string | null
+    } | null
+  } | null
+}
+
 interface GraphQLThreadNode {
   state?: string
   isDraft?: boolean
   closed?: boolean
   author?: GraphQLActorNode | null
+  authorAssociation?: string | null
+  labels?: { nodes?: Array<GraphQLLabelNode | null> | null } | null
   reactionGroups?: GraphQLReactionGroup[]
+  comments?: { totalCount?: number | null } | null
+  reviewDecision?: string | null
+  additions?: number | null
+  deletions?: number | null
+  commits?: { nodes?: Array<GraphQLCommitNode | null> | null } | null
 }
 
 interface GraphQLRateLimitNode {
@@ -251,6 +274,31 @@ const REACTION_FIELD_MAP: Record<string, keyof ReactionCounts> = {
   ROCKET: 'rocket',
   EYES: 'eyes',
 }
+
+const VALID_AUTHOR_ASSOCIATIONS: ReadonlySet<string> = new Set([
+  'OWNER',
+  'MEMBER',
+  'COLLABORATOR',
+  'CONTRIBUTOR',
+  'FIRST_TIME_CONTRIBUTOR',
+  'FIRST_TIMER',
+  'MANNEQUIN',
+  'NONE',
+])
+
+const VALID_CI_ROLLUP_STATES: ReadonlySet<string> = new Set([
+  'SUCCESS',
+  'FAILURE',
+  'ERROR',
+  'PENDING',
+  'EXPECTED',
+])
+
+const VALID_REVIEW_DECISIONS: ReadonlySet<string> = new Set([
+  'APPROVED',
+  'CHANGES_REQUESTED',
+  'REVIEW_REQUIRED',
+])
 
 const WAITING_WORKFLOW_RUN_STATUSES: ReadonlySet<string> = new Set([
   'waiting',
@@ -449,10 +497,47 @@ function toActorInfo(node: GraphQLActorNode | null | undefined): ActorInfo | und
     || node.login.endsWith('[bot]')
     || node.login === 'renovate'
     || node.login === 'dependabot'
-  return {
-    login: node.login,
-    isBot,
+  const avatarUrl = typeof node.avatarUrl === 'string' && node.avatarUrl.trim()
+    ? node.avatarUrl.trim()
+    : undefined
+  return avatarUrl
+    ? { login: node.login, avatarUrl, isBot }
+    : { login: node.login, isBot }
+}
+
+function toAuthorAssociation(raw: string | null | undefined): AuthorAssociation | undefined {
+  return raw && VALID_AUTHOR_ASSOCIATIONS.has(raw)
+    ? (raw as AuthorAssociation)
+    : undefined
+}
+
+function toThreadLabels(labelsNode: GraphQLThreadNode['labels']): ThreadLabel[] | undefined {
+  if (!labelsNode?.nodes)
+    return undefined
+  const labels: ThreadLabel[] = []
+  for (const node of labelsNode.nodes) {
+    const name = node?.name?.trim()
+    if (!name)
+      continue
+    labels.push({
+      name,
+      color: node?.color?.trim() ?? '',
+    })
   }
+  return labels
+}
+
+function toCiRollupState(commitsNode: GraphQLThreadNode['commits']): CiRollupState | undefined {
+  const state = commitsNode?.nodes?.[0]?.commit?.statusCheckRollup?.state
+  return state && VALID_CI_ROLLUP_STATES.has(state)
+    ? (state as CiRollupState)
+    : undefined
+}
+
+function toReviewDecision(raw: string | null | undefined): ReviewDecision | undefined {
+  return raw && VALID_REVIEW_DECISIONS.has(raw)
+    ? (raw as ReviewDecision)
+    : undefined
 }
 
 function toReactionCounts(groups: GraphQLReactionGroup[] | undefined): ReactionCounts | undefined {
@@ -489,37 +574,100 @@ function mapIssueOrPrState(node: GraphQLThreadNode): EnrichedState {
   return 'unknown'
 }
 
+function applyPullRequestFields(enrichment: ThreadEnrichment, node: GraphQLThreadNode): void {
+  const ciStatus = toCiRollupState(node.commits)
+  if (ciStatus)
+    enrichment.ciStatus = ciStatus
+
+  const reviewDecision = toReviewDecision(node.reviewDecision)
+  if (reviewDecision)
+    enrichment.reviewDecision = reviewDecision
+
+  if (typeof node.additions === 'number')
+    enrichment.additions = node.additions
+  if (typeof node.deletions === 'number')
+    enrichment.deletions = node.deletions
+}
+
 function parseThreadNode(
   node: GraphQLThreadNode,
   subjectKind: SubjectKind,
   updatedAt: string,
   now: number,
+  options?: EnrichThreadsOptions,
 ): ThreadEnrichment {
-  const author = toActorInfo(node.author)
   const state: EnrichedState = subjectKind === 'discussion'
     ? (node.closed ? 'closed' : 'open')
     : mapIssueOrPrState(node)
-
-  return {
+  const enrichment: ThreadEnrichment = {
     state,
-    author,
-    reactions: toReactionCounts(node.reactionGroups),
+    author: toActorInfo(node.author),
     fetchedAt: now,
     updatedAt,
   }
+
+  const authorAssociation = toAuthorAssociation(node.authorAssociation)
+  if (authorAssociation)
+    enrichment.authorAssociation = authorAssociation
+
+  const labels = toThreadLabels(node.labels)
+  if (labels)
+    enrichment.labels = labels
+
+  const reactions = toReactionCounts(node.reactionGroups)
+  if (reactions)
+    enrichment.reactions = reactions
+
+  if (typeof node.comments?.totalCount === 'number')
+    enrichment.commentCount = node.comments.totalCount
+
+  if (subjectKind === 'pull_request')
+    applyPullRequestFields(enrichment, node)
+
+  const fetchedOptionalFields = getRequiredEnrichmentFields(subjectKind, options)
+  if (fetchedOptionalFields.length > 0)
+    enrichment.fetchedOptionalFields = fetchedOptionalFields
+
+  return enrichment
 }
 
-function buildThreadSelection(threadAlias: string, item: NotificationItem, includeReactions: boolean): string {
-  const reactionsFragment = includeReactions
-    ? ' reactionGroups { content reactors { totalCount } }'
+function buildOptionalThreadFragments(subjectKind: SubjectKind, options: EnrichThreadsOptions): string {
+  const parts: string[] = []
+  if (options.includeAuthorAssociation)
+    parts.push('authorAssociation')
+  if (subjectKind === 'pull_request') {
+    if (options.includeReviewDecision)
+      parts.push('reviewDecision')
+    if (options.includeDiffStats)
+      parts.push('additions deletions')
+  }
+  if (options.includeComments)
+    parts.push('comments { totalCount }')
+  if (options.includeLabels)
+    parts.push('labels(first: 5) { nodes { name color } }')
+  if (options.includeReactions)
+    parts.push('reactionGroups { content reactors { totalCount } }')
+  if (subjectKind === 'pull_request' && options.includeCiStatus)
+    parts.push('commits(last: 1) { nodes { commit { statusCheckRollup { state } } } }')
+
+  return parts.length > 0
+    ? ` ${parts.join(' ')}`
     : ''
+}
+
+function buildThreadSelection(threadAlias: string, item: NotificationItem, options: EnrichThreadsOptions): string {
+  const authorSelection = options.includeAuthorAvatar
+    ? 'author { __typename login avatarUrl(size: 40) }'
+    : 'author { __typename login }'
+  const optionalFragments = buildOptionalThreadFragments(item.subjectKind, options)
+
   if (item.subjectKind === 'discussion') {
-    return `${threadAlias}: discussion(number: ${item.subjectNumber}) { closed author { __typename login }${reactionsFragment} }`
+    return `${threadAlias}: discussion(number: ${item.subjectNumber}) { closed ${authorSelection}${optionalFragments} }`
   }
   if (item.subjectKind === 'pull_request') {
-    return `${threadAlias}: pullRequest(number: ${item.subjectNumber}) { state isDraft author { __typename login }${reactionsFragment} }`
+    return `${threadAlias}: pullRequest(number: ${item.subjectNumber}) { state isDraft ${authorSelection}${optionalFragments} }`
   }
-  return `${threadAlias}: issue(number: ${item.subjectNumber}) { state author { __typename login }${reactionsFragment} }`
+  return `${threadAlias}: issue(number: ${item.subjectNumber}) { state ${authorSelection}${optionalFragments} }`
 }
 
 export function buildEnrichmentGraphQLQuery(
@@ -529,7 +677,6 @@ export function buildEnrichmentGraphQLQuery(
   query: string
   aliasMap: Map<string, EnrichmentAliasEntry>
 } {
-  const includeReactions = Boolean(options.includeReactions)
   const aliasMap = new Map<string, EnrichmentAliasEntry>()
   const seenKeys = new Set<string>()
   const repoGroups = new Map<string, { owner: string, name: string, entries: Array<{ cacheKey: string, item: NotificationItem }> }>()
@@ -573,7 +720,7 @@ export function buildEnrichmentGraphQLQuery(
         cacheKey,
         item,
       })
-      threadSelections.push(`    ${buildThreadSelection(threadAlias, item, includeReactions)}`)
+      threadSelections.push(`    ${buildThreadSelection(threadAlias, item, options)}`)
     }
 
     repoFragments.push(`  ${repoAlias}: repository(owner: ${ownerLit}, name: ${nameLit}) {\n${threadSelections.join('\n')}\n  }`)
@@ -593,6 +740,7 @@ export function parseEnrichmentGraphQLResponse(
   data: GraphQLEnrichmentData,
   aliasMap: Map<string, EnrichmentAliasEntry>,
   now = Date.now(),
+  options?: EnrichThreadsOptions,
 ): Map<string, ThreadEnrichment> {
   const results = new Map<string, ThreadEnrichment>()
 
@@ -603,7 +751,7 @@ export function parseEnrichmentGraphQLResponse(
     const threadNode = (repoNode as GraphQLRepoThreadsResult)[threadAlias]
     if (!threadNode)
       continue
-    results.set(cacheKey, parseThreadNode(threadNode, item.subjectKind, item.updatedAt, now))
+    results.set(cacheKey, parseThreadNode(threadNode, item.subjectKind, item.updatedAt, now, options))
   }
 
   return results
@@ -1087,7 +1235,7 @@ export class ForgesGitHubClient implements GitHubGateway {
 
       if (payload?.data) {
         this.recordPartialInaccessibleErrors(payload.errors, aliasMap, now)
-        return parseEnrichmentGraphQLResponse(payload.data, aliasMap, now)
+        return parseEnrichmentGraphQLResponse(payload.data, aliasMap, now, options)
       }
 
       if (chunk.length > 1 && depth < MAX_ENRICHMENT_BISECT_DEPTH)

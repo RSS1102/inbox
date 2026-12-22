@@ -5,6 +5,7 @@ import { computed, onBeforeUnmount, shallowRef, useTemplateRef, watch } from 'vu
 import { GRAPHQL_BATCH_SIZE } from '../../shared/constants'
 import { splitRepoFullName } from '../../shared/filter'
 import { isEnrichableSubject } from '../../shared/leave-refetch'
+import { getRowDisplaySignature, hasRequiredEnrichmentFields, rowDisplayToEnrichOptions } from '../../shared/row-display'
 import { evaluateNotificationRules } from '../../shared/rules'
 import { useVirtualList } from '../composables/useVirtualList'
 import NotificationRow from './NotificationRow.vue'
@@ -18,6 +19,7 @@ interface Props {
   highlightedRepo: string | null
   selectedId: string | null
   settings: AppSettings
+  resolvedTheme: 'light' | 'dark'
   customRules?: CustomRule[]
   grouped: boolean
   syncing: boolean
@@ -133,11 +135,20 @@ const pendingVisibleEnrichIds = computed<string[]>(() => {
   const ids: string[] = []
   const customRules = props.customRules ?? []
   const canAutoDismiss = props.settings.autoDismissEnabled && !props.settings.dryRun
+  const enrichOptions = rowDisplayToEnrichOptions(props.settings.rowDisplay)
   for (let i = 0; i < windowItems.length && ids.length < GRAPHQL_BATCH_SIZE; i++) {
     const item = windowItems[i]
-    const needsEnrich = (isEnrichableSubject(item) || item.reason === 'approval_requested')
-      && item.enrichment?.state !== 'merged'
-      && (!item.enrichment || item.enrichment.updatedAt !== item.updatedAt)
+    const isThreadEnrichable = isEnrichableSubject(item)
+    const missingOptionalFields = isThreadEnrichable
+      && !hasRequiredEnrichmentFields(item.enrichment, item.subjectKind, enrichOptions)
+    const needsEnrich = (isThreadEnrichable || item.reason === 'approval_requested')
+      && (
+        missingOptionalFields
+        || (
+          item.enrichment?.state !== 'merged'
+          && (!item.enrichment || item.enrichment.updatedAt !== item.updatedAt)
+        )
+      )
     if (needsEnrich || (canAutoDismiss && evaluateNotificationRules(item, props.settings, customRules) !== null))
       ids.push(item.id)
   }
@@ -145,15 +156,15 @@ const pendingVisibleEnrichIds = computed<string[]>(() => {
 })
 
 watch(
-  () => pendingVisibleEnrichIds.value.join(','),
-  (signature) => {
+  () => `${getRowDisplaySignature(props.settings.rowDisplay)}:${pendingVisibleEnrichIds.value.join(',')}`,
+  () => {
     if (enrichTimer) {
       clearTimeout(enrichTimer)
       enrichTimer = null
     }
-    if (!signature)
-      return
     const ids = pendingVisibleEnrichIds.value.slice()
+    if (ids.length === 0)
+      return
     enrichTimer = setTimeout(() => {
       enrichTimer = null
       emit('enrichVisible', ids)
@@ -266,6 +277,7 @@ onBeforeUnmount(() => {
             :item="item"
             :selected="selectedId === item.id"
             :settings="settings"
+            :resolved-theme="resolvedTheme"
             hide-repo
             @select="emit('select', $event)"
             @mark-done="emit('markDone', $event)"
@@ -314,6 +326,7 @@ onBeforeUnmount(() => {
           :item="item"
           :selected="selectedId === item.id"
           :settings="settings"
+          :resolved-theme="resolvedTheme"
           @select="emit('select', $event)"
           @mark-done="emit('markDone', $event)"
           @unsubscribe="emit('unsubscribe', $event)"

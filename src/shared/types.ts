@@ -34,6 +34,60 @@ export type EnrichedState = 'open' | 'closed' | 'merged' | 'draft' | 'unknown'
 
 export type ApprovalStatus = 'waiting' | 'resolved'
 
+export type AuthorAssociation
+  = | 'OWNER'
+    | 'MEMBER'
+    | 'COLLABORATOR'
+    | 'CONTRIBUTOR'
+    | 'FIRST_TIME_CONTRIBUTOR'
+    | 'FIRST_TIMER'
+    | 'MANNEQUIN'
+    | 'NONE'
+
+export type CiRollupState = 'SUCCESS' | 'FAILURE' | 'ERROR' | 'PENDING' | 'EXPECTED'
+
+export type RowDisplayField
+  = | 'author'
+    | 'authorAssociation'
+    | 'labels'
+    | 'reactions'
+    | 'ciStatus'
+    | 'reviewStatus'
+    | 'diffStats'
+    | 'comments'
+
+export interface RowDisplaySettings {
+  author: boolean
+  authorAssociation: boolean
+  labels: boolean
+  reactions: boolean
+  ciStatus: boolean
+  reviewStatus: boolean
+  diffStats: boolean
+  comments: boolean
+}
+
+export type EnrichmentOptionalField
+  = | 'authorAvatar'
+    | 'authorAssociation'
+    | 'labels'
+    | 'reactions'
+    | 'ciStatus'
+    | 'reviewDecision'
+    | 'diffStats'
+    | 'comments'
+
+export interface EnrichThreadsOptions {
+  includeAuthorAvatar?: boolean
+  includeAuthorAssociation?: boolean
+  includeLabels?: boolean
+  includeReactions?: boolean
+  includeCiStatus?: boolean
+  includeReviewDecision?: boolean
+  includeDiffStats?: boolean
+  includeComments?: boolean
+}
+
 export type RuleAction = 'markDone' | 'markRead' | 'unsubscribe'
 
 export type ThemeMode = 'system' | 'light' | 'dark'
@@ -72,11 +126,18 @@ export interface ActorInfo {
 export interface ThreadEnrichment {
   state: EnrichedState
   author?: ActorInfo
+  authorAssociation?: AuthorAssociation
   participants?: ActorInfo[]
+  labels?: ThreadLabel[]
   reactions?: ReactionCounts
+  ciStatus?: CiRollupState
+  reviewDecision?: ReviewDecision
+  additions?: number
+  deletions?: number
   commentCount?: number
   canonicalUrl?: string
   approvalStatus?: ApprovalStatus
+  fetchedOptionalFields?: EnrichmentOptionalField[]
   fetchedAt: number
   updatedAt: string
 }
@@ -182,6 +243,7 @@ export interface AppSettings {
   hideIssueNumber: boolean
   injectMinimalCss: boolean
   showReactions: boolean
+  rowDisplay: RowDisplaySettings
   presets: PresetRulesConfig
   refinedGitHubExtension: boolean
   refinedGitHubUserscript: RefinedGitHubUserscriptSettings

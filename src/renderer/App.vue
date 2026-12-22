@@ -28,6 +28,7 @@ const {
   updateState,
   refinedGitHubExtensionState,
   browserState,
+  resolvedTheme,
   hasTrafficLights,
   activeTab,
   subjectType,
@@ -73,6 +74,7 @@ const {
 } = useNotifications()
 
 const settingsOpen = shallowRef(false)
+const displayMenuOpen = shallowRef(false)
 const pendingUnsubscribe = shallowRef<UnsubscribeConfirmTarget | null>(null)
 const dragging = shallowRef(false)
 
@@ -84,7 +86,7 @@ const isModalOpen = computed(() => {
 })
 
 const hoverPreviewDisabled = computed(() => {
-  return isModalOpen.value || dragging.value
+  return isModalOpen.value || displayMenuOpen.value || dragging.value
 })
 
 const {
@@ -325,6 +327,8 @@ onBeforeUnmount(() => {
         :subject-type-counts="subjectTypeCounts"
         :has-traffic-lights="hasTrafficLights"
         @update:active-tab="selectTab"
+        @update-row-display="updateSettings({ rowDisplay: $event })"
+        @display-menu-open-change="displayMenuOpen = $event"
         @sync="syncNow($event)"
         @cycle-theme="cycleTheme"
         @open-settings="settingsOpen = true"
@@ -352,6 +356,7 @@ onBeforeUnmount(() => {
         :highlighted-repo="highlightedRepo"
         :selected-id="selectedId"
         :settings="settings"
+        :resolved-theme="resolvedTheme"
         :custom-rules="customRules"
         :grouped="activeTab === 'repos'"
         :syncing="syncStatus.syncing"

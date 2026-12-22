@@ -26,6 +26,7 @@ import {
   resolveRepoAvatarUrl,
 } from '../../shared/filter'
 import { doesBrowserRouteMatchItem, LeaveRefetchTracker } from '../../shared/leave-refetch'
+import { getRowDisplaySignature } from '../../shared/row-display'
 import { createInitialUpdateState } from '../../shared/update'
 
 function detectMacPlatform(): boolean {
@@ -39,6 +40,7 @@ export function useNotifications() {
   const dismissed = shallowRef<DismissedEntry[]>([])
   const settings = shallowRef<AppSettings>({
     ...DEFAULT_SETTINGS,
+    rowDisplay: { ...DEFAULT_SETTINGS.rowDisplay },
     presets: { ...DEFAULT_SETTINGS.presets },
     refinedGitHubUserscript: { ...DEFAULT_SETTINGS.refinedGitHubUserscript },
   })
@@ -99,12 +101,13 @@ export function useNotifications() {
     if (!authStatus.value.configured || ids.length === 0)
       return
     const now = Date.now()
+    const displaySig = getRowDisplaySignature(settings.value.rowDisplay)
     const pending: string[] = []
     for (const id of ids) {
       const item = notificationsById.value.get(id)
       if (!item)
         continue
-      const requestKey = `${id}:${item.updatedAt}`
+      const requestKey = `${id}:${item.updatedAt}:${displaySig}`
       const lastSent = recentEnrichRequests.get(requestKey)
       if (lastSent !== undefined && now - lastSent < LAZY_ENRICH_CLIENT_COOLDOWN_MS)
         continue

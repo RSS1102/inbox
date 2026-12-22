@@ -744,4 +744,188 @@ describe('github-client GraphQL enrichment', () => {
     await expect(client.unsubscribeRepo('antfu/unocss')).rejects.toBeInstanceOf(RateLimitedError)
     expect(client.getRateLimitSnapshot().rateLimitedUntil).toBeGreaterThanOrEqual(resetEpochSec * 1000)
   })
+
+  it('conditionally builds GraphQL optional fields per subject kind and parses all rowDisplay enrichment fields', () => {
+    const prItem = makeNotification({
+      id: 'pr-1',
+      subjectKind: 'pull_request',
+      subjectNumber: 42,
+      subjectUrl: 'https://github.com/antfu/unocss/pull/42',
+    })
+    const issueItem = makeNotification({
+      id: 'issue-1',
+      subjectKind: 'issue',
+      subjectNumber: 43,
+      subjectUrl: 'https://github.com/antfu/unocss/issues/43',
+    })
+    const discussionItem = makeNotification({
+      id: 'disc-1',
+      subjectKind: 'discussion',
+      subjectNumber: 44,
+      subjectUrl: 'https://github.com/antfu/unocss/discussions/44',
+    })
+    const items = [prItem, issueItem, discussionItem]
+
+    // Default query omits all optional fields
+    const defaultQuery = buildEnrichmentGraphQLQuery(items).query
+    expect(defaultQuery).not.toContain('avatarUrl')
+    expect(defaultQuery).not.toContain('authorAssociation')
+    expect(defaultQuery).not.toContain('labels(first: 5)')
+    expect(defaultQuery).not.toContain('reactionGroups')
+    expect(defaultQuery).not.toContain('statusCheckRollup')
+    expect(defaultQuery).not.toContain('reviewDecision')
+    expect(defaultQuery).not.toContain('additions')
+    expect(defaultQuery).not.toContain('deletions')
+    expect(defaultQuery).not.toContain('comments { totalCount }')
+
+    // PR-only fields must never appear on issue or discussion selections
+    const prOnlyQuery = buildEnrichmentGraphQLQuery(items, {
+      includeCiStatus: true,
+      includeReviewDecision: true,
+      includeDiffStats: true,
+    }).query
+    const prLine = prOnlyQuery.split('\n').find(line => line.includes('pullRequest(number: 42)'))!
+    const issueLine = prOnlyQuery.split('\n').find(line => line.includes('issue(number: 43)'))!
+    const discLine = prOnlyQuery.split('\n').find(line => line.includes('discussion(number: 44)'))!
+
+    expect(prLine).toContain('reviewDecision')
+    expect(prLine).toContain('additions deletions')
+    expect(prLine).toContain('commits(last: 1) { nodes { commit { statusCheckRollup { state } } } }')
+    for (const nonPrLine of [issueLine, discLine]) {
+      expect(nonPrLine).not.toContain('reviewDecision')
+      expect(nonPrLine).not.toContain('additions')
+      expect(nonPrLine).not.toContain('statusCheckRollup')
+    }
+
+    // All optional fields enabled
+    const allOptions = {
+      includeAuthorAvatar: true,
+      includeAuthorAssociation: true,
+      includeLabels: true,
+      includeReactions: true,
+      includeCiStatus: true,
+      includeReviewDecision: true,
+      includeDiffStats: true,
+      includeComments: true,
+    }
+    const { query: fullQuery, aliasMap } = buildEnrichmentGraphQLQuery(items, allOptions)
+    expect(fullQuery).toContain('avatarUrl(size: 40)')
+    expect(fullQuery).toContain('authorAssociation')
+    expect(fullQuery).toContain('labels(first: 5) { nodes { name color } }')
+    expect(fullQuery).toContain('reactionGroups { content reactors { totalCount } }')
+    expect(fullQuery).toContain('comments { totalCount }')
+    expect(fullQuery).toContain('reviewDecision')
+    expect(fullQuery).toContain('additions deletions')
+    expect(fullQuery).toContain('statusCheckRollup { state }')
+
+    const parsed = parseEnrichmentGraphQLResponse({
+      r0: {
+        t0: {
+          state: 'OPEN',
+          isDraft: false,
+          author: { __typename: 'User', login: 'antfu', avatarUrl: 'https://avatars.githubusercontent.com/u/11247099?s=40' },
+          authorAssociation: 'OWNER',
+          labels: {
+            nodes: [
+              { name: 'feat', color: '0075ca' },
+              { name: 'priority', color: 'd73a4a' },
+            ],
+          },
+          reactionGroups: [
+            {
+              content: 'ROCKET',
+              reactors: { totalCount: 4 },
+            },
+          ],
+          comments: { totalCount: 7 },
+          reviewDecision: 'APPROVED',
+          additions: 120,
+          deletions: 15,
+          commits: {
+            nodes: [
+              {
+                commit: {
+                  statusCheckRollup: { state: 'SUCCESS' },
+                },
+              },
+            ],
+          },
+        },
+        t1: {
+          state: 'OPEN',
+          author: { __typename: 'User', login: 'contributor-1', avatarUrl: 'https://avatars.githubusercontent.com/u/1?s=40' },
+          authorAssociation: 'FIRST_TIME_CONTRIBUTOR',
+          labels: { nodes: [] },
+          reactionGroups: [],
+          comments: { totalCount: 0 },
+        },
+        t2: {
+          closed: false,
+          author: { __typename: 'User', login: 'member-1', avatarUrl: 'https://avatars.githubusercontent.com/u/2?s=40' },
+          authorAssociation: 'MEMBER',
+          labels: {
+            nodes: [
+              { name: 'q&a', color: 'a2eeef' },
+            ],
+          },
+          comments: { totalCount: 3 },
+        },
+      },
+    }, aliasMap, 1234, allOptions)
+
+    const pr = parsed.get(getEnrichmentCacheKey(prItem)!)!
+    expect(pr.author).toEqual({
+      login: 'antfu',
+      avatarUrl: 'https://avatars.githubusercontent.com/u/11247099?s=40',
+      isBot: false,
+    })
+    expect(pr.authorAssociation).toBe('OWNER')
+    expect(pr.labels).toEqual([
+      { name: 'feat', color: '0075ca' },
+      { name: 'priority', color: 'd73a4a' },
+    ])
+    expect(pr.reactions?.rocket).toBe(4)
+    expect(pr.commentCount).toBe(7)
+    expect(pr.reviewDecision).toBe('APPROVED')
+    expect(pr.additions).toBe(120)
+    expect(pr.deletions).toBe(15)
+    expect(pr.ciStatus).toBe('SUCCESS')
+    expect(pr.fetchedOptionalFields).toEqual([
+      'authorAvatar',
+      'authorAssociation',
+      'labels',
+      'reactions',
+      'comments',
+      'ciStatus',
+      'reviewDecision',
+      'diffStats',
+    ])
+
+    const issue = parsed.get(getEnrichmentCacheKey(issueItem)!)!
+    expect(issue.authorAssociation).toBe('FIRST_TIME_CONTRIBUTOR')
+    expect(issue.labels).toEqual([])
+    expect(issue.commentCount).toBe(0)
+    expect(issue.ciStatus).toBeUndefined()
+    expect(issue.fetchedOptionalFields).toEqual([
+      'authorAvatar',
+      'authorAssociation',
+      'labels',
+      'reactions',
+      'comments',
+    ])
+
+    const disc = parsed.get(getEnrichmentCacheKey(discussionItem)!)!
+    expect(disc.authorAssociation).toBe('MEMBER')
+    expect(disc.labels).toEqual([
+      { name: 'q&a', color: 'a2eeef' },
+    ])
+    expect(disc.commentCount).toBe(3)
+    expect(disc.fetchedOptionalFields).toEqual([
+      'authorAvatar',
+      'authorAssociation',
+      'labels',
+      'reactions',
+      'comments',
+    ])
+  })
 })

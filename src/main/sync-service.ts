@@ -4,9 +4,11 @@ import type {
   BranchHeadInfo,
   CustomRule,
   DismissedEntry,
+  EnrichThreadsOptions,
   NotificationItem,
   RuleAction,
   RuleMatch,
+  SubjectKind,
   SyncStatus,
   ThreadEnrichment,
 } from '../shared/types'
@@ -33,6 +35,11 @@ import {
 } from '../shared/constants'
 import { getUpdatedAtMs, sortNotificationsByDate } from '../shared/filter'
 import { extractRateLimitResetAt, isRateLimitError } from '../shared/rate-limit'
+import {
+  hasRequiredEnrichmentFields,
+  mergeThreadEnrichment,
+  rowDisplayToEnrichOptions,
+} from '../shared/row-display'
 import {
   evaluateNotificationRules,
   evaluateOutdatedCiRuns,
@@ -77,8 +84,12 @@ export function isEnrichmentCacheFresh(
   cached: ThreadEnrichment | null | undefined,
   itemUpdatedAt: string,
   now: number,
+  subjectKind?: SubjectKind,
+  requiredOptions?: EnrichThreadsOptions,
 ): boolean {
   if (!cached)
+    return false
+  if (subjectKind && requiredOptions && !hasRequiredEnrichmentFields(cached, subjectKind, requiredOptions))
     return false
   if (cached.state === 'merged' || cached.approvalStatus === 'resolved')
     return true
@@ -2071,7 +2082,12 @@ export class SyncService {
     if (fetched.size === 0)
       return
 
-    this.db.setEnrichments(fetched.entries())
+    const cachedMap = this.db.getEnrichments(Array.from(fetched.keys()))
+    const mergedFetched = new Map<string, ThreadEnrichment>()
+    for (const [key, fresh] of fetched.entries())
+      mergedFetched.set(key, mergeThreadEnrichment(cachedMap.get(key), fresh))
+
+    this.db.setEnrichments(mergedFetched.entries())
 
     const settings = this.db.getSettings()
     const customRules = this.db.getCustomRules()
@@ -2083,7 +2099,7 @@ export class SyncService {
     for (const target of targets) {
       const cacheKey = getEnrichmentCacheKey(target)
       const fresh = cacheKey
-        ? fetched.get(cacheKey)
+        ? mergedFetched.get(cacheKey)
         : undefined
       if (!fresh)
         continue
@@ -2128,7 +2144,7 @@ export class SyncService {
     gateway: GitHubGateway,
     uniqueForFetch: NotificationItem[],
   ): Promise<Map<string, ThreadEnrichment>> {
-    const includeReactions = this.db.getSettings().showReactions
+    const enrichOptions = rowDisplayToEnrichOptions(this.db.getSettings().rowDisplay)
     const fetched = new Map<string, ThreadEnrichment>()
 
     for (const chunk of chunkItems(uniqueForFetch, GRAPHQL_BATCH_SIZE)) {
@@ -2141,7 +2157,7 @@ export class SyncService {
       if (eligible.length === 0)
         continue
       try {
-        const batch = await gateway.enrichThreads(eligible, { includeReactions })
+        const batch = await gateway.enrichThreads(eligible, enrichOptions)
         for (const [key, value] of batch.entries())
           fetched.set(key, value)
       }
@@ -2165,6 +2181,7 @@ export class SyncService {
   private splitLazyCandidatesByCache(
     candidates: Array<{ item: NotificationItem, cacheKey: string }>,
     readyForRuleEval: NotificationItem[],
+    enrichOptions: EnrichThreadsOptions,
     now: number,
   ): { allAffected: NotificationItem[], uniqueForFetch: NotificationItem[] } {
     const cachedMap = this.db.getEnrichments(candidates.map(c => c.cacheKey))
@@ -2174,7 +2191,7 @@ export class SyncService {
 
     for (const { item, cacheKey } of candidates) {
       const cached = cachedMap.get(cacheKey)
-      if (isEnrichmentCacheFresh(cached, item.updatedAt, now)) {
+      if (isEnrichmentCacheFresh(cached, item.updatedAt, now, item.subjectKind, enrichOptions)) {
         readyForRuleEval.push({
           ...item,
           enrichment: cached ?? item.enrichment,
@@ -2200,6 +2217,7 @@ export class SyncService {
     readyForRuleEval: NotificationItem[]
   } {
     const settings = this.db.getSettings()
+    const enrichOptions = rowDisplayToEnrichOptions(settings.rowDisplay)
     const seenIds = new Set<string>()
     const candidates: Array<{ item: NotificationItem, cacheKey: string }> = []
     const readyForRuleEval: NotificationItem[] = []
@@ -2221,7 +2239,7 @@ export class SyncService {
     if (candidates.length === 0)
       return { allAffected: [], uniqueForFetch: [], readyForRuleEval }
 
-    const { allAffected, uniqueForFetch } = this.splitLazyCandidatesByCache(candidates, readyForRuleEval, now)
+    const { allAffected, uniqueForFetch } = this.splitLazyCandidatesByCache(candidates, readyForRuleEval, enrichOptions, now)
     return { allAffected, uniqueForFetch, readyForRuleEval }
   }
 
@@ -2273,7 +2291,10 @@ export class SyncService {
       enrichment: target.enrichment ?? latest.enrichment,
       subjectUrl: target.subjectUrl,
     }
-    const enrichmentHydrated = Boolean(current.enrichment && !latest.enrichment)
+    const enrichmentHydrated = Boolean(
+      current.enrichment
+      && (!latest.enrichment || current.enrichment.fetchedAt !== latest.enrichment.fetchedAt),
+    )
     const rawMatch = evaluateNotificationRules(current, ctx.settings, ctx.customRules, ctx.now)
       ?? ctx.collectionMatches.supersededReleases?.get(current.id)
       ?? ctx.collectionMatches.outdatedCi?.get(current.id)

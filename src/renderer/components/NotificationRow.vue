@@ -1,8 +1,17 @@
 <script setup lang="ts">
-import type { AppSettings, NotificationItem, NotificationReason, ReactionCounts } from '../../shared/types'
-import { computed } from 'vue'
+import type {
+  AppSettings,
+  AuthorAssociation,
+  CiRollupState,
+  NotificationItem,
+  NotificationReason,
+  ReactionCounts,
+  ReviewDecision,
+} from '../../shared/types'
+import { computed, shallowRef, watch } from 'vue'
 import { REACTION_EMOJI, REASON_META } from '../../shared/constants'
 import { formatRelativeTime } from '../../shared/filter'
+import { formatLabelColors } from '../../shared/hover-preview'
 import { resolveSubjectNumber } from '../../shared/url'
 import RepoAvatar from './RepoAvatar.vue'
 
@@ -10,6 +19,7 @@ interface Props {
   item: NotificationItem
   selected: boolean
   settings: AppSettings
+  resolvedTheme: 'light' | 'dark'
   hideRepo?: boolean
 }
 
@@ -24,8 +34,22 @@ interface Emits {
   (e: 'hoverCancel'): void
 }
 
+interface BadgeMeta {
+  label: string
+  className: string
+  icon?: string
+}
+
+interface CiStatusMeta {
+  icon: string
+  color: string
+  title: string
+}
+
 const props = defineProps<Props>()
 const emit = defineEmits<Emits>()
+
+const MAX_VISIBLE_LABELS = 4
 
 const REASON_BADGE_CLASSES: Record<NotificationReason, string> = {
   review_requested: 'bg-amber-500/12 text-amber-700 dark:text-amber-300',
@@ -48,6 +72,88 @@ const REASON_BADGE_CLASSES: Record<NotificationReason, string> = {
   subscribed: '',
   unknown: 'bg-neutral-500/12 text-neutral-600 dark:text-neutral-300',
 }
+
+const AUTHOR_ROLE_META: Partial<Record<AuthorAssociation, BadgeMeta>> = {
+  OWNER: {
+    label: 'Owner',
+    className: 'bg-purple-500/12 text-purple-700 dark:text-purple-300',
+  },
+  MEMBER: {
+    label: 'Member',
+    className: 'bg-sky-500/12 text-sky-700 dark:text-sky-300',
+  },
+  COLLABORATOR: {
+    label: 'Collaborator',
+    className: 'bg-indigo-500/12 text-indigo-700 dark:text-indigo-300',
+  },
+  CONTRIBUTOR: {
+    label: 'Contributor',
+    className: 'bg-emerald-500/12 text-emerald-700 dark:text-emerald-300',
+  },
+  FIRST_TIME_CONTRIBUTOR: {
+    label: 'First-time',
+    className: 'bg-teal-500/12 text-teal-700 dark:text-teal-300',
+  },
+  FIRST_TIMER: {
+    label: 'First-time',
+    className: 'bg-teal-500/12 text-teal-700 dark:text-teal-300',
+  },
+}
+
+const CI_STATUS_META: Record<CiRollupState, CiStatusMeta> = {
+  SUCCESS: {
+    icon: 'i-octicon-check-16',
+    color: 'text-emerald-600 dark:text-emerald-400',
+    title: 'CI checks passed',
+  },
+  FAILURE: {
+    icon: 'i-octicon-x-16',
+    color: 'text-red-600 dark:text-red-400',
+    title: 'CI checks failed',
+  },
+  ERROR: {
+    icon: 'i-octicon-x-16',
+    color: 'text-red-600 dark:text-red-400',
+    title: 'CI checks errored',
+  },
+  PENDING: {
+    icon: 'i-octicon-dot-fill-16',
+    color: 'text-amber-600 dark:text-amber-400',
+    title: 'CI checks pending',
+  },
+  EXPECTED: {
+    icon: 'i-octicon-dot-fill-16',
+    color: 'text-amber-600 dark:text-amber-400',
+    title: 'CI checks expected',
+  },
+}
+
+const REVIEW_STATUS_META: Record<ReviewDecision, BadgeMeta> = {
+  APPROVED: {
+    label: 'Approved',
+    icon: 'i-octicon-check-16',
+    className: 'bg-emerald-500/12 text-emerald-700 dark:text-emerald-300',
+  },
+  CHANGES_REQUESTED: {
+    label: 'Changes requested',
+    icon: 'i-octicon-file-diff-16',
+    className: 'bg-red-500/12 text-red-700 dark:text-red-300',
+  },
+  REVIEW_REQUIRED: {
+    label: 'Review required',
+    icon: 'i-octicon-eye-16',
+    className: 'bg-amber-500/12 text-amber-700 dark:text-amber-300',
+  },
+}
+
+const authorAvatarFailed = shallowRef(false)
+
+watch(
+  () => props.item.enrichment?.author?.avatarUrl,
+  () => {
+    authorAvatarFailed.value = false
+  },
+)
 
 const stateIcon = computed(() => {
   const kind = props.item.subjectKind
@@ -86,13 +192,88 @@ const stateIcon = computed(() => {
   return { icon: 'i-octicon-bell-16', color: 'text-neutral-500 dark:text-neutral-400' }
 })
 
+const rowDisplay = computed(() => props.settings.rowDisplay)
 const reasonMeta = computed(() => REASON_META[props.item.reason] ?? REASON_META.unknown)
 const reasonBadgeClass = computed(() => REASON_BADGE_CLASSES[props.item.reason] ?? REASON_BADGE_CLASSES.unknown)
+
+const authorInfo = computed(() => {
+  if (!rowDisplay.value.author)
+    return null
+  const author = props.item.enrichment?.author
+  return author?.login ? author : null
+})
+
+const authorRoleMeta = computed<BadgeMeta | null>(() => {
+  if (!rowDisplay.value.authorAssociation)
+    return null
+  const association = props.item.enrichment?.authorAssociation
+  return association
+    ? (AUTHOR_ROLE_META[association] ?? null)
+    : null
+})
+
+const ciStatusMeta = computed<CiStatusMeta | null>(() => {
+  if (!rowDisplay.value.ciStatus)
+    return null
+  const status = props.item.enrichment?.ciStatus
+  return status
+    ? (CI_STATUS_META[status] ?? null)
+    : null
+})
+
+const reviewStatusMeta = computed<BadgeMeta | null>(() => {
+  if (!rowDisplay.value.reviewStatus)
+    return null
+  const decision = props.item.enrichment?.reviewDecision
+  return decision
+    ? (REVIEW_STATUS_META[decision] ?? null)
+    : null
+})
+
+const diffStats = computed<{ additions: number, deletions: number } | null>(() => {
+  if (!rowDisplay.value.diffStats)
+    return null
+  const additions = props.item.enrichment?.additions
+  const deletions = props.item.enrichment?.deletions
+  if (typeof additions !== 'number' || typeof deletions !== 'number')
+    return null
+  return { additions, deletions }
+})
+
+const commentCount = computed<number>(() => {
+  if (!rowDisplay.value.comments)
+    return 0
+  const count = props.item.enrichment?.commentCount
+  return typeof count === 'number' && count > 0
+    ? count
+    : 0
+})
+
+const visibleLabels = computed(() => {
+  if (!rowDisplay.value.labels)
+    return []
+  const labels = props.item.enrichment?.labels
+  if (!labels || labels.length === 0)
+    return []
+  return labels.slice(0, MAX_VISIBLE_LABELS).map(label => ({
+    name: label.name,
+    style: formatLabelColors(label.color, props.resolvedTheme),
+  }))
+})
+
+const overflowLabelNames = computed<string[]>(() => {
+  if (!rowDisplay.value.labels)
+    return []
+  const labels = props.item.enrichment?.labels
+  if (!labels || labels.length <= MAX_VISIBLE_LABELS)
+    return []
+  return labels.slice(MAX_VISIBLE_LABELS).map(label => label.name)
+})
 
 const REACTION_KEYS = Object.keys(REACTION_EMOJI) as Array<keyof ReactionCounts>
 
 const notableReactions = computed(() => {
-  if (!props.settings.showReactions || !props.item.enrichment?.reactions)
+  if (!rowDisplay.value.reactions || !props.item.enrichment?.reactions)
     return []
   const reactions = props.item.enrichment.reactions
   const result: Array<{ emoji: string, count: number }> = []
@@ -109,7 +290,16 @@ const subjectNumber = computed(() => resolveSubjectNumber(props.item))
 const showInlineSubjectNumber = computed(() => Boolean(subjectNumber.value) && (props.hideRepo || !props.settings.hideIssueNumber))
 const relativeTime = computed(() => formatRelativeTime(props.item.updatedAt))
 
-const hasLeftMetadata = computed(() => !props.hideRepo || notableReactions.value.length > 0)
+const hasLeftMetadata = computed(() => {
+  return !props.hideRepo
+    || Boolean(authorInfo.value)
+    || Boolean(authorRoleMeta.value)
+    || Boolean(ciStatusMeta.value)
+    || Boolean(reviewStatusMeta.value)
+    || Boolean(diffStats.value)
+    || commentCount.value > 0
+    || notableReactions.value.length > 0
+})
 
 const hasStatusBadges = computed(() => {
   return !reasonMeta.value.hidden
@@ -118,6 +308,7 @@ const hasStatusBadges = computed(() => {
 })
 
 const hasMetadataRow = computed(() => hasLeftMetadata.value || hasStatusBadges.value)
+const hasLabelsRow = computed(() => visibleLabels.value.length > 0)
 
 function onMouseEnter(event: MouseEvent): void {
   const el = event.currentTarget
@@ -225,7 +416,7 @@ function onContextMenu(event: MouseEvent): void {
       >
         <div
           v-if="hasLeftMetadata"
-          class="flex flex-1 gap-1.5 min-w-0 items-center"
+          class="flex flex-1 flex-wrap gap-x-2 gap-y-1 min-w-0 items-center"
         >
           <span
             v-if="!hideRepo"
@@ -238,10 +429,84 @@ function onContextMenu(event: MouseEvent): void {
             />
             <span class="truncate">{{ item.repoFullName }}</span>
           </span>
+
+          <span
+            v-if="authorInfo"
+            class="inline-flex gap-1 min-w-0 items-center"
+            :title="`Author: @${authorInfo.login}`"
+          >
+            <img
+              v-if="authorInfo.avatarUrl && !authorAvatarFailed"
+              :src="authorInfo.avatarUrl"
+              alt=""
+              aria-hidden="true"
+              loading="lazy"
+              decoding="async"
+              class="rounded-full bg-neutral-100 shrink-0 h-3.5 w-3.5 ring-1 ring-black/8 object-cover dark:bg-neutral-800 dark:ring-white/10"
+              @error="authorAvatarFailed = true"
+            >
+            <span class="max-w-28 truncate">@{{ authorInfo.login }}</span>
+          </span>
+
+          <span
+            v-if="authorRoleMeta"
+            class="text-[10px] leading-tight font-medium px-1.25 py-px rounded shrink-0"
+            :class="authorRoleMeta.className"
+            :title="`Author role: ${authorRoleMeta.label}`"
+          >
+            {{ authorRoleMeta.label }}
+          </span>
+
+          <span
+            v-if="ciStatusMeta"
+            class="inline-flex shrink-0 items-center"
+            :title="ciStatusMeta.title"
+            :aria-label="ciStatusMeta.title"
+          >
+            <span
+              class="text-xs"
+              :class="[ciStatusMeta.icon, ciStatusMeta.color]"
+              aria-hidden="true"
+            />
+          </span>
+
+          <span
+            v-if="reviewStatusMeta"
+            class="text-[10px] leading-tight font-medium px-1.25 py-px rounded inline-flex shrink-0 gap-0.5 items-center"
+            :class="reviewStatusMeta.className"
+            :title="`Review status: ${reviewStatusMeta.label}`"
+          >
+            <span
+              v-if="reviewStatusMeta.icon"
+              class="text-[10px]"
+              :class="reviewStatusMeta.icon"
+              aria-hidden="true"
+            />
+            {{ reviewStatusMeta.label }}
+          </span>
+
+          <span
+            v-if="diffStats"
+            class="text-[10.5px] font-medium inline-flex shrink-0 gap-1 items-center tabular-nums"
+            :title="`+${diffStats.additions} additions, -${diffStats.deletions} deletions`"
+          >
+            <span class="text-emerald-700 dark:text-emerald-400">+{{ diffStats.additions }}</span>
+            <span class="text-red-700 dark:text-red-400">-{{ diffStats.deletions }}</span>
+          </span>
+
+          <span
+            v-if="commentCount > 0"
+            class="text-[10.5px] text-neutral-600 inline-flex shrink-0 gap-0.5 items-center tabular-nums dark:text-neutral-400"
+            :title="`${commentCount} ${commentCount === 1 ? 'comment' : 'comments'}`"
+          >
+            <span class="i-octicon-comment-16 text-[11px]" aria-hidden="true" />
+            {{ commentCount }}
+          </span>
+
           <span
             v-for="reaction in notableReactions"
             :key="reaction.emoji"
-            class="text-[10.5px] text-neutral-600 shrink-0 dark:text-neutral-400"
+            class="text-[10.5px] text-neutral-600 shrink-0 tabular-nums dark:text-neutral-400"
           >
             {{ reaction.emoji }} {{ reaction.count }}
           </span>
@@ -275,6 +540,32 @@ function onContextMenu(event: MouseEvent): void {
             noise: {{ item.dryRunMatch.ruleName }}
           </span>
         </div>
+      </div>
+
+      <div
+        v-if="hasLabelsRow"
+        class="mt-1 flex flex-wrap gap-1 items-center"
+      >
+        <span
+          v-for="label in visibleLabels"
+          :key="label.name"
+          class="text-[10px] leading-tight font-medium px-1.5 py-px border rounded-full max-w-[140px] truncate"
+          :style="{
+            backgroundColor: label.style.background,
+            borderColor: label.style.border,
+            color: label.style.color,
+          }"
+          :title="label.name"
+        >
+          {{ label.name }}
+        </span>
+        <span
+          v-if="overflowLabelNames.length > 0"
+          class="text-[10px] text-neutral-600 leading-tight font-medium px-1.25 py-px rounded-full bg-neutral-500/12 tabular-nums dark:text-neutral-300"
+          :title="overflowLabelNames.join(', ')"
+        >
+          +{{ overflowLabelNames.length }}
+        </span>
       </div>
     </div>
   </div>

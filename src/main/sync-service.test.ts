@@ -2874,7 +2874,16 @@ describe('syncService', () => {
 
     expect(enrichThreads).toHaveBeenCalledTimes(1)
     expect(enrichThreads.mock.calls[0]?.[0].map((i: NotificationItem) => i.id)).toEqual(['a-open', 'a-merged'])
-    expect(enrichThreads.mock.calls[0]?.[1]).toEqual({ includeReactions: false })
+    expect(enrichThreads.mock.calls[0]?.[1]).toEqual({
+      includeAuthorAvatar: false,
+      includeAuthorAssociation: false,
+      includeLabels: false,
+      includeReactions: false,
+      includeCiStatus: false,
+      includeReviewDecision: false,
+      includeDiffStats: false,
+      includeComments: false,
+    })
     expect(markDone).toHaveBeenCalledTimes(1)
     expect(markDone).toHaveBeenCalledWith('a-merged')
     expect(db.getNotifications().map(i => i.id).sort()).toEqual(['a-open', 'b-unopened'])
@@ -2885,17 +2894,31 @@ describe('syncService', () => {
     await service.enrichItems(['a-open'])
     expect(enrichThreads).toHaveBeenCalledTimes(1)
 
-    // Enabling showReactions passes includeReactions: true for repo B
+    // Enabling rowDisplay.reactions passes includeReactions: true for repo B
+    const currentSettings = db.getSettings()
     db.saveSettings({
-      ...db.getSettings(),
+      ...currentSettings,
       showReactions: true,
+      rowDisplay: {
+        ...currentSettings.rowDisplay,
+        reactions: true,
+      },
     })
     await service.enrichItems(['b-unopened'])
     service.stopPolling()
 
     expect(enrichThreads).toHaveBeenCalledTimes(2)
     expect(enrichThreads.mock.calls[1]?.[0].map((i: NotificationItem) => i.id)).toEqual(['b-unopened'])
-    expect(enrichThreads.mock.calls[1]?.[1]).toEqual({ includeReactions: true })
+    expect(enrichThreads.mock.calls[1]?.[1]).toEqual({
+      includeAuthorAvatar: false,
+      includeAuthorAssociation: false,
+      includeLabels: false,
+      includeReactions: true,
+      includeCiStatus: false,
+      includeReviewDecision: false,
+      includeDiffStats: false,
+      includeComments: false,
+    })
   })
 
   it('persists markManyDone IDs, aborts cleanly on RateLimitedError, and suppresses + retries returning IDs on subsequent syncs', async () => {
@@ -3866,5 +3889,188 @@ describe('syncService', () => {
     expect(db.getNotifications()).toEqual([])
     expect(db.getDismissedNotificationIds().has('rl-repo-1')).toBe(true)
     expect(service.getStatus().rateLimitResetAt).toBe(futureReset)
+  })
+
+  it('lazily re-enriches cached items (including merged PRs) only when newly enabled rowDisplay fields are missing and skips PR-only fields on issues', async () => {
+    const db = makeDb()
+    db.saveSettings({
+      ...db.getSettings(),
+      autoDismissEnabled: false,
+    })
+
+    const prMerged = makeItem({
+      id: 'pr-merged',
+      subjectKind: 'pull_request',
+      subjectNumber: 10,
+      reason: 'mention',
+      updatedAt: '2026-12-22T10:00:00.000Z',
+    })
+    const issueOpen = makeItem({
+      id: 'issue-open',
+      subjectKind: 'issue',
+      subjectNumber: 11,
+      reason: 'mention',
+      updatedAt: '2026-12-22T10:00:00.000Z',
+    })
+    db.replaceNotifications([prMerged, issueOpen])
+
+    const buildMockEnrichment = (
+      item: NotificationItem,
+      options?: {
+        includeLabels?: boolean
+        includeCiStatus?: boolean
+        includeDiffStats?: boolean
+      },
+    ): ThreadEnrichment => {
+      const isPr = item.subjectKind === 'pull_request'
+      const fetchedOptionalFields: NonNullable<ThreadEnrichment['fetchedOptionalFields']> = []
+      if (options?.includeLabels)
+        fetchedOptionalFields.push('labels')
+      if (isPr && options?.includeCiStatus)
+        fetchedOptionalFields.push('ciStatus')
+      if (isPr && options?.includeDiffStats)
+        fetchedOptionalFields.push('diffStats')
+
+      const enrichment: ThreadEnrichment = {
+        state: item.id === 'pr-merged'
+          ? 'merged'
+          : 'open',
+        author: { login: 'antfu', isBot: false },
+        fetchedAt: Date.now(),
+        updatedAt: item.updatedAt,
+      }
+      if (options?.includeLabels) {
+        enrichment.labels = [
+          { name: 'feat', color: '0075ca' },
+        ]
+      }
+      if (isPr && options?.includeDiffStats) {
+        enrichment.additions = 24
+        enrichment.deletions = 6
+      }
+      if (fetchedOptionalFields.length > 0)
+        enrichment.fetchedOptionalFields = fetchedOptionalFields
+      return enrichment
+    }
+
+    const enrichThreads = vi.fn().mockImplementation(async (targets: NotificationItem[], options?: {
+      includeLabels?: boolean
+      includeCiStatus?: boolean
+      includeDiffStats?: boolean
+    }) => {
+      const map = new Map<string, ThreadEnrichment>()
+      for (const item of targets)
+        map.set(getEnrichmentCacheKey(item)!, buildMockEnrichment(item, options))
+      return map
+    })
+
+    const gateway: GitHubGateway = {
+      getViewer: vi.fn().mockResolvedValue({ login: 'antfu' }),
+      listAllNotifications: vi.fn().mockResolvedValue({
+        items: [prMerged, issueOpen],
+        throttled: false,
+      }),
+      enrichThreads,
+      markRead: vi.fn().mockResolvedValue(undefined),
+      markDone: vi.fn().mockResolvedValue(undefined),
+      unsubscribe: vi.fn().mockResolvedValue(undefined),
+    }
+
+    const service = new SyncService(db, {
+      onNotifications: vi.fn(),
+      onDismissed: vi.fn(),
+      onSyncStatus: vi.fn(),
+      onUnreadCount: vi.fn(),
+    }, { mutationPacingMs: 0 })
+    service.setGateway(gateway)
+    service.stopPolling()
+
+    // 1. Initial lazy enrichment with all rowDisplay fields disabled
+    await service.enrichItems(['pr-merged', 'issue-open'])
+    expect(enrichThreads).toHaveBeenCalledTimes(1)
+
+    // 2. Repeated call with no fields enabled makes 0 extra GraphQL queries
+    await service.enrichItems(['pr-merged', 'issue-open'])
+    expect(enrichThreads).toHaveBeenCalledTimes(1)
+
+    // 3. Toggling labels ON lazily re-fetches both the merged PR and the open issue in 1 batch
+    db.saveSettings({
+      ...db.getSettings(),
+      rowDisplay: {
+        ...db.getSettings().rowDisplay,
+        labels: true,
+      },
+    })
+    await service.enrichItems(['pr-merged', 'issue-open'])
+    expect(enrichThreads).toHaveBeenCalledTimes(2)
+    expect(enrichThreads.mock.calls[1]?.[0].map((i: NotificationItem) => i.id)).toEqual(['pr-merged', 'issue-open'])
+    expect(db.getNotification('pr-merged')?.enrichment?.labels).toEqual([
+      { name: 'feat', color: '0075ca' },
+    ])
+
+    // 4. Subsequent call with labels still enabled makes 0 extra queries (merged PR cached permanently again)
+    await service.enrichItems(['pr-merged', 'issue-open'])
+    expect(enrichThreads).toHaveBeenCalledTimes(2)
+
+    // 5. Toggling PR-only fields (ciStatus + diffStats) ON only fetches the PR, NEVER the already-cached issue
+    db.saveSettings({
+      ...db.getSettings(),
+      rowDisplay: {
+        ...db.getSettings().rowDisplay,
+        labels: false,
+        ciStatus: true,
+        diffStats: true,
+      },
+    })
+    await service.enrichItems(['pr-merged', 'issue-open'])
+    expect(enrichThreads).toHaveBeenCalledTimes(3)
+    expect(enrichThreads.mock.calls[2]?.[0].map((i: NotificationItem) => i.id)).toEqual(['pr-merged'])
+
+    // Merged enrichment preserves previously cached labels AND records ciStatus/diffStats even though ciStatus was null
+    const updatedPr = db.getNotification('pr-merged')?.enrichment
+    expect(updatedPr?.additions).toBe(24)
+    expect(updatedPr?.deletions).toBe(6)
+    expect(updatedPr?.labels).toEqual([
+      { name: 'feat', color: '0075ca' },
+    ])
+    expect(updatedPr?.fetchedOptionalFields).toEqual(expect.arrayContaining(['labels', 'ciStatus', 'diffStats']))
+
+    // 6. Calling again makes 0 queries (even though ciStatus was undefined, fetchedOptionalFields recorded it!)
+    await service.enrichItems(['pr-merged', 'issue-open'])
+    expect(enrichThreads).toHaveBeenCalledTimes(3)
+
+    // 7. Turning labels back ON makes 0 queries because labels were preserved in the merged cache entry!
+    db.saveSettings({
+      ...db.getSettings(),
+      rowDisplay: {
+        ...db.getSettings().rowDisplay,
+        labels: true,
+        ciStatus: true,
+        diffStats: true,
+      },
+    })
+    await service.enrichItems(['pr-merged', 'issue-open'])
+    expect(enrichThreads).toHaveBeenCalledTimes(3)
+
+    // Direct unit check on isEnrichmentCacheFresh for merged PR with missing vs present optional fields
+    expect(isEnrichmentCacheFresh(
+      { state: 'merged', fetchedAt: 1, updatedAt: prMerged.updatedAt },
+      prMerged.updatedAt,
+      Date.now(),
+      'pull_request',
+      { includeCiStatus: true },
+    )).toBe(false)
+    expect(isEnrichmentCacheFresh(
+      {
+        state: 'merged',
+        fetchedOptionalFields: ['ciStatus'],
+        fetchedAt: 1,
+        updatedAt: prMerged.updatedAt,
+      },
+      prMerged.updatedAt,
+      Date.now(),
+      'pull_request',
+      { includeCiStatus: true },
+    )).toBe(true)
   })
 })

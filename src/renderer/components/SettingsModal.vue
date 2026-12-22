@@ -626,12 +626,12 @@ function formatRuleSummary(rule: CustomRule): string {
             <label class="flex gap-4 cursor-pointer items-center justify-between">
               <div>
                 <div class="text-xs font-medium">Show notable reactions (≥3)</div>
-                <div class="text-[11px] text-neutral-600 dark:text-neutral-400">Display emoji reaction badges from GraphQL enrichment</div>
+                <div class="text-[11px] text-neutral-600 dark:text-neutral-400">Display emoji reaction badges from GraphQL enrichment (synced with the sidebar Row Display menu)</div>
               </div>
               <input
                 type="checkbox"
-                :checked="settings.showReactions"
-                @change="emit('updateSettings', { showReactions: ($event.target as HTMLInputElement).checked })"
+                :checked="settings.rowDisplay.reactions"
+                @change="emit('updateSettings', { rowDisplay: { ...settings.rowDisplay, reactions: ($event.target as HTMLInputElement).checked } })"
               >
             </label>
 

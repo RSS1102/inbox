@@ -1,6 +1,14 @@
 <script setup lang="ts">
 import type { SubjectTypeCounts } from '../../shared/filter'
-import type { AppSettings, AuthStatus, FilterTab, SubjectTypeFilter, SyncStatus, UpdateState } from '../../shared/types'
+import type {
+  AppSettings,
+  AuthStatus,
+  FilterTab,
+  RowDisplaySettings,
+  SubjectTypeFilter,
+  SyncStatus,
+  UpdateState,
+} from '../../shared/types'
 import { computed, onBeforeUnmount, onMounted, shallowRef, useTemplateRef, watch } from 'vue'
 import { APP_TITLE } from '../../shared/constants'
 import { formatRateLimitResetLabel, formatResetCountdown, isRateLimitError } from '../../shared/rate-limit'
@@ -12,6 +20,7 @@ import {
   TRAY_ITEM_GAP,
 } from '../utils/balanced-rows'
 import { NOTIFICATION_CATEGORIES } from '../utils/categories'
+import RowDisplayMenu from './RowDisplayMenu.vue'
 
 interface TabCounts {
   repos: number
@@ -56,6 +65,8 @@ interface Emits {
   (e: 'update:activeTab', tab: FilterTab): void
   (e: 'update:subjectType', type: SubjectTypeFilter): void
   (e: 'update:searchQuery', query: string): void
+  (e: 'updateRowDisplay', rowDisplay: RowDisplaySettings): void
+  (e: 'displayMenuOpenChange', open: boolean): void
   (e: 'sync', force?: boolean): void
   (e: 'cycleTheme'): void
   (e: 'openSettings'): void
@@ -474,28 +485,36 @@ defineExpose({ focusSearch })
     </div>
 
     <div class="px-4 pb-2">
-      <div class="flex items-center relative">
-        <span class="i-lucide-search text-xs text-neutral-500 pointer-events-none left-2.5 absolute dark:text-neutral-400" aria-hidden="true" />
-        <input
-          ref="searchInput"
-          :value="searchQuery"
-          type="text"
-          aria-label="Filter notifications"
-          placeholder="Filter by repo, title, #number… (/)"
-          class="text-xs text-neutral-800 py-1 pl-7.5 pr-6 outline-none border panel-border rounded-md bg-white w-full dark:text-neutral-100 placeholder:text-neutral-500 focus:border-sky-500 dark:bg-neutral-900 focus-visible:ring-2 focus-visible:ring-sky-500/70 dark:placeholder:text-neutral-400"
-          @input="emit('update:searchQuery', ($event.target as HTMLInputElement).value)"
-          @keydown.escape="onSearchEscape"
-        >
-        <button
-          v-if="searchQuery"
-          type="button"
-          class="icon-btn right-1 absolute p-0.5!"
-          aria-label="Clear search"
-          title="Clear search (Esc)"
-          @click="emit('update:searchQuery', '')"
-        >
-          <span class="i-lucide-x text-xs" aria-hidden="true" />
-        </button>
+      <div class="flex gap-1.5 items-center">
+        <div class="flex flex-1 min-w-0 items-center relative">
+          <span class="i-lucide-search text-xs text-neutral-500 pointer-events-none left-2.5 absolute dark:text-neutral-400" aria-hidden="true" />
+          <input
+            ref="searchInput"
+            :value="searchQuery"
+            type="text"
+            aria-label="Filter notifications"
+            placeholder="Filter by repo, title, #number… (/)"
+            class="text-xs text-neutral-800 py-1 pl-7.5 pr-6 outline-none border panel-border rounded-md bg-white w-full dark:text-neutral-100 placeholder:text-neutral-500 focus:border-sky-500 dark:bg-neutral-900 focus-visible:ring-2 focus-visible:ring-sky-500/70 dark:placeholder:text-neutral-400"
+            @input="emit('update:searchQuery', ($event.target as HTMLInputElement).value)"
+            @keydown.escape="onSearchEscape"
+          >
+          <button
+            v-if="searchQuery"
+            type="button"
+            class="icon-btn right-1 absolute p-0.5!"
+            aria-label="Clear search"
+            title="Clear search (Esc)"
+            @click="emit('update:searchQuery', '')"
+          >
+            <span class="i-lucide-x text-xs" aria-hidden="true" />
+          </button>
+        </div>
+
+        <RowDisplayMenu
+          :row-display="settings.rowDisplay"
+          @update="emit('updateRowDisplay', $event)"
+          @open-change="emit('displayMenuOpenChange', $event)"
+        />
       </div>
 
       <div

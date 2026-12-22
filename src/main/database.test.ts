@@ -394,4 +394,73 @@ describe('appDatabase', () => {
       sidebarWidth: 410,
     })
   })
+
+  it('defaults rowDisplay fields to false and migrates legacy showReactions cleanly', () => {
+    const db = createDb()
+    const fresh = db.getSettings()
+    expect(fresh.showReactions).toBe(false)
+    expect(fresh.rowDisplay).toEqual({
+      author: false,
+      authorAssociation: false,
+      labels: false,
+      reactions: false,
+      ciStatus: false,
+      reviewStatus: false,
+      diffStats: false,
+      comments: false,
+    })
+
+    // Legacy persisted settings with showReactions: true and no rowDisplay object
+    db.setKv('settings', JSON.stringify({
+      autoDismissEnabled: true,
+      showReactions: true,
+    }))
+    const migratedTrue = db.getSettings()
+    expect(migratedTrue.showReactions).toBe(true)
+    expect(migratedTrue.rowDisplay).toEqual({
+      author: false,
+      authorAssociation: false,
+      labels: false,
+      reactions: true,
+      ciStatus: false,
+      reviewStatus: false,
+      diffStats: false,
+      comments: false,
+    })
+
+    // Legacy persisted settings with showReactions: false and no rowDisplay object
+    db.setKv('settings', JSON.stringify({
+      autoDismissEnabled: true,
+      showReactions: false,
+    }))
+    const migratedFalse = db.getSettings()
+    expect(migratedFalse.showReactions).toBe(false)
+    expect(migratedFalse.rowDisplay.reactions).toBe(false)
+
+    // Partial rowDisplay deep-merges missing fields, overrides legacy showReactions, and isolates cache mutations
+    db.setKv('settings', JSON.stringify({
+      showReactions: false,
+      rowDisplay: {
+        author: true,
+        labels: true,
+        reactions: true,
+        ciStatus: true,
+      },
+    }))
+    const merged = db.getSettings()
+    expect(merged.showReactions).toBe(true)
+    expect(merged.rowDisplay).toEqual({
+      author: true,
+      authorAssociation: false,
+      labels: true,
+      reactions: true,
+      ciStatus: true,
+      reviewStatus: false,
+      diffStats: false,
+      comments: false,
+    })
+
+    merged.rowDisplay.author = false
+    expect(db.getSettings().rowDisplay.author).toBe(true)
+  })
 })

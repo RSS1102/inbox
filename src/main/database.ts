@@ -13,6 +13,7 @@ import type {
 import { DatabaseSync } from 'node:sqlite'
 import { DEFAULT_SETTINGS } from '../shared/constants'
 import { mergeRefinedGitHubUserscriptSettings } from '../shared/refined-github-userscript'
+import { mergeRowDisplaySettings } from '../shared/row-display'
 
 const MAX_DISMISSED_LOG = 500
 
@@ -32,6 +33,9 @@ interface DismissedNotificationRecord {
 function cloneSettings(settings: AppSettings): AppSettings {
   return {
     ...settings,
+    rowDisplay: {
+      ...settings.rowDisplay,
+    },
     presets: {
       ...settings.presets,
       dependencyBotLogins: [...settings.presets.dependencyBotLogins],
@@ -232,9 +236,12 @@ export class AppDatabase {
     else {
       try {
         const parsed = JSON.parse(raw) as Partial<AppSettings>
+        const rowDisplay = mergeRowDisplaySettings(parsed.rowDisplay, parsed.showReactions)
         resolved = {
           ...DEFAULT_SETTINGS,
           ...parsed,
+          showReactions: rowDisplay.reactions,
+          rowDisplay,
           presets: {
             ...DEFAULT_SETTINGS.presets,
             ...parsed.presets,

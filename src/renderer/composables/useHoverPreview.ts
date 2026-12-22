@@ -24,10 +24,18 @@ function toPlainNotificationItem(item: NotificationItem): NotificationItem {
           participants: raw.enrichment.participants?.map(p => ({
             ...toRaw(p),
           })),
+          labels: raw.enrichment.labels?.map(l => ({
+            ...toRaw(l),
+          })),
           reactions: raw.enrichment.reactions
             ? {
                 ...toRaw(raw.enrichment.reactions),
               }
+            : undefined,
+          fetchedOptionalFields: raw.enrichment.fetchedOptionalFields
+            ? [
+                ...toRaw(raw.enrichment.fetchedOptionalFields),
+              ]
             : undefined,
         }
       : undefined,

@@ -23,6 +23,7 @@ import { clipboard, ipcMain, shell } from 'electron'
 import { IPC_CHANNELS } from '../shared/constants'
 import { getSummaryCacheKey } from '../shared/hover-preview'
 import { mergeRefinedGitHubUserscriptSettings } from '../shared/refined-github-userscript'
+import { mergeRowDisplaySettings } from '../shared/row-display'
 import { createItemContextMenuTemplate, createRepoContextMenuTemplate } from './context-menus'
 
 export interface IpcDependencies {
@@ -182,9 +183,20 @@ export function registerIpcHandlers(deps: IpcDependencies): void {
 
   ipcMain.handle(IPC_CHANNELS.updateSettings, (_event, partial: Partial<AppSettings>): AppSettings => {
     const current = db.getSettings()
+    const nextRowDisplay = partial.rowDisplay !== undefined || partial.showReactions !== undefined
+      ? mergeRowDisplaySettings({
+          ...current.rowDisplay,
+          ...(partial.showReactions !== undefined
+            ? { reactions: partial.showReactions }
+            : undefined),
+          ...partial.rowDisplay,
+        })
+      : current.rowDisplay
     const next: AppSettings = {
       ...current,
       ...partial,
+      showReactions: nextRowDisplay.reactions,
+      rowDisplay: nextRowDisplay,
       presets: partial.presets
         ? {
             ...current.presets,
