@@ -30,7 +30,6 @@ async function main() {
   const platform = os === 'win'
     ? Platform.WINDOWS
     : Platform.LINUX
-  const config = await readFile('electron-builder.yml', 'utf8')
   const { version } = JSON.parse(await readFile('package.json', 'utf8'))
   const windowsFiles = []
   let windowsIndex
@@ -38,12 +37,13 @@ async function main() {
   // msiWrapped processes only one architecture per invocation. WiX builds an
   // x64 wrapper even on ARM64, so bind the EXE name to the payload architecture.
   for (const arch of ['x64', 'arm64']) {
-    const options = parse(config)
     const name = `Inbox-${version}-${os}-${arch}`
-    options[os].artifactName = `${name}.\${ext}`
     await build({
       targets: platform.createTarget(null, Arch[arch]),
-      config: options,
+      // The builder reads electron-builder.yml itself. Passing it twice duplicates extraResources.
+      config: {
+        [os]: { artifactName: `${name}.\${ext}` },
+      },
       publish: 'never',
     })
 
@@ -63,5 +63,5 @@ async function main() {
 
 main().catch((error) => {
   console.error(error)
-  process.exitCode = 1
+  process.exit(1)
 })
