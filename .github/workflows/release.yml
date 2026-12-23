@@ -116,8 +116,38 @@ jobs:
             release/*.blockmap
             release/latest*.yml
 
-  publish:
+  validate:
     needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v5
+        with:
+          pattern: inbox-*
+          path: release
+          merge-multiple: true
+
+      - name: Check release assets
+        shell: bash
+        run: |
+          version=$(node -p "require('./package.json').version")
+          if [[ "$GITHUB_REF_TYPE" == tag ]]; then
+            test "v$version" = "$GITHUB_REF_NAME"
+          fi
+          cd release
+          for arch in x64 arm64; do
+            for file in Inbox-"$version"-"$arch".{dmg,zip,dmg.blockmap,zip.blockmap} \
+              Inbox-"$version"-win-"$arch".{exe,exe.blockmap,msi} \
+              Inbox-"$version"-linux-"$arch".{AppImage,deb,rpm}; do
+              test -s "$file" || { echo "Missing $file"; exit 1; }
+            done
+          done
+          for file in latest{,-mac,-linux,-linux-arm64}.yml; do
+            test -s "$file" || { echo "Missing $file"; exit 1; }
+          done
+
+  publish:
+    needs: validate
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     permissions:
@@ -142,23 +172,6 @@ jobs:
           pattern: inbox-*
           path: release
           merge-multiple: true
-
-      - name: Check release assets
-        shell: bash
-        run: |
-          version=$(node -p "require('./package.json').version")
-          test "v$version" = "$GITHUB_REF_NAME"
-          cd release
-          for arch in x64 arm64; do
-            for file in Inbox-"$version"-"$arch".{dmg,zip,dmg.blockmap,zip.blockmap} \
-              Inbox-"$version"-win-"$arch".{exe,exe.blockmap,msi} \
-              Inbox-"$version"-linux-"$arch".{AppImage,deb,rpm}; do
-              test -s "$file" || { echo "Missing $file"; exit 1; }
-            done
-          done
-          for file in latest{,-mac,-linux,-linux-arm64}.yml; do
-            test -s "$file" || { echo "Missing $file"; exit 1; }
-          done
 
       - name: Generate release notes
         shell: bash
