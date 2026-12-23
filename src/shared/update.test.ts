@@ -140,7 +140,7 @@ describe('buildReleaseTagUrl, formatReleaseNotes, and createInitialUpdateState',
 describe('pickInstallerAsset', () => {
   const assets = [
     'win-arm64.exe.blockmap',
-    'win-x64.msi',
+    'win-x64.exe.blockmap',
     'win-x64.exe',
     'win-arm64.exe',
     'linux-arm64.AppImage',
@@ -148,7 +148,7 @@ describe('pickInstallerAsset', () => {
     'linux-aarch64.rpm',
   ].map(name => makeAsset(`Inbox-1.0.0-${name}`))
 
-  it('uses the NSIS installer for both Windows installation paths', () => {
+  it('selects the Windows EXE for the current architecture and skips blockmaps', () => {
     expect(pickInstallerAsset(assets, 'win32', 'x64', null)).toBe(assets[2])
     expect(pickInstallerAsset(assets, 'win32', 'arm64', null)).toBe(assets[3])
   })

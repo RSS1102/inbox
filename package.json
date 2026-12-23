@@ -16,8 +16,8 @@
     "dev": "electron-vite dev",
     "dist": "pnpm run dist:mac",
     "dist:mac": "pnpm run build && electron-builder --mac --publish never",
-    "dist:win": "pnpm run build && node build/package.mjs win",
-    "dist:linux": "pnpm run build && node build/package.mjs linux",
+    "dist:win": "pnpm run build && electron-builder --win --x64 --arm64 --publish never",
+    "dist:linux": "pnpm run build && electron-builder --linux --x64 --arm64 --publish never",
     "knip": "knip",
     "lint": "eslint --cache",
     "preview": "electron-vite preview",
@@ -59,8 +59,7 @@
     "vite": "catalog:cli",
     "vitest": "catalog:testing",
     "vue": "catalog:frontend",
-    "vue-tsc": "catalog:cli",
-    "yaml": "catalog:cli"
+    "vue-tsc": "catalog:cli"
   },
   "simple-git-hooks": {
     "pre-commit": "pnpm i --frozen-lockfile --ignore-scripts --offline && pnpm run ci && pnpx nano-staged"

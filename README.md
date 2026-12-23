@@ -30,7 +30,7 @@ Choose an installer for your CPU (`x64` or `arm64`) from [GitHub Releases](https
 | Platform | Installation |
 | --- | --- |
 | macOS | Open the DMG and drag Inbox into Applications. Choose arm64 for Apple Silicon or x64 for Intel. |
-| Windows | Run the EXE or use the MSI wrapper for the same per-user NSIS installer. Both update through the EXE. |
+| Windows | Run the EXE for your CPU architecture. |
 | Linux | Make the AppImage executable, or install the DEB or RPM with your distribution's package manager. |
 
 Windows EXE, Linux AppImage and signed macOS ZIP updates support differential downloads when possible. DEB and RPM updates download the full package and may require administrator privileges.
@@ -66,7 +66,7 @@ pnpm dev
 ```bash
 pnpm ci         # lint, typecheck, knip, unit tests, and production build
 pnpm dist:mac   # macOS DMG and ZIP (also pnpm dist)
-pnpm dist:win   # Windows EXE and MSI wrapper
+pnpm dist:win   # Windows EXE
 pnpm dist:linux # Linux AppImage, DEB and RPM (requires rpm)
 ```
 

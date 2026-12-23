@@ -37,18 +37,15 @@ mac:
   notarize: true
 win:
   icon: build/icon.ico
-  target:
-    - nsis
-    - msiWrapped
+  artifactName: ${productName}-${version}-win-${arch}.${ext}
+  target: nsis
 nsis:
   buildUniversalInstaller: false
   differentialPackage: true
-msiWrapped:
-  impersonate: true
-  wrappedInstallerArgs: /S
 linux:
   icon: build/icon.png
   executableName: antfu-inbox
+  artifactName: ${productName}-${version}-linux-${arch}.${ext}
   category: Development
   target:
     - AppImage

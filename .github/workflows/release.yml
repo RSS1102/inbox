@@ -109,7 +109,6 @@ jobs:
             release/*.dmg
             release/*.zip
             release/*.exe
-            release/*.msi
             release/*.AppImage
             release/*.deb
             release/*.rpm
@@ -135,15 +134,17 @@ jobs:
             test "v$version" = "$GITHUB_REF_NAME"
           fi
           cd release
-          for arch in x64 arm64; do
-            for file in Inbox-"$version"-"$arch".{dmg,zip,dmg.blockmap,zip.blockmap} \
-              Inbox-"$version"-win-"$arch".{exe,exe.blockmap,msi} \
-              Inbox-"$version"-linux-"$arch".{AppImage,deb,rpm}; do
-              test -s "$file" || { echo "Missing $file"; exit 1; }
-            done
-          done
-          for file in latest{,-mac,-linux,-linux-arm64}.yml; do
+          prefix="Inbox-$version"
+          for file in "$prefix"-{x64,arm64}.{dmg,zip,dmg.blockmap,zip.blockmap} \
+            "$prefix"-win-{x64,arm64}.{exe,exe.blockmap} \
+            "$prefix"-linux-{x86_64,arm64}.AppImage \
+            "$prefix"-linux-{amd64,arm64}.deb \
+            "$prefix"-linux-{x86_64,aarch64}.rpm \
+            latest{,-mac,-linux,-linux-arm64}.yml; do
             test -s "$file" || { echo "Missing $file"; exit 1; }
+          done
+          for arch in x64 arm64; do
+            grep -Fq "$prefix-win-$arch.exe" latest.yml
           done
 
   publish:
